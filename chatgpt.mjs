@@ -166,6 +166,7 @@ export function connection(db, request = fetch, jwks = keys) {
           ttl = Math.min(3600, Math.floor(tokens.expires_in))
         sessions.delete(session)
         sessions.set(id, {
+          connectionId: randomUUID(),
           token: tokens.access_token,
           expires: Date.now() + ttl * 1000,
         })
@@ -277,10 +278,22 @@ export function connection(db, request = fetch, jwks = keys) {
         }
         return send({
           connected: true,
+          connectionId: active.connectionId,
           models: active.models,
           labels: active.labels,
         })
       }
+      if (
+        path === "/api/chat/review" &&
+        body.connectionId !== active.connectionId
+      )
+        return send(
+          {
+            error:
+              "ChatGPT connection changed. Reopen AI setup and enable reviews again.",
+          },
+          409,
+        )
       if (
         path !== "/api/chat/review" ||
         !active.models?.includes(body.model) ||

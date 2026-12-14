@@ -436,6 +436,7 @@ test("three independent time bins preserve peak counts", () => {
 test("local ChatGPT registration, callback validation and streamed inference", async () => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
   let auth,
+    calls = 0,
     exchanges = 0,
     denied = false
   const chat = connection(
@@ -478,6 +479,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
           ],
         })
       const body = JSON.parse(options.body)
+      calls++
+      assert.equal(body.connectionId, undefined)
       assert.equal(body.store, false)
       assert.equal(body.stream, true)
       assert.equal("max_output_tokens" in body, false)
@@ -535,6 +538,15 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.match(await call(callback), /connected/)
   assert.match(await call(callback), /expired/)
   assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
+  const { connectionId } = await call("/api/chat/status")
+  assert.ok(connectionId)
+  assert.ok(!cookies.discovery.includes(connectionId))
+  assert.match(
+    (await call("/api/chat/review", { input: "test", model: "model-test" }))
+      .error,
+    /changed/,
+  )
+  assert.equal(calls, 0)
   assert.deepEqual((await call("/api/chat/status")).labels, {
     "model-test": "Test model",
   })
@@ -542,16 +554,31 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     standard: "standard",
   })
   assert.ok(
-    (await call("/api/chat/review", { model: "hidden", input: "test" })).error,
+    (
+      await call("/api/chat/review", {
+        model: "hidden",
+        input: "test",
+        connectionId,
+      })
+    ).error,
   )
   assert.deepEqual(
-    await call("/api/chat/review", { model: "model-test", input: "test" }),
+    await call("/api/chat/review", {
+      model: "model-test",
+      input: "test",
+      connectionId,
+    }),
     { ai: "review", tokens: 51 },
   )
   const oldSession = cookies.discovery
   assert.match(
-    (await call("/api/chat/review", { model: "model-test", input: "revoked" }))
-      .error,
+    (
+      await call("/api/chat/review", {
+        model: "model-test",
+        input: "revoked",
+        connectionId,
+      })
+    ).error,
     /Reconnect/,
   )
   assert.equal(cookies.discovery, "discovery=")
@@ -566,6 +593,18 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     /connected/,
   )
   const beforeSwitch = cookies.discovery
+  assert.notEqual((await call("/api/chat/status")).connectionId, connectionId)
+  assert.match(
+    (
+      await call("/api/chat/review", {
+        input: "test",
+        model: "model-test",
+        connectionId,
+      })
+    ).error,
+    /changed/,
+  )
+  assert.equal(calls, 2)
   auth = new URL((await call("/api/chat/start", { newAccount: true })).url)
     .searchParams
   assert.equal(auth.get("client_id"), "dynamic_agent_client")

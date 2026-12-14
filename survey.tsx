@@ -181,10 +181,15 @@ function downloadLog(records: Records) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
-type Config = { provider: string; key: string; model: string }
+type Config = {
+  provider: string
+  key: string
+  model: string
+  connectionId?: string
+}
 import { loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
-const defaults = { provider: "ChatGPT", model: "", key: "" }
+const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
 async function interpret(
   approval: Approval,
   config: Config,
@@ -229,7 +234,11 @@ async function interpret(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal,
-          body: JSON.stringify({ model, input: body.messages[0].content }),
+          body: JSON.stringify({
+            model,
+            input: body.messages[0].content,
+            connectionId: config.connectionId,
+          }),
         })
         const result = await response.json()
         if (!response.ok) throw Error(result.error)
@@ -806,12 +815,19 @@ export function Survey({
             notify(
               "Returned from sign-in without a local session. Allow cookies and reconnect in this browser.",
             )
-          if (
-            data.connected &&
-            data.models?.length &&
-            !data.models.includes(c.model)
-          )
-            a.configure({ ...defaults, model: data.models[0] })
+          if (a.credits && c.connectionId !== data.connectionId) {
+            a.stopAI()
+            notify(
+              "ChatGPT connection changed. Enable reviews again to continue.",
+            )
+          }
+          if (data.connected && data.models?.length)
+            a.configure({
+              ...defaults,
+              connectionId: data.connectionId,
+              model: data.models.includes(c.model) ? c.model : data.models[0],
+            })
+          else a.configure(defaults)
         })
         .catch((e) => {
           if (live) {
@@ -1124,7 +1140,7 @@ export function Survey({
                   !!a.queue.length ||
                   !c.model ||
                   (c.provider === "ChatGPT"
-                    ? !models.includes(c.model)
+                    ? loading || !c.connectionId || !models.includes(c.model)
                     : c.provider !== "Ollama" && !c.key)
                 }
                 onClick={() => {

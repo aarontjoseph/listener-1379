@@ -1,0 +1,151 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { chromium } from "playwright-core"
+import { once } from "node:events"
+import { existsSync } from "node:fs"
+import { compare } from "./cadence.mjs"
+
+test(
+  "isolated desktop and mobile research flows",
+  { timeout: 120000 },
+  async (t) => {
+    assert.ok(
+      existsSync("hip.fil") && existsSync("dist/index.html"),
+      "Run npm run build:beta first.",
+    )
+    process.env.LISTENER_DB = ":memory:"
+    process.env.HOST = "127.0.0.1"
+    delete process.env.SECURE_COOKIE
+    const { server } = await import("./server.mjs")
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    t.after(() => {
+      server.close()
+      server.closeAllConnections()
+    })
+    const origin = "http://127.0.0.1:" + server.address().port
+    const browser = await chromium.launch({
+      channel: process.env.LISTENER_BROWSER || "chrome",
+      headless: true,
+    })
+    t.after(() => browser.close())
+    const errors = [],
+      blocked = [],
+      reviews = []
+    async function page(width, height) {
+      const p = await browser.newPage({
+        viewport: { width, height },
+        serviceWorkers: "block",
+      })
+      p.setDefaultTimeout(15000)
+      p.on("pageerror", (e) => errors.push(e.message))
+      await p.context().route("**/*", async (route) => {
+        const request = route.request()
+        const url = new URL(request.url())
+        if (url.origin !== origin || url.pathname.startsWith("/community/")) {
+          blocked.push(url.pathname)
+          return route.abort()
+        }
+        if (url.pathname === "/api/chat/status")
+          return route.fulfill({
+            json: {
+              connected: true,
+              models: ["mock-model"],
+              connectionId: "test-session",
+            },
+          })
+        if (url.pathname === "/api/chat/review") {
+          reviews.push(request.postDataJSON())
+          return route.fulfill({ json: { ai: "Simulated review", tokens: 37 } })
+        }
+        if (url.pathname.startsWith("/api/chat/")) {
+          blocked.push(url.pathname)
+          return route.abort()
+        }
+        return route.continue()
+      })
+      return p
+    }
+    await t.test(
+      "AI defaults off, autonomous scans need separate consent and stop cleanly",
+      async () => {
+        const p = await page(1440, 900)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(
+          await p
+            .getByRole("slider", { name: "Share for Listener" })
+            .inputValue(),
+          "20",
+        )
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(
+          await p.getByLabel("Include enabled AI reviews").isChecked(),
+          false,
+        )
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Auto · Planets · [1-9]/).waitFor()
+        await p.getByText("Stop auto", { exact: true }).click()
+        await p.waitForFunction(() => !document.querySelector(".sending"))
+        assert.equal(reviews.length, 0)
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.waitForResponse((r) => r.url().endsWith("/api/chat/review"))
+        await p.getByText("Stop auto", { exact: true }).click()
+        await p.waitForFunction(() => !document.querySelector(".sending"))
+        assert.equal(reviews.length, 1)
+        assert.equal(reviews[0].connectionId, "test-session")
+        await p.getByText(/AI · .*tokens/).click()
+        await p.getByText(/37 reported/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
+      "a second pilot verifies a real archived window and replays the evidence on mobile",
+      async () => {
+        const res = await fetch(origin + "/api/claim", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: 262, probe: "Test" }),
+        })
+        assert.equal((await res.json()).id, 262)
+        const scans = await (await fetch(origin + "/api/cadence/262")).json()
+        const submitted = await fetch(origin + "/api/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            cookie: res.headers.get("set-cookie").split(";")[0],
+          },
+          body: JSON.stringify({ id: 262, result: compare(scans, 262) }),
+        })
+        assert.equal((await submitted.json()).points, 10)
+        const p = await page(390, 844)
+        await p.goto(origin)
+        await p.locator(".markers .checkable").waitFor({ state: "attached" })
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left/).waitFor()
+        const state = await (await fetch(origin + "/api/state")).json()
+        assert.deepEqual(state.runs.map((r) => r.points).sort(), [10, 25])
+        assert.equal(state.active.length, 0)
+        assert.equal(new Set(state.runs.map((r) => r.player)).size, 2)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText("Investigations", { exact: true }).click()
+        await p.getByText(/Repeated · 1/).click()
+        await p.locator(".record button").first().click()
+        await p.getByText("Replay measurement", { exact: true }).click()
+        await p.getByText(/Input, provenance and measurement match/).waitFor()
+        assert.ok(
+          await p
+            .locator(".console")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+        )
+        await p.close()
+      },
+    )
+    assert.deepEqual(errors, [])
+    assert.deepEqual(blocked, [])
+  },
+)

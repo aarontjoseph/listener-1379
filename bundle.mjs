@@ -5,7 +5,7 @@ import { lstatSync } from "node:fs"
 const files = `
 LICENSE README.md PLAN.md DECISIONS.md CONTRIBUTING.md
 netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs
-hosted.mjs prepare-beta.mjs beta.test.mjs community.mjs workspace.ts
+hosted.mjs prepare-beta.mjs beta.test.mjs browser.test.mjs benchmark-shared.mjs community.mjs workspace.ts
 .github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
 bundle.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs

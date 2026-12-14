@@ -9,6 +9,8 @@
     "test:beta": "node prepare-beta.mjs && node --test beta.test.mjs",
     "worker": "node worker.mjs",
     "benchmark": "node benchmark.mjs",
+    "benchmark:shared": "node benchmark-shared.mjs",
+    "test:browser": "node --test browser.test.mjs",
     "dev": "npm run build && node server.mjs",
     "start": "node server.mjs",
     "test": "node --test test.mjs"
@@ -34,6 +36,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.2.17",
+    "playwright-core": "^1.66.0",
     "prettier": "^3.10.3"
   }
 }

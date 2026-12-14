@@ -269,6 +269,7 @@ function Review({
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
   const [models, setModels] = useState<string[]>([])
+  const [connectionId, setConnectionId] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
   useEffect(() => {
     if (provider !== "ChatGPT") return
@@ -276,6 +277,7 @@ function Review({
     api("chat/status", {})
       .then((status) => {
         if (current) {
+          setConnectionId(status.connectionId || "")
           setModels(status.models || [])
           setLabels(status.labels || {})
           modelSet(status.models?.[0] || "")
@@ -316,7 +318,7 @@ function Review({
               method: "POST",
               signal,
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ input, model }),
+              body: JSON.stringify({ input, model, connectionId }),
             })
           : await fetch(url + "/chat/completions", {
               method: "POST",
@@ -340,7 +342,13 @@ function Review({
                 ],
               }),
             })
-        if (!response.ok) throw Error("Provider returned " + response.status)
+        if (!response.ok) {
+          if (chat && response.status === 409)
+            throw Error(
+              "ChatGPT connection changed. Reopen the evidence panel before reviewing.",
+            )
+          throw Error("Provider returned " + response.status)
+        }
         const raw = await response.json()
         const data = chat
           ? {
@@ -400,6 +408,8 @@ function Review({
         value={provider}
         onChange={(e) => {
           set(e.target.value)
+          setConnectionId("")
+          setModels([])
           keySet("")
           modelSet("")
         }}
@@ -458,7 +468,9 @@ function Review({
       ) : (
         <button
           disabled={
-            !model || (provider !== "Ollama" && provider !== "ChatGPT" && !key)
+            !model ||
+            (provider === "ChatGPT" && !connectionId) ||
+            (provider !== "Ollama" && provider !== "ChatGPT" && !key)
           }
           onClick={request}
         >

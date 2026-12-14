@@ -8,6 +8,80 @@ import { shared } from "./shared.mjs"
 import { replay } from "./replay.mjs"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
+import { createHash } from "node:crypto"
+
+test("conditional network reads isolate pilots, recheck session and lease expiry, and observe writes", async (t) => {
+  let now = 50000
+  t.mock.method(Date, "now", () => now)
+  const secret = "a".repeat(48)
+  const data = {
+    pilots: [{ name: "Pilot", team: "BLUE", hash: "private-password" }],
+    sessions: [
+      {
+        player: "Pilot",
+        token: createHash("sha256").update(secret).digest("hex"),
+        expires: now + 100,
+      },
+    ],
+    runs: [],
+    reviews: [],
+    limits: [],
+    active: [{ id: 2, player: "Pilot", expires: now + 200 }],
+  }
+  let version = "1",
+    reads = 0,
+    transfers = 0,
+    expireMidRead = false
+  const cache = {}
+  const store = {
+    async getWithMetadata(_, options) {
+      reads++
+      assert.equal(options.consistency, "strong")
+      if (expireMidRead) {
+        now += 100
+        expireMidRead = false
+      }
+      if (options.etag === version) return { data: null, etag: version }
+      transfers++
+      return { data: structuredClone(data), etag: version }
+    },
+  }
+  const poll = (tag = "", cookie = secret) =>
+    shared(
+      store,
+      new Request("https://listener.test/api/state", {
+        headers: { "If-None-Match": tag, cookie: "__Host-listener=" + cookie },
+      }),
+      "state",
+      references,
+      "127.0.0.1",
+      cache,
+    )
+  const first = await poll()
+  const tag = first.headers.get("etag")
+  assert.equal((await first.json()).team, "BLUE")
+  assert.equal((await poll(tag)).status, 304)
+  const guest = await poll(tag, "")
+  const anonymous = guest.headers.get("etag")
+  assert.notEqual(anonymous, tag)
+  assert.equal((await guest.json()).player, "")
+  assert.equal(reads, 3)
+  assert.equal(transfers, 1)
+  assert.doesNotMatch(JSON.stringify(cache), /private-password/)
+  now += 100
+  assert.equal((await (await poll(tag)).json()).player, "")
+  expireMidRead = true
+  const expired = await poll(anonymous)
+  assert.equal((await expired.json()).active.length, 0)
+  assert.equal(transfers, 2)
+  const last = expired.headers.get("etag")
+  version = "2"
+  data.runs.push({ id: 2, player: "Pilot", points: 10 })
+  const updated = await poll(last)
+  assert.equal((await updated.json()).leaderboard[0].points, 10)
+  assert.equal(transfers, 3)
+  assert.equal((await poll(updated.headers.get("etag"))).status, 304)
+})
 
 function localPilot(store) {
   let cookie = ""
@@ -50,6 +124,38 @@ function localPilot(store) {
     )
   }
 }
+test("full network does not issue an uncommitted guest cookie", async () => {
+  const store = {
+    async getWithMetadata() {
+      return {
+        etag: "full",
+        data: {
+          pilots: Array.from({ length: 5000 }, (_, i) => ({
+            name: "bench" + i,
+          })),
+          sessions: [],
+          runs: [],
+          limits: [],
+          reviews: [],
+          active: [],
+        },
+      }
+    },
+  }
+  const response = await shared(
+    store,
+    new Request("https://listener.test/api/pilot", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }),
+    "pilot",
+    references,
+    "127.0.0.1",
+  )
+  assert.equal(response.status, 503)
+  assert.equal(response.headers.get("set-cookie"), null)
+})
 test("atomic shared store retries collisions and never returns pilot credentials", async () => {
   let state = null,
     version = 0
@@ -106,6 +212,12 @@ test("atomic shared store retries collisions and never returns pilot credentials
   )
   assert.equal((await other("submit", record)).points, 25)
   const data = await b("state")
+  const beforeIdle = version
+  assert.equal(
+    (await b("claim", { probe: "No work", next: true, verify: true })).id,
+    null,
+  )
+  assert.equal(version, beforeIdle)
   assert.equal(data.active.length, 0)
   assert.doesNotMatch(JSON.stringify(data), /password|hash|token|salt|secret/)
   assert.equal((await a("evidence/262")).submissions.length, 2)

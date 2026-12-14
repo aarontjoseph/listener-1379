@@ -2,6 +2,7 @@ import { getStore } from "@netlify/blobs"
 import { shared } from "../../shared.mjs"
 import pg from "pg"
 let pool
+const stateCache = {}
 import { respond } from "../../hosted.mjs"
 import references from "../../.generated/references.json" with { type: "json" }
 export default async (request, context) => {
@@ -20,11 +21,23 @@ export default async (request, context) => {
   try {
     if (!process.env.LISTENER_POSTGRES_URL) {
       const live = new URL(request.url).hostname === "listener-1379.netlify.app"
+      const name = live ? "research-v1" : "preview-" + context.deploy.id
       const store = getStore({
-        name: live ? "research-v1" : "preview-" + context.deploy.id,
+        name,
         consistency: "strong",
       })
-      return await shared(store, request, path, references, context.ip)
+      if (stateCache.name !== name) {
+        stateCache.name = name
+        stateCache.snapshot = {}
+      }
+      return await shared(
+        store,
+        request,
+        path,
+        references,
+        context.ip,
+        stateCache.snapshot,
+      )
     }
     pool ??= new pg.Pool({
       connectionString: process.env.LISTENER_POSTGRES_URL,

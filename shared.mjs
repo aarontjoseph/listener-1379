@@ -8,7 +8,94 @@ class Invalid extends Error {}
 function check(test, msg) {
   if (!test) throw new Invalid(msg)
 }
-export async function shared(store, request, action, refs, ip) {
+// Only reuse an immutable projection after a strongly consistent conditional read.
+// Keep account hashes, passphrases and request counters out of the projection.
+function project(data, version, now) {
+  const scores = new Map()
+  for (const r of data.runs) {
+    const row = scores.get(r.player) || {
+      player: r.player,
+      runs: 0,
+      checks: 0,
+      points: 0,
+    }
+    row.runs++
+    row.points += r.points
+    if (r.points === 25) row.checks++
+    scores.set(r.player, row)
+  }
+  const active = data.active.filter((r) => r.expires > now)
+  const json = JSON.stringify({
+    active,
+    runs: data.runs,
+    reviews: data.reviews,
+    leaderboard: [...scores.values()].sort(
+      (a, b) => b.points - a.points || a.player.localeCompare(b.player),
+    ),
+  })
+  const teams = new Map(data.pilots.map((p) => [p.name, p.team || ""]))
+  const sessions = new Map()
+  for (const s of data.sessions)
+    if (s.expires > now && teams.has(s.player))
+      sessions.set(s.token, {
+        player: s.player,
+        team: teams.get(s.player),
+        expires: s.expires,
+      })
+  return {
+    version,
+    json,
+    digest: digest(json),
+    sessions,
+    expires: active.reduce((end, r) => Math.min(end, r.expires), Infinity),
+  }
+}
+async function readState(store, request, headers, key, cache) {
+  const options = { type: "json", consistency: "strong" }
+  let view = cache?.view
+  if (!view?.version || view.expires <= Date.now()) view = null
+  let saved = await store.getWithMetadata(
+    "network",
+    view ? { ...options, etag: view.version } : options,
+  )
+  const unchanged =
+    view &&
+    saved?.data === null &&
+    (!saved.etag || saved.etag === view.version) &&
+    view.expires > Date.now()
+  if (!unchanged) {
+    if (saved?.data === null)
+      saved = await store.getWithMetadata("network", options)
+    if (saved && !saved.data) throw Error("Invalid network state")
+    view = project(
+      saved?.data ?? {
+        runs: [],
+        reviews: [],
+        active: [],
+        pilots: [],
+        sessions: [],
+      },
+      saved?.etag,
+      Date.now(),
+    )
+    if (cache) cache.view = view
+  }
+  const session = view.sessions.get(key)
+  const identity = JSON.stringify(
+    session?.expires > Date.now()
+      ? { player: session.player, team: session.team }
+      : { player: "", team: "" },
+  )
+  const etag = '"' + digest(identity + view.digest) + '"'
+  headers.set("ETag", etag)
+  if (request.headers.get("if-none-match") === etag)
+    return new Response(null, { status: 304, headers })
+  headers.set("Content-Type", "application/json")
+  return new Response(identity.slice(0, -1) + "," + view.json.slice(1), {
+    headers,
+  })
+}
+export async function shared(store, request, action, refs, ip, cache) {
   const now = Date.now(),
     key = digest(
       request.headers
@@ -22,6 +109,8 @@ export async function shared(store, request, action, refs, ip) {
     Vary: "Cookie",
   })
   const send = (data, status = 200) => Response.json(data, { status, headers })
+  if (read && action === "state")
+    return readState(store, request, headers, key, cache)
   try {
     if (!read) {
       check(
@@ -65,36 +154,6 @@ export async function shared(store, request, action, refs, ip) {
       const playerName = data.sessions.find((s) => s.token === key)?.player
       let pilot = playerName && pilots.find((p) => p.name === playerName)
       if (read) {
-        if (action === "state") {
-          const scores = new Map()
-          for (const r of runs) {
-            const row = scores.get(r.player) || {
-              player: r.player,
-              runs: 0,
-              checks: 0,
-              points: 0,
-            }
-            row.runs++
-            row.points += r.points
-            if (r.points === 25) row.checks++
-            scores.set(r.player, row)
-          }
-          const state = {
-            player: pilot?.name || "",
-            team: pilot?.team || "",
-            active,
-            runs,
-            reviews,
-            leaderboard: [...scores.values()].sort(
-              (a, b) => b.points - a.points || a.player.localeCompare(b.player),
-            ),
-          }
-          const etag = '"' + digest(JSON.stringify(state)) + '"'
-          headers.set("ETag", etag)
-          if (request.headers.get("if-none-match") === etag)
-            return new Response(null, { status: 304, headers })
-          return send(state)
-        }
         if (/^evidence\/\d+$/.test(action)) {
           const id = Number(action.split("/")[1])
           const submissions = runs
@@ -238,6 +297,8 @@ export async function shared(store, request, action, refs, ip) {
               )[0]
             id = window?.id
           }
+          if (id === undefined && body.next === true && playerName)
+            return send({ player, id: null })
           if (id === undefined && body.next === true)
             result = { player, id: null }
           else {
@@ -292,8 +353,10 @@ export async function shared(store, request, action, refs, ip) {
           ]
         } else return send({ error: "Unknown request." }, 404)
       }
-      if (data.pilots.length > 5000)
+      if (data.pilots.length > 5000) {
+        headers.delete("Set-Cookie")
         return send({ error: "Beta capacity reached." }, 503)
+      }
       const { modified } = await store.setJSON(
         "network",
         data,
@@ -302,6 +365,7 @@ export async function shared(store, request, action, refs, ip) {
       if (modified) return send(result, status)
       await wait(20 + Math.random() * 40 * (attempt + 1))
     }
+    headers.delete("Set-Cookie")
     return send({ error: "Busy network. Please retry." }, 409)
   } catch (e) {
     if (e instanceof Invalid) {

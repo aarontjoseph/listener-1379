@@ -110,6 +110,8 @@ Evidence filenames use the displayed window number. Raw filenames use the zero-b
 
 ## ChatGPT plan access
 
+AI approval in a tab applies only to the ChatGPT connection active when you enabled it. Reconnecting in another tab invalidates the old approval even when the model name stays the same. Open AI setup again to review your allocation and opt in. A rejected request can leave a conservative reserve in today's local ledger.
+
 To contribute from the local app, open Network → Join public beta before enabling reviews. This reloads the tab. Sign in with a public pilot account or let the first radio task create a guest. Use Auto scan → Radio or Verify for shared work. Planet screens remain on this computer. Switch back through Public beta → Return to local. No prior results or ship settings are imported. The local app remembers the network in session storage for this tab, including through sign-in redirects. The public pilot cookie is shared by local tabs and separate from the website login.
 
 The local server relays network requests to https://listener-1379.netlify.app. Only public pilot account operations, radio tasks, evidence, standings and explicitly submitted review metadata use this connection. Model credentials and review text stay out of the relay. Both modes share the browser's daily allowance. Switching turns reviews off and clears in-memory API keys. Disconnect ChatGPT separately to end its local session.
@@ -125,6 +127,10 @@ Open an evidence report, expand AI review and supply a model ID. The browser cal
 ## Hosting status
 
 Run `npm run benchmark` to validate 144 real radio analyses with 24 simulated pilots and check 1,000 conditional status requests with 40 concurrent readers on loopback. The benchmark always uses an in-memory database. The browser polls every 18 seconds while visible, refreshes on return and uses a pilot-specific ETag. Changes to the network or account invalidate the previous snapshot. This test measures local polling overhead under a fixed workload. It does not establish production capacity.
+
+After `npm run build:beta`, run `npm run benchmark:shared` for a simulation with 5,000 pilot sessions, 400 first passes and 50 concurrent readers. It measures the shared API handler against an in-memory store. Each request still checks the storage version. When the version is unchanged, a warm function can reuse the serialized public data and look up the current session separately. Session expiry is evaluated per request. Lease expiry forces a fresh read. Concurrent writes still contend for a single document. The simulation excludes network latency, provider quotas and deployment cold starts.
+
+Run `npm run test:browser` after the same build to exercise desktop and mobile views using an installed Chrome browser. Set `LISTENER_BROWSER=msedge` for Edge. The tests start an isolated in-memory server, intercept model requests, block external and public relay traffic, and exercise consent, stop controls, verification and numerical replay. They use the downloaded archive and a temporary browser profile.
 
 The public pilot campaign uses Netlify Functions and a strongly consistent Netlify Blobs store. The shared campaign uses conditional writes with retries. Production and draft stores are separate. This is intended for a finite campaign, up to 5,000 pilot records and 400 primary windows. The free hosting quota can pause the service. This setup has not been load-tested for large events. Backups, account recovery and abuse moderation need additional work before scaling.
 
