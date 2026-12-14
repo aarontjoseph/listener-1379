@@ -1,0 +1,523 @@
+import "./style.css"
+import { Survey, useSurvey, profile } from "./survey"
+import React, { useEffect, useState, useRef, useMemo } from "react"
+import { createRoot } from "react-dom/client"
+import {
+  Orbit,
+  BookOpen,
+  Bookmark,
+  Settings2,
+  Maximize,
+  Minimize,
+  Search,
+  X,
+  Plus,
+  Minus,
+  Scan,
+  Crosshair,
+  Layers,
+  ArrowUpRight,
+  ArrowLeft,
+  Play,
+  Pause,
+  ChevronRight,
+  Globe2,
+  Check,
+} from "lucide-react"
+import {
+  stars,
+  initial,
+  mount,
+  map,
+  changeZoom,
+  ly,
+  name,
+  type Star,
+} from "./map"
+import { sun } from "./art"
+import "@fontsource/space-grotesk/latin-500.css"
+import "@fontsource/space-grotesk/latin-700.css"
+import "@fontsource/ibm-plex-mono/latin-400.css"
+
+import { Expedition, useResearch, pages } from "./expedition"
+import { Radio, Trophy } from "lucide-react"
+const read = (key: string): string[] =>
+  JSON.parse(localStorage.getItem(key) || "[]")
+const write = (key: string, list: string[]) =>
+  localStorage.setItem(key, JSON.stringify(list))
+map.visited = read("visits")
+function App() {
+  const [s, pick] = useState<Star | null>(null),
+    [panel, show] = useState(""),
+    [query, filter] = useState(""),
+    [saved, save] = useState(read("saved")),
+    [system, enter] = useState(false),
+    [tour, play] = useState(false),
+    [backend, render] = useState("Starting"),
+    [full, expand] = useState(false),
+    [, update] = useState(0)
+  const research = useResearch()
+  const field = useRef<HTMLDivElement>(null),
+    drag = useRef(new Map<number, number[]>())
+  const art = useMemo(() => sun(s?.st_teff || 3500), [s])
+  const selected = s && saved.includes(s.hostname)
+  const actions = useSurvey(research, choose)
+  function choose(t: Star | null) {
+    pick(t)
+    map.star = t
+    show("")
+    filter("")
+    map.system = false
+    enter(false)
+  }
+  function switchPanel(p: string) {
+    show(panel === p ? "" : p)
+    filter("")
+  }
+  function cinematic(on: boolean) {
+    map.tour = on
+    play(on)
+    show("")
+    if (!on) reset()
+    if (on) {
+      choose(map.star || initial)
+      map.zoom = 1.6
+    }
+  }
+  function visit() {
+    if (!s) return
+    map.visited = [...new Set([...map.visited, s.hostname])]
+    write("visits", map.visited)
+    map.system = true
+    enter(true)
+    show("")
+  }
+  function reset() {
+    map.yaw = 4.8
+    map.pitch = 0.4
+    map.zoom = 1
+  }
+  useEffect(() => {
+    mount(field.current!, actions.select, render, () => {
+      choose(null)
+      reset()
+    })
+    document.onfullscreenchange = () => expand(!!document.fullscreenElement)
+  }, [])
+  useEffect(() => {
+    document.onkeydown = (e) => {
+      if (document.querySelector(".launch")) return
+      if (e.key === "Escape") {
+        if (map.tour) cinematic(false)
+        else if (panel) show("")
+        else if (map.system) choose(map.star)
+        else choose(null)
+      }
+    }
+  }, [panel])
+  useEffect(() => {
+    if (!tour) return
+    const interval = setInterval(() => {
+      choose(stars[(stars.indexOf(map.star!) + 1) % stars.length])
+      map.zoom = 1.2 + Math.random() * 1.4
+    }, 10500)
+    return () => clearInterval(interval)
+  }, [tour])
+  const list = stars.filter(
+    (t) =>
+      (panel !== "Saved" || saved.includes(t.hostname)) &&
+      (name(t) + " " + t.hostname).toLowerCase().includes(query.toLowerCase()),
+  )
+  const menu = ["Star cloud", "Missions", "Network", "Star catalog", "Saved"]
+  function move(e: React.PointerEvent) {
+    const d = drag.current,
+      a = d.get(e.pointerId)
+    if (!a) return
+    const b = [e.clientX, e.clientY]
+    d.set(e.pointerId, b)
+    if (d.size === 2) {
+      const other = [...d.values()].find((t) => t !== b)!
+      const dist = (x: number[]) => Math.hypot(x[0] - other[0], x[1] - other[1])
+      if (dist(a)) changeZoom(dist(b) / dist(a))
+    } else {
+      map.yaw += (b[0] - a[0]) * 0.005
+      map.pitch = Math.max(
+        -1.57,
+        Math.min(1.57, map.pitch + (b[1] - a[1]) * 0.005),
+      )
+    }
+  }
+  return (
+    <main className={tour ? "tour" : system ? "inside" : ""}>
+      <div
+        ref={field}
+        id="field"
+        onWheel={(e) => changeZoom(Math.exp(-e.deltaY * 0.0012))}
+        onPointerDown={(e) => {
+          if (e.target instanceof HTMLButtonElement) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          drag.current.set(e.pointerId, [e.clientX, e.clientY])
+        }}
+        onPointerMove={move}
+        onLostPointerCapture={(e) => drag.current.delete(e.pointerId)}
+      />
+      <div className="vignette" />
+      {system && s && (
+        <div className="system">
+          <img src={art} />
+          {[...s.planets]
+            .sort((a, b) => (a.pl_orbsmax || 0) - (b.pl_orbsmax || 0))
+            .map((p, i) => {
+              const r = 30 + (i * 64) / Math.max(1, s.planets.length - 1),
+                theta = i * 2.4 + 0.3
+              return (
+                <div
+                  className="orbit"
+                  key={p.pl_name}
+                  style={{ width: r + "%" }}
+                >
+                  <i
+                    style={{
+                      left: 50 + 50 * Math.cos(theta) + "%",
+                      top: 50 + 50 * Math.sin(theta) + "%",
+                    }}
+                  >
+                    {p.pl_name.slice(s.hostname.length)}
+                  </i>
+                </div>
+              )
+            })}
+        </div>
+      )}
+      {!tour && (
+        <>
+          <header>
+            <button
+              className="brand"
+              onClick={() => {
+                choose(null)
+                reset()
+              }}
+            >
+              <svg viewBox="0 0 44 40" width="44">
+                {[6, 14, 24, 12, 38, 26, 10, 18, 6].map((v, i) => (
+                  <rect
+                    key={i}
+                    x={i * 5}
+                    width="3"
+                    y={20 - v / 2}
+                    height={v}
+                    fill="currentColor"
+                  />
+                ))}
+              </svg>
+              LISTENER <strong>1379</strong>
+            </button>
+            <nav>
+              {menu.map((m, i) => {
+                const Icon = [Orbit, Radio, Trophy, BookOpen, Bookmark][i]
+                return (
+                  <button
+                    title={m}
+                    key={m}
+                    className={
+                      (menu.includes(panel) ? panel : menu[0]) === m
+                        ? "active"
+                        : ""
+                    }
+                    onClick={() =>
+                      i ? switchPanel(m) : (choose(null), reset())
+                    }
+                  >
+                    <Icon />
+                    <span>{m}</span>
+                  </button>
+                )
+              })}
+            </nav>
+            <div className="actions">
+              <button title="Mission briefing" onClick={() => show("Briefing")}>
+                ?
+              </button>
+              <button title="Settings" onClick={() => switchPanel("Settings")}>
+                <Settings2 />
+              </button>
+              {document.fullscreenEnabled && (
+                <button
+                  title="Fullscreen"
+                  onClick={() =>
+                    full
+                      ? document.exitFullscreen()
+                      : document.documentElement.requestFullscreen()
+                  }
+                >
+                  {full ? <Minimize /> : <Maximize />}
+                </button>
+              )}
+            </div>
+          </header>
+          <section>
+            {system ? (
+              <button onClick={() => choose(s)}>
+                <ArrowLeft /> Back to map
+              </button>
+            ) : (
+              <>
+                <small>
+                  <span className="dash" /> MILKY WAY <ChevronRight /> ORION ARM
+                </small>
+                <h1>{s ? name(s) : "Search for life"}</h1>
+                {s ? (
+                  <button
+                    className="returnSol"
+                    onClick={() => {
+                      choose(null)
+                      reset()
+                    }}
+                  >
+                    <ArrowLeft /> Return to the Sun · {ly(s)} ly
+                  </button>
+                ) : (
+                  <p>Select a star to see why it’s worth searching.</p>
+                )}
+              </>
+            )}
+          </section>
+          {!system && (
+            <div className="zoom box">
+              <button title="Zoom in" onClick={() => changeZoom(1.45)}>
+                <Plus />
+              </button>
+              <button title="Zoom out" onClick={() => changeZoom(1 / 1.45)}>
+                <Minus />
+              </button>
+              <button
+                title="Return to the Sun"
+                onClick={() => {
+                  choose(null)
+                  reset()
+                }}
+              >
+                <Crosshair />
+              </button>
+            </div>
+          )}
+          {!system && (
+            <Survey
+              actions={actions}
+              selected={s}
+              choose={choose}
+              show={show}
+              visit={visit}
+            />
+          )}
+          {s && system && (
+            <aside className="box intel">
+              <div className="cap">
+                <small>
+                  <Scan /> SYSTEM INTEL
+                </small>
+                <button title="Close details" onClick={() => choose(null)}>
+                  <X />
+                </button>
+              </div>
+              <div className="hero">
+                <img src={art} alt="Illustrative stellar surface" />
+                <div>
+                  <h2>{name(s)}</h2>
+                  <p>
+                    {s.st_spectype || "Unclassified"}{" "}
+                    {s.st_teff &&
+                      " / " +
+                        Math.round(s.st_teff).toLocaleString("en-US") +
+                        " K"}
+                  </p>
+                </div>
+                <button
+                  title={selected ? "Remove bookmark" : "Save target"}
+                  onClick={() => {
+                    const next = selected
+                      ? saved.filter((v) => v !== s.hostname)
+                      : [...saved, s.hostname]
+                    save(next)
+                    write("saved", next)
+                  }}
+                >
+                  <Bookmark
+                    fill={selected ? "#ffae56" : "none"}
+                    color={selected ? "#ffae56" : undefined}
+                  />
+                </button>
+              </div>
+              <div className="details">
+                <div className="stats">
+                  <div>
+                    Distance
+                    <strong>
+                      {ly(s)} <em>LY</em>
+                    </strong>
+                  </div>
+                  <div>
+                    Known planets
+                    <strong>{s === initial ? "—" : s.sy_pnum}</strong>
+                  </div>
+                </div>
+                <small>PLANET / EARTH RADII / FLUX</small>
+                <div className="planets">
+                  {profile(s).planets.map((p) => (
+                    <p key={p.planet}>
+                      {p.planet}
+                      <span>
+                        {p.radius ? (p.estimated ? "~" : "") + p.radius : "—"} /{" "}
+                        {p.flux ? p.flux + "×" : "—"} {p.match ? "✓" : ""}
+                      </span>
+                    </p>
+                  ))}
+                </div>
+                <p>~ Estimated radius · ✓ Screen match</p>
+                <p>Orbits are illustrative.</p>
+                <button className="primary" onClick={() => choose(s)}>
+                  Return to map
+                  <ArrowLeft />
+                </button>{" "}
+              </div>
+            </aside>
+          )}
+          {!system && (
+            <footer>
+              <button className="box" onClick={() => switchPanel("Layers")}>
+                <Layers />
+                Map layers
+              </button>
+              <button className="box" onClick={() => cinematic(true)}>
+                <Play />
+                Cinematic
+              </button>
+            </footer>
+          )}
+        </>
+      )}
+      <div className="scale" hidden={tour || system}>
+        <div id="scale" />
+        ├──────────┤
+      </div>
+      {!tour && (
+        <a
+          href="https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html"
+          target="_blank"
+          rel="noreferrer"
+        >
+          NASA Exoplanet Archive <ArrowUpRight />
+        </a>
+      )}
+      {tour && (
+        <div className="caption">
+          <small>OBSERVATORY TOUR</small>
+          <h2>
+            {s && name(s)} · {s && ly(s)} LY
+          </h2>
+          <button className="box" onClick={() => cinematic(false)}>
+            <Pause />
+            Exit cinematic
+          </button>
+        </div>
+      )}
+      <Expedition page={panel} go={show} state={research} />
+      {panel && !panel.startsWith("Inspect/") && !pages.includes(panel) && (
+        <div className="shade" onClick={() => show("")}>
+          <article className="box" onClick={(e) => e.stopPropagation()}>
+            <div className="cap">
+              <h2>{panel}</h2>
+              <button title="Close" onClick={() => show("")}>
+                <X />
+              </button>
+            </div>
+            {panel === "Settings" ? (
+              <>
+                <p>
+                  Renderer <span>{backend}</span>
+                </p>
+                <p>Render resolution</p>
+                <div className="row">
+                  {["Auto", "Eco", "High"].map((q) => (
+                    <button
+                      key={q}
+                      className={map.quality === q ? "active" : ""}
+                      onClick={() => {
+                        map.quality = q
+                        update((x) => x + 1)
+                      }}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+                <p>
+                  Drag to rotate. Scroll or pinch to zoom. Select a star to
+                  queue research. Distance uses a logarithmic scale. The solar
+                  orbits and dotted transmissions are illustrations.
+                </p>
+                <p>
+                  Positions are relative to the Sun. The galaxy backdrop and
+                  stellar surfaces are illustrations. Visits and bookmarks stay
+                  on this device.
+                </p>
+              </>
+            ) : panel === "Layers" ? (
+              <>
+                {(["labels", "coverage"] as const).map((k) => (
+                  <button
+                    key={k}
+                    onClick={() => {
+                      map[k] = !map[k]
+                      update((x) => x + 1)
+                    }}
+                  >
+                    {k === "labels"
+                      ? "System names"
+                      : "Highlight visited systems"}
+                    {map[k] && <Check />}
+                  </button>
+                ))}
+                <p>
+                  {map.visited.length} of {stars.length} systems visited on this
+                  device. Teal rings indicate visits. Dotted routes trace your
+                  local results.
+                </p>
+              </>
+            ) : (
+              <>
+                <label>
+                  <Search />
+                  <input
+                    autoFocus
+                    placeholder="Find a star system"
+                    value={query}
+                    onChange={(e) => filter(e.target.value)}
+                  />
+                </label>
+                <div className="list">
+                  {list.map((t) => (
+                    <button key={t.hostname} onClick={() => actions.select(t)}>
+                      <Globe2 />
+                      {name(t)}
+                      <span>{ly(t)} LY</span>
+                    </button>
+                  ))}
+                  {!list.length && (
+                    <p>
+                      {query
+                        ? "No matching systems."
+                        : "Open View planets to bookmark a system."}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+          </article>
+        </div>
+      )}
+    </main>
+  )
+}
+createRoot(document.getElementById("root")!).render(<App />)

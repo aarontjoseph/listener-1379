@@ -1,0 +1,377 @@
+nav {
+  gap: clamp(6px, 1.6vw, 28px);
+}
+.markers .label {
+  font-family: "IBM Plex Mono";
+  font-size: 11px;
+  font-weight: 400;
+}
+.markers button {
+  will-change: transform;
+}
+
+.markers button.label:before {
+  width: 6px;
+  height: 6px;
+  left: 9px;
+}
+.markers .label:after {
+  inset: 4px;
+}
+.missionShade {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: #010610bb;
+  backdrop-filter: blur(7px);
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 18px;
+}
+.console {
+  width: min(890px, 96vw);
+  max-height: 94dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 26px 36px;
+  border: 1px solid #abbfde40;
+  background: linear-gradient(130deg, #122030f5, #070d16fa 75%);
+  box-shadow: 0 18px 70px #0007;
+  border-radius: 12px;
+}
+.console .cap {
+  padding: 0 0 16px;
+  margin-bottom: 20px;
+}
+.console h1 {
+  font-size: 38px;
+  margin: 14px 0;
+  font-weight: 700;
+}
+.console h2 {
+  font-weight: 500;
+  font-size: 22px;
+  margin: 10px 0;
+}
+.console p {
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 14px 0;
+  color: #bccbdd;
+}
+.console button {
+  min-height: 40px;
+}
+.console button:hover {
+  background: #ffffff0c;
+}
+.console button.primary:hover {
+  background: #ffd08f;
+}
+.console button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.console input,
+.console select {
+  border: 1px solid var(--line);
+  background: #070f18;
+  padding: 10px 14px;
+  border-radius: 4px;
+  margin: 6px 0;
+  color: white;
+}
+.console label {
+  border: none;
+  padding: 0;
+  text-transform: capitalize;
+  justify-content: space-between;
+}
+.console label input {
+  width: 60%;
+}
+.console input[type="color"] {
+  height: 32px;
+  padding: 2px;
+  cursor: pointer;
+}
+.console a {
+  position: static;
+  display: inline-flex;
+  color: var(--a);
+}
+.console .notice {
+  color: #81e7cb;
+}
+.split {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 36px;
+  align-items: center;
+}
+.vessel {
+  position: relative;
+  width: 100%;
+  height: clamp(225px, 37vh, 400px);
+  background: radial-gradient(ellipse, #36516d44, transparent 70%);
+  cursor: grab;
+  touch-action: none;
+  overflow: hidden;
+}
+.vessel canvas {
+  position: static;
+}
+.launch {
+  text-align: center;
+}
+.welcome {
+  background: linear-gradient(90deg, #030912f5 6%, #0812229e 55%, #04101c22);
+  backdrop-filter: none;
+  overflow: hidden;
+}
+main:has(.welcome)
+  :is(
+    .markers,
+    aside,
+    section,
+    footer,
+    header,
+    .actions,
+    .zoom,
+    .scale,
+    main > a
+  ) {
+  visibility: hidden;
+}
+.welcome .console {
+  width: min(1260px, 100%);
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+.intro {
+  grid-template-columns: 1fr 1.3fr;
+  gap: 0;
+  padding: 4vh 0;
+}
+.intro h1 {
+  font-size: clamp(40px, 5.6vw, 84px);
+  line-height: 1.02;
+  letter-spacing: -0.06em;
+  margin: 24px 0;
+}
+.intro p {
+  font-size: clamp(15px, 1.24vw, 18px);
+  color: #cfdae7;
+  max-width: 420px;
+}
+.intro .primary {
+  margin-top: 30px;
+  max-width: 330px;
+  height: 50px;
+}
+.intro .vessel {
+  height: min(55vh, 48vw);
+  background: none;
+}
+.intro > div + div small {
+  justify-content: center;
+  color: #ccd8e7;
+}
+.tabs,
+.record {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0;
+  gap: 6px;
+}
+.tabs .active {
+  border-bottom: 2px solid var(--a);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 4px;
+}
+.grid button {
+  border-radius: 2px;
+  aspect-ratio: 1;
+  min-height: 0;
+  background: #324759;
+  padding: 0;
+  border: 1px solid #d4efff17;
+}
+.grid .done {
+  background: #37c4a4;
+}
+.grid .flag {
+  background: #ff9735;
+}
+.grid .working {
+  background: white;
+}
+.grid .focus,
+.grid button:hover {
+  outline: 2px solid var(--a);
+  background: #aa742e;
+}
+.console .legend {
+  font: var(--mono);
+  line-height: 1.8;
+}
+.console .shipLink {
+  font: var(--mono);
+  color: var(--a);
+}
+.console .shipLink + .vessel {
+  height: 170px;
+}
+.console canvas[aria-label] {
+  position: static;
+  width: 100%;
+  height: 220px;
+  image-rendering: pixelated;
+}
+summary {
+  cursor: pointer;
+  color: var(--a);
+}
+.console details {
+  padding: 12px 0;
+}
+@media (max-width: 1150px) {
+  nav span {
+    display: none;
+  }
+  nav {
+    gap: 14px;
+  }
+  nav button {
+    padding: 9px;
+  }
+}
+@media (max-width: 759px) {
+  header {
+    flex-wrap: wrap;
+    height: 90px;
+  }
+  nav {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: space-between;
+    height: 44px;
+  }
+  header .brand {
+    height: 44px;
+  }
+  .zoom,
+  section {
+    top: 102px;
+  }
+  .console {
+    padding: 14px 18px;
+  }
+  .missionShade {
+    padding: 4px;
+  }
+  .split {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .console h1 {
+    font-size: 27px;
+  }
+  .console p {
+    font-size: 13px;
+    margin: 10px 0;
+  }
+  .intro h1 {
+    font-size: 40px;
+    margin: 10px 0;
+  }
+  .intro {
+    padding: 0;
+  }
+  .intro .vessel {
+    height: 22vh;
+  }
+  .intro > div + div {
+    grid-row: 1;
+  }
+  .intro > div + div small {
+    display: none;
+  }
+  .console .cap {
+    margin-bottom: 12px;
+    padding-bottom: 6px;
+  }
+  .console small {
+    font-size: 10px;
+  }
+  .console .primary {
+    margin-top: 10px;
+  }
+  .grid {
+    max-width: 250px;
+    margin: auto;
+  }
+  .console .shipLink + .vessel {
+    height: 112px;
+  }
+  .tabs {
+    justify-content: flex-start;
+  }
+  .record {
+    font-size: 12px;
+  }
+  .console .vessel {
+    max-height: 230px;
+  }
+  .console button {
+    font-size: 13px;
+  }
+}
+
+.console .grid {
+  max-width: min(330px, 40vh);
+}
+.console .vessel + small {
+  margin-top: 10px;
+}
+.missionShade:not(.welcome) .console {
+  scrollbar-color: #415670 transparent;
+}
+.telemetry {
+  margin-top: 16px;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
+}
+.console .shipLink + .vessel {
+  height: 195px;
+}
+@media (max-width: 759px) {
+  .console .grid {
+    max-width: 210px;
+  }
+  .console .shipLink + .vessel {
+    height: 115px;
+  }
+  .telemetry {
+    display: none;
+  }
+  .console .cap {
+    position: sticky;
+    top: -15px;
+    background: #101b28;
+    z-index: 1;
+    padding-top: 8px;
+  }
+  .welcome .cap {
+    background: none;
+    position: static;
+  }
+}

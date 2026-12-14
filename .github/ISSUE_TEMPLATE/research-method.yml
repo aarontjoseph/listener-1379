@@ -1,0 +1,45 @@
+name: Propose a research method
+description: Request scientific review of a reproducible analysis
+title: "[Method] "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Method name and immutable version
+    validations:
+      required: true
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: What measurable prediction would falsify the hypothesis?
+      description: Include alternative explanations and a control design.
+    validations:
+      required: true
+  - type: textarea
+    id: datasets
+    attributes:
+      label: Observation provenance
+      description: Provide archive links, checksums, permissions, calibration, units and attribution.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Algorithm and data contract
+      description: Describe input and result schemas, thresholds, uncertainty and reproducibility.
+    validations:
+      required: true
+  - type: textarea
+    id: evaluation
+    attributes:
+      label: Benchmark and limits
+      description: Report nulls, injected examples, interference, selection bias, error rates and runtime.
+    validations:
+      required: true
+  - type: textarea
+    id: compute
+    attributes:
+      label: Requested community compute
+      description: Estimate observations, CPU time, bandwidth, RAM, model usage and stop conditions. Describe how results will be independently reviewed.
+    validations:
+      required: true

@@ -1,0 +1,313 @@
+import { randomBytes, randomUUID, createHash } from "node:crypto"
+import { createRemoteJWKSet, jwtVerify } from "jose"
+
+const issuer = "https://auth.openai.com",
+  resource = "https://api.openai.com/v1"
+const nonce = () => randomBytes(32).toString("base64url")
+const digest = (s) => createHash("sha256").update(s).digest("base64url")
+const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
+export function modelChoices(catalog) {
+  // ChatGPT plan access returns slugs and visibility, unlike a standard API key.
+  const choices = Array.isArray(catalog?.models)
+    ? catalog.models
+        .filter((m) => m?.visibility === "list")
+        .map((m) => [m.slug, m.display_name])
+    : Array.isArray(catalog?.data)
+      ? catalog.data.map((m) => [m?.id, m?.id])
+      : []
+  return Object.fromEntries(
+    choices
+      .filter(([id]) => typeof id === "string" && id.trim())
+      .map(([id, name]) => [
+        id,
+        typeof name === "string" && name.trim() ? name : id,
+      ]),
+  )
+}
+export async function readReview(stream) {
+  let pending = "",
+    text = ""
+  for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+    pending += chunk
+    const lines = pending.split(/\r?\n/)
+    pending = lines.pop()
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue
+      const event = JSON.parse(line.slice(5))
+      if (event.type === "response.output_text.delta") text += event.delta
+      if (event.type === "response.completed" && text.trim())
+        return { ai: text, tokens: event.response?.usage?.total_tokens }
+      if (
+        ["error", "response.failed", "response.incomplete"].includes(event.type)
+      )
+        throw Error("Incomplete review")
+    }
+  }
+  throw Error("Incomplete review")
+}
+
+export function connection(db, request = fetch, jwks = keys) {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS installation(host TEXT);CREATE TABLE IF NOT EXISTS registrations(id TEXT PRIMARY KEY,client TEXT,subject TEXT)",
+  )
+  const host =
+    db.prepare("SELECT host FROM installation").get()?.host ||
+    "urn:uuid:" + randomUUID()
+  db.prepare(
+    "INSERT INTO installation SELECT ? WHERE NOT EXISTS(SELECT 1 FROM installation)",
+  ).run(host)
+  const pending = new Map(),
+    sessions = new Map()
+  const sweep = setInterval(() => {
+    for (const records of [pending, sessions])
+      for (const [id, value] of records)
+        if (value.expires <= Date.now()) records.delete(id)
+  }, 60000)
+  sweep.unref()
+  return async function chat(req, res, path, body, send) {
+    const local = "127.0.0.1:" + req.socket.localPort,
+      origin = "http://" + local
+    if (
+      req.socket.localAddress !== "127.0.0.1" ||
+      req.socket.remoteAddress !== "127.0.0.1" ||
+      req.headers.host !== local
+    )
+      return send(
+        { error: "ChatGPT requires a local 127.0.0.1 installation." },
+        403,
+      )
+    const cookie = (name) =>
+      req.headers.cookie
+        ?.split("; ")
+        .find((pair) => pair.startsWith(name + "="))
+        ?.slice(name.length + 1) || ""
+    const stamp = (name, value, age) =>
+      name + "=" + value + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + age
+    const session = cookie("discovery"),
+      active = sessions.get(session)
+    const redirect = origin + "/auth/callback"
+    res.setHeader("Referrer-Policy", "no-referrer")
+    if (path === "/auth/callback") {
+      const back = (code) => {
+        res.writeHead(303, { Location: "/?discovery=" + code })
+        res.end()
+      }
+      const params = new URL(req.url, origin).searchParams
+      const state = params.get("state"),
+        flow = pending.get(state)
+      if (
+        !flow ||
+        flow.bind !== cookie("authorize") ||
+        flow.expires < Date.now()
+      )
+        return back("expired")
+      pending.delete(state)
+      if (params.has("error"))
+        return back(
+          params.get("error") === "access_denied" ? "denied" : "authorization",
+        )
+      const client = params.get("client_id") || flow.saved?.client,
+        code = params.get("code")
+      if (
+        !code ||
+        !client ||
+        client === "dynamic_agent_client" ||
+        (flow.saved && flow.saved.client !== client)
+      )
+        return back("invalid")
+      let step = "exchange"
+      try {
+        const exchange = await request(issuer + "/api/accounts/oauth/token", {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            client_id: client,
+            code_verifier: flow.verifier,
+            redirect_uri: redirect,
+            resource,
+          }),
+        })
+        if (!exchange.ok) return back("exchange")
+        const tokens = await exchange.json()
+        step = "identity"
+        const { payload } = await jwtVerify(tokens.id_token, jwks, {
+          issuer,
+          audience: client,
+          algorithms: ["RS256"],
+          requiredClaims: ["exp", "sub", "nonce", "iat"],
+        })
+        if (
+          payload.nonce !== flow.nonce ||
+          !payload.sub ||
+          (flow.saved && flow.saved.subject !== digest(payload.sub))
+        )
+          return back("invalid")
+        const reg = flow.saved?.id || nonce()
+        db.prepare("INSERT OR REPLACE INTO registrations VALUES(?,?,?)").run(
+          reg,
+          client,
+          digest(payload.sub),
+        )
+        const cookies = [
+          stamp("registration", reg, 31536000),
+          stamp("authorize", "", 0),
+        ]
+        res.setHeader("Set-Cookie", cookies)
+        if (
+          !tokens.access_token ||
+          !(tokens.expires_in > 0) ||
+          !tokens.scope?.split(" ").includes("chatgpt.tokens.use.direct")
+        )
+          return back("permission")
+        const id = nonce(),
+          ttl = Math.min(3600, Math.floor(tokens.expires_in))
+        sessions.delete(session)
+        sessions.set(id, {
+          token: tokens.access_token,
+          expires: Date.now() + ttl * 1000,
+        })
+        res.setHeader("Set-Cookie", [...cookies, stamp("discovery", id, ttl)])
+        return back("connected")
+      } catch {
+        return back(step)
+      }
+    }
+    if (req.headers.origin !== origin)
+      return send({ error: "Open Listener on its local origin." }, 403)
+    if (path === "/api/chat/start") {
+      const saved = body.newAccount
+        ? null
+        : db
+            .prepare("SELECT * FROM registrations WHERE id=?")
+            .get(cookie("registration"))
+      const flow = {
+        saved,
+        bind: nonce(),
+        nonce: nonce(),
+        verifier: nonce(),
+        expires: Date.now() + 600000,
+      }
+      const state = nonce()
+      pending.set(state, flow)
+      res.setHeader("Set-Cookie", stamp("authorize", flow.bind, 600))
+      const params = new URLSearchParams({
+        client_id: saved?.client || "dynamic_agent_client",
+        ...(!saved ? { agent_name_hint: "Listener 1379" } : {}),
+        ext_agent_host_id: host,
+        response_type: "code",
+        redirect_uri: redirect,
+        scope:
+          "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+        resource,
+        state,
+        nonce: flow.nonce,
+        code_challenge_method: "S256",
+        code_challenge: digest(flow.verifier),
+      })
+      return send({ url: issuer + "/api/accounts/authorize?" + params })
+    }
+    if (path === "/api/chat/disconnect") {
+      sessions.delete(session)
+      res.setHeader("Set-Cookie", [
+        stamp("discovery", "", 0),
+        stamp("authorize", "", 0),
+      ])
+      return send({})
+    }
+    if (!active || active.expires <= Date.now())
+      return send(
+        path === "/api/chat/status"
+          ? { connected: false }
+          : { error: "Sign in with ChatGPT again." },
+        path === "/api/chat/status" ? 200 : 401,
+      )
+    const headers = {
+      Authorization: "Bearer " + active.token,
+      "Content-Type": "application/json",
+    }
+    const ctl = new AbortController()
+    res.once("close", () => ctl.abort())
+    const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)])
+    try {
+      if (path === "/api/chat/status") {
+        if (!active.models) {
+          const catalog = await request(resource + "/models", {
+            headers,
+            signal,
+            redirect: "error",
+          })
+          if (!catalog.ok) {
+            if (catalog.status === 401) sessions.delete(session)
+            return send(
+              {
+                error:
+                  catalog.status === 401
+                    ? "Session expired. Connect ChatGPT again."
+                    : "Signed in, but ChatGPT couldn't list models (" +
+                      catalog.status +
+                      "). Check plan and workspace access or retry.",
+              },
+              502,
+            )
+          }
+          active.labels = modelChoices(await catalog.json())
+          active.models = Object.keys(active.labels)
+          if (!active.models.length) {
+            delete active.models
+            return send(
+              {
+                error:
+                  "Signed in, but no visible models are available. Check plan access or switch accounts.",
+              },
+              403,
+            )
+          }
+        }
+        return send({
+          connected: true,
+          models: active.models,
+          labels: active.labels,
+        })
+      }
+      if (
+        path !== "/api/chat/review" ||
+        !active.models?.includes(body.model) ||
+        typeof body.input !== "string" ||
+        !body.input.length ||
+        body.input.length > 6000
+      )
+        return send({ error: "Check the model and review data." }, 400)
+      const response = await request(resource + "/responses", {
+        method: "POST",
+        headers,
+        signal,
+        redirect: "error",
+        body: JSON.stringify({
+          model: body.model,
+          input: [{ role: "user", content: body.input }],
+          store: false,
+          stream: true,
+        }),
+      })
+      if (!response.ok)
+        return send(
+          {
+            error:
+              "ChatGPT review unavailable (" +
+              response.status +
+              "). Check plan access and model.",
+          },
+          response.status,
+        )
+      return send(await readReview(response.body))
+    } catch {
+      return send(
+        { error: "ChatGPT connection failed. Check access or reconnect." },
+        502,
+      )
+    }
+  }
+}

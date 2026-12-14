@@ -1,0 +1,109 @@
+# Listener 1379 · Shared research preview 0.6
+
+[Approved direction](DECISIONS.md) · [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md)
+
+Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, fonts and dependencies retain their own terms and attribution. Network offers a download of the build's corresponding source, including the build scripts. The archive uses a fixed allowlist in bundle.mjs. Add source files to that list and the Docker build context before release. Rebuild after any backend or documentation change.
+
+## Run
+
+Use Node 24 and tar. Install with `npm ci`, then run `npm run dev` to type-check, build and start the Node server. Open http://127.0.0.1:5190/. After the first build, `npm start` restarts the server. Rebuild frontend changes with `npm run build`. Do not serve the project root or use static-only hosting. Browser compute requires the same-origin API. The first start downloads the 71,565,694-byte telescope recording if hip.fil is absent and verifies its SHA-256. A local copy is already present in this workspace. Run `npm test` for the reference benchmark and isolated in-memory network tests.
+
+## First expedition
+
+The home screen is centered on the Sun. Click a star to enqueue research, or use **Screen next 3** to sweep the current priorities. The map preserves direction under rotation, with log-compressed stellar distances, enlarged solar orbits and symbolic probes. Dotted routes appear only for active research. Teal stars have results. Select Sol or use Return to the Sun to recenter. Nothing is transmitted into space. The Log stores the latest result per system locally. Shared radio submissions remain in Network.
+
+Catalog research screens 253 planetary systems using the [NASA composite parameter snapshot](https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name,pl_insol,pl_rade,pl_radelim,pl_insollim,pl_orbper,pl_rade_reflink+from+pscomppars+where+sy_dist%3C25&format=json) in planets.json joined by planet name. The exploratory screen uses radius up to 1.8 Earth radii and incident energy 0.25–1.75 times Earth's, excluding limits and missing values. The ranking in survey.tsx favors matches, values close to Earth, radii with literature references over calculated ones, multiple matching planets and nearby hosts. This is a scheduling heuristic, not a validated measure of habitability, signal detectability or life. Uncertainties are not propagated.
+
+**AI setup** is off by default. Set your own daily token budget per provider. The share starts at 20%. A 25,000-token budget allocates 5,000 to Listener. Click Enable automatic reviews to have this tab interpret new results while you scan. Permission ends on stop, reload, local midnight, insufficient reserve or an error. A new day requires new consent. Separate evidence reviews require an explicit click. Remote evidence reviews share the same ledger. Local one-off Ollama reviews do not need an allocation.
+
+Accounting applies only to this browser profile and origin. It cannot see the subscription balance, model-specific limits, usage elsewhere or monetary cost. Requests are serialized across tabs using Web Locks. Each reserves the UTF-8 byte length of the prompt plus 128 framing units and 400 output tokens, or 2,048 output tokens for ChatGPT. Usage reported by the provider replaces the estimate. Interrupted or unmetered calls retain their reserve for the day. The [ChatGPT preview](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations) does not accept an output token limit. A request can exceed the estimate or incur charges even after stopping. Use provider-side controls for hard limits. Clearing site data removes the ledger. No keys are stored in it.
+
+Choose one of the 17 radio nodes, including HIP 35136, for an automatic first-pass radio assignment, or open Missions for manual window selection. Register before deploying for a reusable account. Otherwise deploying creates a guest pilot on this server. Two browsers connected to one instance share the active queue, verification slots, public results and standings. Guest access requires the original cookie and ends on logout or after 30 days. Use Missions → Customize to switch between the six probes. Each hull remembers its own name, decal, paint and lighting on this device. The selected hull identifies subsequent map submissions. The ship log retains previous call signs. Visited systems and bookmarks are local.
+
+In Missions choose a radio target and deploy. HIP 35136 offers 256 windows, each with 256 frequency bins and 273 timestamps. Each of the 16 other targets offers nine 100 MHz windows. The server assigns the next free primary window atomically when a map target is selected. Gray means unassigned, white active, teal complete and amber flagged. The server grants a 120-second exclusive first pass. Up to three additional accounts can repeat a flagged window. A repeat is a computational cross-check of the same data. Neither a repeat nor a high score independently confirms a celestial source. A fixed window limit applies, so this pilot campaign can run out of assignments.
+
+Explore the resulting waterfall and download a row-major float32 little-endian slice. Network shows the public leaderboard, investigations, history and active probes. A pilot can hold up to three leases. The star cloud runs parallel radio analysis in Web Workers. Available slots are capped at three and reduced for devices with fewer logical cores. Set a lower count on the home map. Model reviews stay sequential. The server reprocesses each new result, caches reference values in memory and rejects mismatches. Scores are for validated matches. They cannot prove a person spent compute or prevent multiple identities.
+
+## Shared work
+
+Network → Investigations lists threshold crossings validated by server recomputation. A different pilot can run a check directly there for 25 points. An ordinary first analysis earns 10. Checks repeat the same telescope data. No extraordinary discovery points or external announcements are issued automatically. Evidence panels link to machine-readable records at `/api/evidence/{id}`, using zero-based IDs and one-based window labels. The report includes measurement, method, source, public pilot attribution and replication count through its submissions.
+
+Use Network → Account to create or join a public group with a shared code. Group codes are case-insensitive, open to all and do not verify affiliations. Leaving or switching groups affects only future submissions. Filter the team and pilot boards by the last seven days, 30 days or all time.
+
+## Volunteer CPU worker
+
+Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.
+
+- WINDOWS sets a bounded run of 1 to 400 windows. The worker stops early if the queue is empty. It holds a single lease and waits one second between windows.
+- TARGET_STAR restricts work to one exact radio hostname. VERIFY=1 requests only other pilots' flagged windows, prioritizing those with fewer checks. Never use additional identities to verify your own work.
+- WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
+
+## Eclipse · Stellar dimming
+
+Select π Mensae or LHS 3844 under Stellar dimming to run the local browser analysis. The light curves are downloaded on demand from the app. This is a benchmark on known planets. No points are awarded. The folded period is supplied from planets.json. A dip alone cannot distinguish a transit from stellar or instrumental variation.
+
+The project uses NASA TESS observations from MAST, processed by SPOC. Download [TIC 261136679](https://archive.stsci.edu/missions/tess/tid/s0001/0000/0002/6113/6679/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits) as pi-men.fits and [TIC 410153553](https://archive.stsci.edu/missions/tess/tid/s0001/0000/0004/1015/3553/tess2018206045859-s0001-0000000410153553-0120-s_lc.fits) as lhs.fits. Run `node import-tess.mjs` to verify the pinned SHA-256 digests and recreate the two derived JSON curves. The importer retains positive finite PDCSAP_FLUX with finite TIME and QUALITY equal to zero. Time is BJD TDB minus 2,457,000 days rounded to seven decimal places. See [π Men c discovery](https://pmc.ncbi.nlm.nih.gov/articles/PMC6662726/) and [NASA LHS 3844](https://exoplanetarchive.ipac.caltech.edu/overview/LHS-3844).
+
+The local contrast compares a centered box of duration D with equally weighted mean flux in two flanking boxes at offsets −2D to −D and D to 2D. Each box requires 80% of expected two-minute samples. D is 150 minutes for π Men and 30 for LHS 3844. Flag positive deficits with robust score ≥5 relative to all valid contrasts using median and 1.4826 times median absolute deviation with a 1 ppm floor. Keep the deepest first and exclude neighbors within 2D. This yields five isolated dips for π Men and one for LHS 3844. The threshold is descriptive. Overlapping samples are correlated.
+
+Fold all valid contrasts at the catalog period in roughly half-duration phase bins. Show median contrast in bins with at least three measurements. The largest median contrast is 273 ppm over five sampled cycles and 3,188 ppm over 53 respectively. These counts describe sampled cycles in the peak bin, not detections. Window selection and phase maximization bias these estimates. No planet radius or life likelihood is inferred.
+
+## Radio data and method
+
+The [Breakthrough Listen GBT filterbank tutorial](https://github.com/UCBerkeleySETI/breakthrough/tree/9fbb457da1c1404495927c2527542b25d788a616/GBT/filterbank_tutorial) supplies one HIP 35136 observation, MJD 57563.808587962965. See science.mjs for the pinned original and digest. HIP 35136 is added separately using the [NASA target list](https://nexsci.caltech.edu/missions/EXEP/EXEPstarlist.html). The other 16 radio targets use the hit-list method below. Catalog ranks cover only the original 253 planetary hosts.
+
+The persistent-1 method divides each power sample by its row's upper median, then averages normalized power per channel. Subtract the upper median across those averages and divide by max(0.001, 1.4826 × median absolute deviation). A score of 8 or more and power at least 1.25 times row median in 60% or more of rows flags a channel. Report the highest scoring qualifying channel, otherwise the highest score. Score units are descriptive and do not imply a Gaussian significance. The first frequency is 1501.4634132385254 MHz, step −0.00286102294921875 MHz and integration 1.073741824 seconds. No off-source control, RFI excision or high-resolution drift search is included. Instrumental lines, band edges and terrestrial emitters can easily trigger this screen. The archived benchmark flags 63 out of 256 windows, which is not a detection count for alien technology.
+
+## Six-pointing radio search
+
+The 400-window campaign adds 144 windows of published Green Bank Telescope turboSETI hit lists. Source data adapted from [Danny C. Price, Breakthrough Listen 1327-star archive, v2](https://doi.org/10.5281/zenodo.7600403), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [original study](https://doi.org/10.3847/1538-3881/ab65f1). This exploratory reanalysis uses a subset and different thresholds. It does not reproduce the authors' pipeline or their candidate classifications.
+
+The files are hit lists, not raw spectra. The importer keeps [uncorrected MHz, drift in Hz/s, S/N] triples, source identifiers, observation coordinates, times and original file hashes. The archive filename is sband2019.tar.gz, but these entries span approximately 1026–1926 MHz. The displayed range comes from file contents. Each 100 MHz interval is lower-inclusive and upper-exclusive, with a 20 kHz comparison margin. A full recording or clean frequency coverage is not implied.
+
+The cadence-1 filter starts from a first-pointing S/N of at least 10 and absolute drift between 0.01 and 4 Hz/s. Two later target scans must have an S/N ≥10 hit within 200 Hz of the linearly predicted frequency and within 0.15 Hz/s of the first drift. Any control hit within 600 Hz of the original or predicted frequency rejects that track. The drift chart checks the sign of the measured offsets against that prediction. Alternate pointings are interference checks, not proof of origin. No correction for multiple comparisons, receiver artifacts or astrophysical contaminants is applied. Surviving tracks are not detections of life.
+
+The synthetic benchmark checks an injected drifting track, an off-target veto and missing recurrence. Running the local algorithm over the entire included subset yields 24 retained first-scan hits across 15 windows. These fixture expectations do not award public points. In window 263, both 51 Peg hits have a direction mismatch. Several systems show hits around 1307 MHz. These observations motivate interference review.
+
+### Reproduce the subset
+
+The app ships with cadences.json and radio-stars.json. To regenerate them from the checked-in NASA HEASARC Hipparcos VOTable and a 16 MiB prefix of the Zenodo file, run the following in the project directory.
+
+```powershell
+curl.exe -fsSL --range 0-16777215 --max-filesize 16777216 https://zenodo.org/records/7600403/files/sband2019.tar.gz -o listen-prefix.gz
+node import-radio.mjs
+npm test
+```
+
+The importer verifies the prefix SHA-256, only reads complete archive entries and never extracts paths. The first two sequences are fixed to HIP 113357 (51 Peg) and HIP 4872 (Gl 49). The remaining sequences require six alternating pointings, nominal 335-second spacing with a 90-second cumulative tolerance, target coordinates within 0.04° and comparison pointings between 0.5° and 15° away. The Hipparcos data come from [NASA HEASARC](https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/hipparcos.html). The query is embedded in hipparcos.xml. The 14 added stars use catalog positions and inverse parallax distances. Missing planetary data for these targets is not evidence of absent planets.
+
+Keep window IDs stable. The SQLite server rejects an unexpected hit archive digest. Do not reorder campaigns or change scoring thresholds without versioning and migrating the dataset.
+
+## ChatGPT plan access
+
+Open the loopback URL on this computer, select AI setup and Continue with ChatGPT. Approve the connection in the browser, select an available model and explicitly enable reviews. The discovery session is separate from pilot authentication. Listener uses the [local OAuth registration flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) and [streaming Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference). Access depends on plan and workspace permissions. Requests may consume plan allowance or credits.
+
+Sign-in has been tested locally with signed test credentials and a simulated browser denial. A real account must still approve a live session and run a review to confirm eligibility. The callback is http://127.0.0.1:5190/auth/callback by default. Only same-machine IPv4 loopback requests are supported. The SQLite database retains the installation ID, registration ID, issued client ID and hashed subject. The access token stays in server memory until disconnect, expiry or restart, for at most one hour. Refresh and ID tokens are discarded. Reconnect to renew. Disconnect ends local access. Manage any remaining authorization through ChatGPT settings. The local flow is disabled on remote deployments.
+
+## Model reviews
+
+Open an evidence report, expand AI review and supply a model ID. The browser calls Ollama on localhost port 11434, OpenAI or OpenRouter only after Send. Provider support depends on local CORS configuration, credentials and compatibility with chat completions. The app does not store keys. Reviewers can explicitly share an allowed follow-up category with model ID and provider. These self-reported suggestions are separate from scoring. Never paste secrets into public fields. Provider spending and availability are not verified by the server.
+
+## Hosting status
+
+Run `npm run benchmark` to validate 144 real radio analyses with 24 simulated pilots and check 1,000 conditional status requests with 40 concurrent readers on loopback. The benchmark always uses an in-memory database. The browser polls every 18 seconds while visible, refreshes on return and uses a pilot-specific ETag. Changes to the network or account invalidate the previous snapshot. This test measures local polling overhead under a fixed workload. It does not establish production capacity.
+
+This is a local single-process MVP. The Node service uses SQLite WAL (listener.sqlite) and serves only the built frontend and API. For an isolated staging environment, persist the database directory, use a TLS proxy preserving the Host header, enable SECURE_COOKIE=1 and keep the Node listener private. HOST, PORT and LISTENER_DB are configurable. Back up SQLite via its online backup API. Do not commit database files or keys. Public deployment, account recovery, anti-abuse protections, moderation, provider-specific pricing, licensing review, multi-instance scheduling and large-scale load tests remain outstanding. No public endpoint or external paid services were provisioned.
+
+## Data
+
+This research makes use of the NASA Exoplanet Archive, which is operated by the California Institute of Technology, under contract with the National Aeronautics and Space Administration under the Exoplanet Exploration Program.
+
+[Composite parameter definitions](https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html) · [Repeat the TAP query](https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+hostname,ra,dec,sy_dist,sy_pnum,st_teff,st_spectype,pl_name,pl_orbsmax+from+pscomppars+where+sy_dist%3C25+order+by+sy_dist&format=json)
+
+stars.json is a snapshot from December 13, 2026 Pacific time. It contains 426 planet records grouped under 253 distinct host names. The distance cut applies to planet records. This is not a census of every star within 25 parsecs. A host uses the first matching record for its displayed properties. Map coordinates convert right ascension, declination and distance to Sun-relative Cartesian light-years, then apply rotation and orthographic projection. Distances use a logarithmic scale on the map. Stars may overlap at this scale. The procedural galaxy is decorative and has no coordinate alignment. Stellar artwork, orbital spacing and orbital phases are illustrative.
+
+
+
+## Optional container build
+
+The Dockerfile is provided for staging and has not been tested here. Build with `docker build -t listener-1379 .` and run with `docker run --rm -p 127.0.0.1:5190:5190 -v listener-state:/state listener-1379` after stopping any local server on the same port. Container startup needs outbound HTTPS for the checksum-verified filterbank download. The named volume keeps accounts and results between runs.

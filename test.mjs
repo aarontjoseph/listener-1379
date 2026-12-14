@@ -1,0 +1,488 @@
+import test from "node:test"
+import piMen from "./tess-261136679.json" with { type: "json" }
+import lhs from "./tess-410153553.json" with { type: "json" }
+import { dimming, fold, photometry } from "./dimming.ts"
+test("stellar dimming handles gaps, nulls and an injected transit", () => {
+  const time = Array.from({ length: 1440 }, (_, i) => i / 720)
+  const flux = time.map(() => 1)
+  assert.equal(dimming({ time, flux }, 30).dips.length, 0)
+  const injected = flux.map((f, i) => (Math.abs(720 - i) < 8 ? 0.99 : f))
+  const { dips } = dimming({ time, flux: injected }, 30)
+  assert.equal(dips.length, 1)
+  assert.ok(Math.abs(dips[0].time - 1) < 0.003)
+  assert.equal(
+    dimming(
+      {
+        time: time.filter((t) => Math.abs(1 - t) > 0.02),
+        flux: injected.filter((_, i) => Math.abs(1 - time[i]) > 0.02),
+      },
+      30,
+    ).dips.length,
+    0,
+  )
+})
+test("TESS sector 1 known transit benchmarks", () => {
+  for (const [curve, count, hits, contrast, cycles] of [
+    [piMen, 18264, 5, 273, 5],
+    [lhs, 18275, 1, 3188, 53],
+  ]) {
+    const p = photometry[curve.host]
+    assert.equal(curve.time.length, count)
+    const { dips, depths } = dimming(curve, p.minutes)
+    assert.equal(dips.length, hits)
+    const result = fold(depths, p.period, p.minutes)
+    assert.equal(Math.round(result.depth), contrast)
+    assert.equal(result.cycles, cycles)
+    if (curve === piMen)
+      assert.ok(Math.abs((dips[4].time - dips[0].time) / 4 - p.period) < 0.01)
+  }
+})
+import assert from "node:assert/strict"
+import { slice } from "./data.mjs"
+import { work } from "./worker.mjs"
+import { analyze, rows, width, count } from "./science.mjs"
+process.env.LISTENER_DB = ":memory:"
+const { server } = await import("./server.mjs")
+test("flat field, injected carrier, and intermittent impulse", () => {
+  const data = new Float32Array(width * rows).fill(1)
+  assert.equal(analyze(data, 0).hits, 0)
+  data[0] = 1000
+  assert.equal(analyze(data, 0).hits, 0)
+  for (let t = 0; t < rows; t++) data[t * width + 45] = 2
+  const result = analyze(data, 0)
+  assert.equal(result.hits, 1)
+  assert.equal(result.channel, 45)
+})
+test("archive checks and deterministic benchmark across all windows", () => {
+  assert.throws(() => slice(-1))
+  assert.throws(() => slice(count))
+  assert.equal(analyze(slice(2), 2).channel, 512)
+  assert.equal(
+    Array.from({ length: count }, (_, id) => analyze(slice(id), id)).filter(
+      (r) => r.hits,
+    ).length,
+    63,
+  )
+})
+test("leased window, validation, verification, session recovery and concurrency", async (t) => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => server.close())
+  const base = "http://127.0.0.1:" + server.address().port + "/api/"
+  function client() {
+    let cookie = ""
+    return async (action, data) => {
+      const response = await fetch(base + action, {
+        method: data ? "POST" : "GET",
+        headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      })
+      cookie = response.headers.get("set-cookie")?.split(";")[0] || cookie
+      return response.json()
+    }
+  }
+  const a = client(),
+    b = client()
+  const user = { name: "observer", password: "test-only-phrase" }
+  assert.equal(
+    (await a("account", { ...user, register: true })).player,
+    user.name,
+  )
+  await a("logout", {})
+  assert.ok((await a("account", { ...user, password: "wrong-secret" })).error)
+  assert.equal((await a("account", user)).player, user.name)
+  const job = { id: 2, probe: "Voyager" }
+  const contenders = await Promise.all([a("claim", job), b("claim", job)])
+  assert.equal(contenders.filter((x) => x.error).length, 1)
+  const [first, second] = contenders[0].error ? [b, a] : [a, b]
+  assert.ok((await first("submit", { id: 2, result: {} })).error)
+  const response = await fetch(base + "data/2")
+  const task = {
+    id: 2,
+    result: analyze(new Float32Array(await response.arrayBuffer()), 2),
+  }
+  assert.equal((await first("submit", task)).points, 10)
+  assert.ok((await first("claim", job)).error)
+  assert.ok((await first("submit", task)).error)
+  assert.equal((await second("claim", job)).id, 2)
+  assert.equal((await second("submit", task)).points, 25)
+  assert.equal((await a("state")).leaderboard.length, 2)
+  const suggestion = {
+    id: 2,
+    provider: "Ollama",
+    model: "model-id",
+    followup: "Instrument check",
+  }
+  assert.ok((await first("review", { ...suggestion, id: 1 })).error)
+  await first("review", suggestion)
+  assert.equal((await a("state")).reviews[0].followup, "Instrument check")
+  const scans = await a("cadence/256")
+  assert.equal(scans.length, 6)
+  assert.equal((await a("claim", { id: 256, probe: "Voyager" })).id, 256)
+  assert.equal(
+    (await a("submit", { id: 256, result: compare(scans, 256) })).points,
+    10,
+  )
+  const pair = [client(), client()]
+  const assigned = await Promise.all(
+    pair.map((c) => c("claim", { host: "51 Peg", probe: "Test" })),
+  )
+  assert.deepEqual(assigned.map((r) => r.id).sort(), [257, 258])
+  await Promise.all(pair.map((c) => c("stop", {})))
+  const fleet = client()
+  const pilot = await fleet("pilot", {})
+  assert.ok((await fleet("team", { team: "PII space" })).error)
+  await fleet("team", { team: "Lab-24" })
+  assert.equal((await fleet("state")).team, "LAB-24")
+  assert.ok((await fleet("evidence/262")).error)
+  const claims = await Promise.all(
+    [261, 262, 263].map((id) => fleet("claim", { id, probe: "Voyager" })),
+  )
+  assert.ok(claims.every((c) => c.player === pilot.player))
+  assert.ok((await fleet("claim", { id: 264, probe: "Voyager" })).error)
+  await fleet("stop", { id: 261 })
+  assert.equal((await fleet("state")).active.length, 2)
+  const result = compare(await fleet("cadence/262"), 262)
+  assert.equal((await fleet("submit", { id: 262, result })).points, 10)
+  assert.equal((await fleet("state")).active[0].id, 263)
+  await fleet("team", { team: "" })
+  assert.equal(
+    (await fleet("state")).runs.find((r) => r.id === 262).team,
+    "LAB-24",
+  )
+  const registry = await b("evidence/262")
+  assert.deepEqual(registry.measurement, result)
+  assert.equal(registry.provenance.pointings.length, 6)
+  assert.equal(registry.window, 263)
+  assert.equal(registry.provenance.pointings[0].hits, undefined)
+  assert.equal((await b("evidence/2")).submissions.length, 2)
+  await fleet("stop", { id: 263 })
+  const agents = Array.from({ length: 32 }, client)
+  const results = await Promise.all(
+    agents.map((c) => c("claim", { id: 0, probe: "Oracle" })),
+  )
+  assert.equal(results.filter((x) => !x.error).length, 1)
+  const winner = agents[results.findIndex((x) => !x.error)]
+  await winner("stop", {})
+  assert.equal((await a("state")).active.length, 0)
+  const origin = new URL(base).origin
+  const logs = []
+  const recorder = { origin, log: (r) => logs.push(r) }
+  assert.equal(await work({ ...recorder, host: "51 Peg", verify: true }), 1)
+  assert.equal(logs[0].points, 25)
+  assert.equal(logs[0].window, 263)
+  assert.equal(await work({ ...recorder, host: "HIP 35136" }), 1)
+  assert.equal(logs[1].points, 10)
+  assert.equal(await work({ ...recorder, host: "Gl 49", verify: true }), 0)
+  await assert.rejects(work({ origin: "http://example.com" }), /loopback/)
+  await assert.rejects(work({ origin, limit: -1 }), /WINDOWS/)
+})
+import { connection, readReview, modelChoices } from "./chatgpt.mjs"
+import { generateKeyPair, SignJWT } from "jose"
+import { DatabaseSync } from "node:sqlite"
+import { stability } from "./science.mjs"
+import { createHash } from "node:crypto"
+test("three independent time bins preserve peak counts", () => {
+  const data = slice(2),
+    peak = analyze(data, 2)
+  assert.deepEqual(stability(data, peak.channel), [91, 91, 91])
+})
+test("local ChatGPT registration, callback validation and streamed inference", async () => {
+  const { privateKey, publicKey } = await generateKeyPair("RS256")
+  let auth,
+    exchanges = 0,
+    denied = false
+  const chat = connection(
+    new DatabaseSync(":memory:"),
+    async (url, options) => {
+      if (url.endsWith("/token")) {
+        exchanges++
+        assert.equal(options.body.get("client_id"), "oaiapp_test")
+        assert.equal(
+          createHash("sha256")
+            .update(options.body.get("code_verifier"))
+            .digest("base64url"),
+          auth.get("code_challenge"),
+        )
+        const jwt = await new SignJWT({ nonce: auth.get("nonce") })
+          .setProtectedHeader({ alg: "RS256" })
+          .setSubject("local-test")
+          .setIssuer("https://auth.openai.com")
+          .setAudience("oaiapp_test")
+          .setIssuedAt()
+          .setExpirationTime("2m")
+          .sign(privateKey)
+        return Response.json({
+          id_token: jwt,
+          access_token: "test",
+          scope: denied ? "openid" : "chatgpt.tokens.use.direct",
+          expires_in: 300,
+        })
+      }
+      assert.equal(options.headers.Authorization, "Bearer test")
+      if (url.endsWith("/models"))
+        return Response.json({
+          models: [
+            { slug: "hidden", visibility: "hide" },
+            {
+              slug: "model-test",
+              display_name: "Test model",
+              visibility: "list",
+            },
+          ],
+        })
+      const body = JSON.parse(options.body)
+      assert.equal(body.store, false)
+      assert.equal(body.stream, true)
+      assert.equal("max_output_tokens" in body, false)
+      return new Response(
+        'data: {"type":"response.output_text.delta","delta":"review"}\n\ndata: {"type":"response.completed","response":{"usage":{"total_tokens":51}}}\n\n',
+      )
+    },
+    publicKey,
+  )
+  const origin = "http://127.0.0.1:5190",
+    cookies = {}
+  async function call(path, body = {}) {
+    const headers = {
+      origin,
+      host: "127.0.0.1:5190",
+      cookie: Object.values(cookies).join("; "),
+    }
+    const req = {
+      headers,
+      url: path,
+      socket: {
+        localAddress: "127.0.0.1",
+        remoteAddress: "127.0.0.1",
+        localPort: 5190,
+      },
+    }
+    let output
+    const res = {
+      once() {},
+      end() {},
+      writeHead(_, h) {
+        output = h.Location
+      },
+      setHeader(key, value) {
+        if (key === "Set-Cookie")
+          for (const c of [value].flat())
+            cookies[c.split("=")[0]] = c.split(";")[0]
+      },
+    }
+    await chat(req, res, path.split("?")[0], body, (data) => {
+      output = data
+    })
+    return output
+  }
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.equal(auth.get("client_id"), "dynamic_agent_client")
+  assert.match(await call("/auth/callback?state=bad&code=test"), /expired/)
+  assert.equal(exchanges, 0)
+  const callback =
+    "/auth/callback?state=" +
+    auth.get("state") +
+    "&code=test&client_id=oaiapp_test"
+  assert.match(await call(callback), /connected/)
+  assert.match(await call(callback), /expired/)
+  assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
+  assert.deepEqual((await call("/api/chat/status")).labels, {
+    "model-test": "Test model",
+  })
+  assert.deepEqual(modelChoices({ data: [{ id: "standard" }] }), {
+    standard: "standard",
+  })
+  assert.ok(
+    (await call("/api/chat/review", { model: "hidden", input: "test" })).error,
+  )
+  assert.deepEqual(
+    await call("/api/chat/review", { model: "model-test", input: "test" }),
+    { ai: "review", tokens: 51 },
+  )
+  await call("/api/chat/disconnect")
+  assert.equal((await call("/api/chat/status")).connected, false)
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.equal(auth.get("client_id"), "oaiapp_test")
+  denied = true
+  assert.match(
+    await call("/auth/callback?state=" + auth.get("state") + "&code=test"),
+    /permission/,
+  )
+  await assert.rejects(
+    readReview(new Response('data: {"type":"response.failed"}\n').body),
+  )
+})
+import { compare, section, total } from "./cadence.mjs"
+import cadences from "./cadences.json" with { type: "json" }
+test("cadence archive and control veto", () => {
+  const all = Array.from({ length: total - 256 }, (_, i) =>
+    compare(section(cadences, i + 256), i + 256),
+  )
+  assert.equal(all.length, 144)
+  assert.equal(
+    all.reduce((n, r) => n + r.hits, 0),
+    24,
+  )
+  assert.ok(
+    all.every(
+      (r) => r.recurring === r.hits + r.vetoed && r.input >= r.recurring,
+    ),
+  )
+  const synthetic = Array.from({ length: 6 }, (_, i) => ({
+    mjd: 60000 + i / 288,
+    hits: i % 2 ? [] : [[1100 + i * 0.0003, 1, 22]],
+  }))
+  assert.equal(compare(synthetic, 256).hits, 1)
+  synthetic[1].hits.push([1100, 0, 18])
+  assert.equal(compare(synthetic, 256).vetoed, 1)
+  synthetic[2].hits = []
+  assert.equal(compare(synthetic, 256).recurring, 0)
+})
+import { tracks } from "./cadence.mjs"
+test("display both retained hits with inconsistent drift signs", () => {
+  const hits = tracks(section(cadences, 262), 262)
+  assert.equal(hits.length, 2)
+  assert.ok(hits.every((h) => h.inconsistent))
+})
+test("dotted paths appear only for the active target", async (t) => {
+  const { drawNetwork, paths } = await import("./routes.ts")
+  const previous = globalThis.devicePixelRatio
+  globalThis.devicePixelRatio = 1
+  t.after(() => {
+    if (previous === undefined) delete globalThis.devicePixelRatio
+    else globalThis.devicePixelRatio = previous
+    Object.assign(paths, { done: [], queued: [] })
+    paths.flights.clear()
+  })
+  let dashes = 0,
+    clears = 0
+  const context = new Proxy(
+    {
+      createRadialGradient: () => ({ addColorStop() {} }),
+      setLineDash: () => dashes++,
+      clearRect: () => clears++,
+    },
+    { get: (obj, key) => obj[key] ?? (() => {}) },
+  )
+  const canvas = { width: 800, height: 600, getContext: () => context }
+  function draw() {
+    drawNetwork(
+      canvas,
+      800,
+      600,
+      400,
+      300,
+      1,
+      0,
+      0,
+      ["a", "b", "c"],
+      new Float32Array([100, 200, 0, 200, 300, 0, 300, 400, 0]),
+      500,
+    )
+  }
+  paths.done = ["a"]
+  paths.queued = ["b", "c"]
+  draw()
+  assert.equal(dashes, 0)
+  const ship = { started: 0, paint: "#ffffff", engine: "#ffaa00" }
+  paths.flights.set("c", ship)
+  paths.flights.set("b", ship)
+  draw()
+  assert.equal(dashes, 2)
+  paths.flights.delete("b")
+  draw()
+  assert.equal(dashes, 3)
+  paths.flights.clear()
+  paths.done.push("c")
+  draw()
+  assert.equal(dashes, 3)
+  assert.equal(clears, 4)
+})
+test("leaderboard filters periods and retains contribution-time team credit", async () => {
+  const { standings } = await import("./standings.ts")
+  const now = Date.now()
+  const runs = [
+    { player: "alpha", team: "A", at: now - 8 * 86400000, points: 25 },
+    { player: "beta", team: "A", at: now, points: 10 },
+    { player: "omega", team: null, at: now, points: 25 },
+  ]
+  assert.equal(standings(runs, 7, true, now)[0].points, 10)
+  assert.equal(standings(runs, 30, true, now)[0].points, 35)
+  assert.equal(standings(runs, 7, false, now)[0].player, "omega")
+})
+test("daily allocation is opt-in and accounts for interrupted, oversized and unmetered reviews", async (t) => {
+  const {
+    dayKey,
+    allocation,
+    ledger,
+    available,
+    preference,
+    preferenceKey,
+    withAllocation,
+    reserveSize,
+  } = await import("./allocation.ts")
+  const storage = new Map()
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => storage.get(k),
+      setItem: (k, v) => storage.set(k, v),
+    },
+  })
+  const original = Object.getOwnPropertyDescriptor(navigator, "locks")
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request: (_, opts, call) => call() },
+  })
+  t.after(() => {
+    delete globalThis.localStorage
+    delete navigator.locks
+    if (original) Object.defineProperty(navigator, "locks", original)
+  })
+  const provider = "ChatGPT",
+    prompt = "target",
+    approval = { provider, day: dayKey(), limit: 5000 }
+  const ctl = new AbortController()
+  const send = (f, a = approval) => withAllocation(a, prompt, ctl.signal, f)
+  let calls = 0
+  const review = async () => {
+    calls++
+    return { tokens: 400 }
+  }
+  assert.equal(preference(provider).percent, 20)
+  assert.equal(allocation({ daily: 25000, percent: 20 }), 5000)
+  assert.equal(allocation({ daily: 25000, percent: 101 }), 0)
+  await assert.rejects(send(review), /reserve/)
+  storage.set(
+    preferenceKey(provider),
+    JSON.stringify({ daily: 25000, percent: 20 }),
+  )
+  await assert.rejects(
+    send(review, { ...approval, day: "yesterday" }),
+    /New day/,
+  )
+  assert.equal(calls, 0)
+  await send(review)
+  assert.equal(available(approval), 4600)
+  const reserve = reserveSize(provider, prompt)
+  await assert.rejects(
+    send(async () => {
+      throw Error("interrupted")
+    }),
+  )
+  assert.equal(ledger(provider).held, reserve)
+  await send(async () => ({}))
+  assert.equal(ledger(provider).held, reserve * 2)
+  await assert.rejects(send(review), /reserve/)
+  assert.equal(calls, 1)
+  assert.equal(ledger(provider, "tomorrow").used, 0)
+  storage.set(
+    preferenceKey(provider),
+    JSON.stringify({ daily: 50000, percent: 20 }),
+  )
+  await send(async () => ({ tokens: 12000 }), { ...approval, limit: 10000 })
+  assert.equal(available({ ...approval, limit: 10000 }), 0)
+  ctl.abort()
+  await assert.rejects(send(review))
+  assert.equal(calls, 1)
+})

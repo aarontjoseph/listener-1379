@@ -1,0 +1,42 @@
+export type Scan = {
+  file: string
+  target: string
+  mjd: number
+  ra: string
+  dec: string
+  host?: string
+  hash: string
+  hits: number[][]
+}
+export type Comparison = {
+  method: "cadence-1"
+  host: string
+  input: number
+  recurring: number
+  vetoed: number
+  hits: number
+  frequency: number | null
+  drift: number | null
+  snr: number | null
+}
+export const archive: string, targets: string[], total: number
+export function hostFor(id: number): string
+export function windowLabel(id: number): string
+export function rangeFor(id: number): number
+export function compare(scans: Scan[], id: number): Comparison
+export function describe(id: number, result: Comparison): string
+type Hit = { hz: number; drift: number; snr: number }
+export function tracks(
+  scans: Scan[],
+  id: number,
+): Array<{
+  freq: number
+  drift: number
+  snr: number
+  inconsistent: boolean
+  offsets: Array<{
+    expected: number
+    nearest: Hit | undefined
+    neighbors: Hit[]
+  }>
+}>

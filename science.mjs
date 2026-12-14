@@ -1,0 +1,65 @@
+export const source =
+  "https://raw.githubusercontent.com/UCBerkeleySETI/breakthrough/9fbb457da1c1404495927c2527542b25d788a616/GBT/filterbank_tutorial/blc04_guppi_57563_69862_HIP35136_0011.gpuspec.0002.fil"
+export const sha =
+  "d0b41cf5d38b4128cf569f8c3d7d053ca923c7f5a1537a534b4a475e348dc688"
+export const method = "persistent-1",
+  width = 256,
+  rows = 273,
+  count = 256
+export const mhz = (channel) =>
+  1501.4634132385254 - channel * 0.00286102294921875
+export const band = (id) =>
+  [mhz((id + 1) * width - 1), mhz(id * width)]
+    .map((f) => f.toFixed(3))
+    .join(" – ") + " MHz"
+function median(array) {
+  return array.slice().sort()[array.length >> 1]
+}
+export function analyze(samples, id) {
+  if (samples.length !== width * rows) throw Error("Incomplete observation")
+  const powers = new Float64Array(width),
+    above = new Uint16Array(width)
+  for (let i = 0; i < rows; i++) {
+    const row = samples.subarray(i * width, (i + 1) * width)
+    const base = median(row)
+    if (!(base > 0)) throw Error("Invalid baseline")
+    for (let c = 0; c < width; c++) {
+      const ratio = row[c] / base
+      powers[c] += ratio / rows
+      if (ratio >= 1.25) above[c]++
+    }
+  }
+  const center = median(powers),
+    mad = median(powers.map((x) => Math.abs(x - center)))
+  const scores = powers.map((v) => (v - center) / Math.max(1.4826 * mad, 0.001))
+  let peak = 0,
+    hits = 0
+  for (let c = 0; c < width; c++) {
+    const qualifies = above[c] >= rows * 0.6 && scores[c] >= 8
+    if (qualifies) hits++
+    if (
+      (qualifies || !hits) &&
+      ((hits === 1 && qualifies) || scores[c] > scores[peak])
+    )
+      peak = c
+  }
+  const channel = id * width + peak
+  return {
+    method,
+    channel,
+    frequency: mhz(channel),
+    score: +scores[peak].toFixed(2),
+    persistent: above[peak],
+    hits,
+  }
+}
+// Diagnostic only. Keep the immutable persistent-1 score contract.
+export function stability(samples, channel) {
+  if (samples.length !== width * rows) throw Error("Incomplete observation")
+  const bins = [0, 0, 0]
+  for (let t = 0; t < rows; t++) {
+    const row = samples.subarray(t * width, (t + 1) * width)
+    if (row[channel % width] >= 1.25 * median(row)) bins[Math.floor(t / 91)]++
+  }
+  return bins
+}

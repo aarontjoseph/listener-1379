@@ -1,0 +1,21 @@
+import { execFileSync } from "node:child_process"
+import { lstatSync } from "node:fs"
+
+// Explicit allowlist. Never package the checkout, database, credentials or local progress log.
+const files = `
+LICENSE README.md PLAN.md DECISIONS.md CONTRIBUTING.md
+.github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
+Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
+bundle.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
+science.mjs science.d.mts cadence.mjs cadence.d.mts
+index.html public/listener.svg allocation.ts AllocationPanel.tsx art.ts map.ts
+probe.ts radio.worker.ts routes.ts standings.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx
+expedition.css style.css survey.css
+stars.json planets.json cadences.json radio-stars.json hipparcos.xml
+dimming.ts Eclipse.tsx import-tess.mjs tess-410153553.json tess-261136679.json
+`
+  .trim()
+  .split(/\s+/)
+for (const name of files)
+  if (!lstatSync(name).isFile()) throw Error("Invalid source file " + name)
+execFileSync("tar", ["-czf", "dist/listener-source.tar.gz", ...files])

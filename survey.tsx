@@ -1,0 +1,1006 @@
+import { total, targets, hostFor, describe } from "./cadence.mjs"
+const radio = (star: Star) =>
+  star === initial || targets.includes(star.hostname)
+import { factory, hulls, type Ship } from "./Fleet"
+import { measure } from "./probe"
+import { useState, useRef, useEffect } from "react"
+import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
+import { initial, stars, name, ly, type Star } from "./map"
+import planets from "./planets.json"
+import { paths } from "./routes"
+import { api, useResearch } from "./expedition"
+
+import "./survey.css"
+import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
+import { hasLightCurve } from "./dimming"
+
+const props = new Map(planets.map((p) => [p.pl_name, p]))
+export function profile(s: Star) {
+  const planets = s.planets
+    .map((row) => {
+      const p = props.get(row.pl_name)
+      const flux = p?.pl_insollim === 0 ? p.pl_insol : null
+      const radius = p?.pl_radelim === 0 ? p.pl_rade : null
+      const estimated = p?.pl_rade_reflink?.includes("Calculated Value") ?? true
+      const match = !!(
+        flux &&
+        flux >= 0.25 &&
+        flux <= 1.75 &&
+        radius &&
+        radius <= 1.8
+      )
+      const rank =
+        (match ? 5 : 0) +
+        (flux ? 1 / (1 + Math.abs(Math.log(flux))) : 0) +
+        (radius ? 1 / (1 + Math.abs(Math.log(radius))) : 0) +
+        (radius && !estimated ? 0.6 : 0)
+      return {
+        planet: row.pl_name,
+        radius,
+        estimated,
+        flux,
+        period: p?.pl_orbper,
+        match,
+        rank,
+      }
+    })
+    .sort((a, b) => b.rank - a.rank)
+  const matches = planets.filter((p) => p.match).length
+  const complete = planets.filter((p) => p.radius && p.flux).length
+  return {
+    tier: planets.some((p) => p.match && !p.estimated)
+      ? 3
+      : matches
+        ? 2
+        : complete
+          ? 1
+          : 0,
+    complete,
+    planets,
+    matches,
+    score: (planets[0]?.rank || 0) + 0.35 * matches + 1 / (1 + s.sy_dist / 5),
+  }
+}
+const ranked = stars
+  .filter((s) => s.planets.length > 0)
+  .sort((a, b) => {
+    const left = profile(a),
+      right = profile(b)
+    return right.tier - left.tier || right.score - left.score
+  })
+function priority(t: Star) {
+  const { matches, complete, planets } = profile(t)
+  if (!complete) return "Insufficient data"
+  if (!matches)
+    return complete === planets.length ? "Low priority" : "Partial data"
+  return planets.some((p) => p.match && !p.estimated)
+    ? "High priority"
+    : "Provisional"
+}
+function LifeSearch({ target }: { target: Star }) {
+  if (!target.planets.length)
+    return (
+      <div className="life">
+        <small>TECHNOLOGY SEARCH</small>
+        <p>
+          Radio observations available. No planet data here to assess conditions
+          for life.
+        </p>
+      </div>
+    )
+  const { matches, complete, planets } = profile(target)
+  const best =
+    planets.find((p) => p.match && !p.estimated) ??
+    planets.find((p) => p.radius && p.flux)
+  const missing = planets.length - complete
+  return (
+    <div className="life">
+      <small>LIFE SEARCH PRIORITY</small>
+      <div className="tier">
+        <strong>{priority(target)}</strong>
+        {complete > 0 && (
+          <span>
+            #{ranked.indexOf(target) + 1} of {ranked.length}
+          </span>
+        )}
+      </div>
+      {best && (
+        <>
+          <p>
+            {matches
+              ? matches + " of " + planets.length + " planets match our screen."
+              : "No match among " + complete + " assessed."}{" "}
+            {missing > 0 && missing + " incomplete."}
+          </p>
+          <div className="metrics">
+            <div>{best.planet}</div>
+            <div>
+              {best.estimated ? "≈ " : ""}
+              {best.radius}× Earth radius
+            </div>
+            <div>{best.flux}× Earth’s starlight</div>
+          </div>
+          <p>
+            {best.match
+              ? best.estimated
+                ? "Estimated size needs confirmation."
+                : "Size and starlight make this a candidate for atmospheric follow-up."
+              : best.radius! > 1.8
+                ? "Larger than our small-planet cutoff."
+                : best.flux! < 0.25
+                  ? "Receives less starlight than our screen allows."
+                  : "Receives more starlight than our screen allows."}
+          </p>
+        </>
+      )}
+      {!best && (
+        <p>
+          We need both planet radius and incident starlight to assess this
+          system.
+        </p>
+      )}
+      <p className="unknown">Life likelihood unknown · No biosignature data</p>
+    </div>
+  )
+}
+import { AllocationPanel } from "./AllocationPanel"
+import {
+  allocation,
+  available,
+  dayKey,
+  preference,
+  withAllocation,
+  type Approval,
+} from "./allocation"
+type Report = {
+  transit?: Transit
+  windowId?: number
+  summary: string
+  ai?: string
+  model?: string
+  tokens?: number
+}
+type Records = Record<string, Report>
+type Config = { provider: string; key: string; model: string }
+const defaults = { provider: "ChatGPT", model: "", key: "" }
+async function interpret(
+  approval: Approval,
+  config: Config,
+  s: Star,
+  report: Report,
+  signal: AbortSignal,
+) {
+  const { provider, model, key } = config
+  const base =
+    provider === "OpenAI"
+      ? "https://api.openai.com/v1"
+      : provider === "OpenRouter"
+        ? "https://openrouter.ai/api/v1"
+        : "http://localhost:11434/v1"
+  const body = {
+    model,
+    ...(provider === "OpenAI"
+      ? { max_completion_tokens: 320 }
+      : { max_tokens: 320 }),
+    messages: [
+      {
+        role: "user",
+        content:
+          "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. HIP 35136 is a single GBT pointing, 2861 Hz bins without controls. When a measurement includes repeated hits, it compares three target pointings with three interleaved controls. Catalog-only results contain no radio evidence. " +
+          JSON.stringify({
+            system: s.hostname,
+            distancePc: s.sy_dist,
+            classification: s.st_spectype,
+            planets: profile(s).planets,
+            measurement: report.summary,
+          }),
+      },
+    ],
+  }
+  return withAllocation(
+    approval,
+    body.messages[0].content,
+    signal,
+    async () => {
+      if (provider === "ChatGPT") {
+        const response = await fetch("/api/chat/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal,
+          body: JSON.stringify({ model, input: body.messages[0].content }),
+        })
+        const result = await response.json()
+        if (!response.ok) throw Error(result.error)
+        return {
+          ...report,
+          ai: result.ai,
+          model: "ChatGPT / " + model,
+          tokens: result.tokens,
+        }
+      }
+      const response = await fetch(base + "/chat/completions", {
+        method: "POST",
+        signal,
+        headers: {
+          "Content-Type": "application/json",
+          ...(provider === "Ollama" ? {} : { Authorization: "Bearer " + key }),
+        },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) throw Error("Model returned " + response.status)
+      const data = await response.json(),
+        ai = data.choices?.[0]?.message?.content
+      if (typeof ai !== "string" || !ai.trim())
+        throw Error("No model text received.")
+      return {
+        ...report,
+        ai,
+        model: provider + " / " + model,
+        tokens: data.usage?.total_tokens,
+      }
+    },
+  )
+}
+export function useSurvey(
+  network: ReturnType<typeof useResearch>,
+  choose: (s: Star | null) => void,
+) {
+  const [records, set] = useState<Records>(() =>
+    JSON.parse(localStorage.getItem("survey1") || "{}"),
+  )
+  const current = useRef(records)
+  const [queue, list] = useState<Star[]>([]),
+    waiting = useRef<Star[]>([])
+  const [reviewing, busy] = useState(false)
+  const [error, warn] = useState("")
+  const [config, configure] = useState(defaults),
+    [credits, arm] = useState(0)
+  const controller = useRef<AbortController | null>(null)
+  const budget = useRef<Approval | null>(null),
+    settings = useRef(defaults)
+  const suggestions = ranked.filter(
+    (s) => !records[s.hostname] && !queue.includes(s),
+  )
+  const register = (s: Star, r: Report) => {
+    const next = { ...current.current, [s.hostname]: r }
+    current.current = next
+    set(next)
+    localStorage.setItem("survey1", JSON.stringify(next))
+  }
+  function stopAI() {
+    budget.current = null
+    arm(0)
+    controller.current?.abort()
+    controller.current = null
+    settings.current = defaults
+    configure((c) => ({ ...c, key: "" }))
+  }
+  function enable() {
+    const provider = config.provider
+    const approval = {
+      provider,
+      day: dayKey(),
+      limit: allocation(preference(provider)),
+    }
+    const remaining = available(approval)
+    if (!remaining) {
+      warn("Enter a daily budget with tokens left for research.")
+      return false
+    }
+    settings.current = config
+    budget.current = approval
+    arm(remaining)
+    warn("")
+    return true
+  }
+  useEffect(() => {
+    if (!credits) return
+    function refreshBudget() {
+      if (!budget.current || controller.current) return
+      const left = available(budget.current)
+      if (!left) stopAI()
+      else arm(left)
+    }
+    window.addEventListener("storage", refreshBudget)
+    const timer = setInterval(refreshBudget, 15000)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener("storage", refreshBudget)
+    }
+  }, [credits])
+  const capacity = Math.min(
+    3,
+    Math.max(1, (navigator.hardwareConcurrency || 2) - 1),
+  )
+  const [slots, setSlots] = useState(() =>
+    Math.max(
+      1,
+      Math.min(capacity, Number(localStorage.getItem("probes")) || capacity),
+    ),
+  )
+  const running = useRef(new Set<Star>())
+  const reviewChain = useRef(Promise.resolve())
+  const joining = useRef<Promise<unknown> | null>(null)
+  function dispatch() {
+    for (const target of waiting.current) {
+      if (running.current.size >= slots) break
+      if (running.current.has(target)) continue
+      running.current.add(target)
+      void run(target)
+    }
+    sync()
+  }
+  function sync() {
+    list([...waiting.current])
+    paths.queued = waiting.current.map((s) => s.hostname)
+  }
+  async function run(s: Star) {
+    const ship: Ship =
+      JSON.parse(localStorage.getItem("ship") || "null") || factory
+    const probe = hulls[ship.id] + " / " + ship.name
+    const started = performance.now()
+    paths.flights.set(s.hostname, {
+      started,
+      paint: ship.paint,
+      engine: ship.light,
+    })
+    try {
+      let report: Report
+      if (radio(s)) {
+        // Parallel first claims must all use the same guest cookie.
+        if (!network.network.player) {
+          joining.current ??= api("pilot", {}).finally(() => {
+            joining.current = null
+          })
+          await joining.current
+        }
+        const { id } = await api("claim", { host: s.hostname, probe })
+        try {
+          const measurement = await measure(id)
+          const { points } = await api("submit", {
+            id,
+            result: measurement.result,
+          })
+          if ("thirds" in measurement) {
+            const { result, thirds } = measurement
+            report = {
+              summary:
+                "GBT window " +
+                (id + 1) +
+                " · " +
+                result.hits +
+                (result.hits === 1
+                  ? " qualifying channel. Peak "
+                  : " qualifying channels. Peak ") +
+                result.frequency.toFixed(5) +
+                " MHz. +" +
+                points +
+                " pts. Interference possible. Peak above threshold per third (91 samples each) · " +
+                thirds.join(" / "),
+            }
+          } else {
+            report = {
+              summary:
+                describe(id, measurement.result) +
+                " +" +
+                points +
+                " pts. Interference remains possible.",
+            }
+          }
+          report.windowId = id
+          await network.refresh()
+        } catch (e) {
+          await api("stop", { id })
+          throw e
+        }
+      } else if (hasLightCurve(s.hostname)) {
+        const transit = await analyzeLight(s.hostname)
+        report = { transit, summary: transit.summary }
+      } else {
+        const { matches, planets } = profile(s),
+          p = planets[0]
+        report = current.current[s.hostname] || {
+          summary:
+            (matches
+              ? matches +
+                " of " +
+                planets.length +
+                " meet the size and flux screen. "
+              : "No matches with available values. ") +
+            p.planet +
+            " · " +
+            (p.radius
+              ? p.radius + " R⊕" + (p.estimated ? " (estimated)" : "")
+              : "radius unavailable") +
+            " · " +
+            (p.flux ? p.flux + "× Earth flux" : "flux unavailable"),
+        }
+      }
+      const remaining = 1150 - (performance.now() - started)
+      if (remaining > 0)
+        await new Promise((resolve) => setTimeout(resolve, remaining))
+      register(s, report)
+      if (budget.current && !report.ai) {
+        reviewChain.current = reviewChain.current.then(async () => {
+          if (!budget.current) return
+          busy(true)
+          const ctl = new AbortController()
+          controller.current = ctl
+          const timer = setTimeout(() => ctl.abort(), 60000)
+          try {
+            const reviewed = await interpret(
+              budget.current,
+              settings.current,
+              s,
+              report,
+              ctl.signal,
+            )
+            register(s, reviewed)
+            if (!reviewed.tokens)
+              throw Error("Provider did not report usage. Reserve retained.")
+            if (budget.current) {
+              const remaining = available(budget.current)
+              if (remaining) arm(remaining)
+              else stopAI()
+            }
+          } catch (e) {
+            if (controller.current === ctl)
+              warn("AI review stopped. " + String(e) + " Local analysis saved.")
+            stopAI()
+          } finally {
+            busy(false)
+            clearTimeout(timer)
+            controller.current = null
+          }
+        })
+        await reviewChain.current
+      }
+    } catch (e) {
+      warn(s.hostname + " · " + String(e))
+    }
+    waiting.current = waiting.current.filter((t) => t !== s)
+    paths.flights.delete(s.hostname)
+    running.current.delete(s)
+    dispatch()
+  }
+  function add(targets: Star[]) {
+    warn("")
+    for (const t of targets) {
+      if (waiting.current.includes(t)) continue
+      if (
+        !radio(t) &&
+        current.current[t.hostname] &&
+        (!hasLightCurve(t.hostname) || current.current[t.hostname].transit) &&
+        (!budget.current || current.current[t.hostname].ai)
+      )
+        continue
+      waiting.current.push(t)
+    }
+    dispatch()
+  }
+  function select(s: Star) {
+    choose(s)
+    add([s])
+  }
+  useEffect(() => {
+    paths.done = [
+      ...new Set([
+        ...Object.keys(records),
+        ...network.network.runs
+          .filter((r) => r.player === network.network.player)
+          .map((r) => hostFor(r.id)),
+      ]),
+    ]
+    paths.top = [initial, ...suggestions.slice(0, 5)].map((s) => s.hostname)
+  }, [records, queue, network.network])
+  return {
+    records,
+    network: network.network,
+    queue,
+    suggestions,
+    slots,
+    capacity,
+    active: running.current.size,
+    resize: (n: number) => {
+      if (!waiting.current.length) {
+        setSlots(n)
+        localStorage.setItem("probes", String(n))
+      }
+    },
+    reviewing,
+    select,
+    add,
+    error,
+    credits,
+    config,
+    configure,
+    enable,
+    stopAI,
+    clear: () => {
+      waiting.current = waiting.current.filter((t) => running.current.has(t))
+      sync()
+      stopAI()
+    },
+  }
+}
+type Controls = ReturnType<typeof useSurvey>
+export function Survey({
+  actions: a,
+  selected: s,
+  choose,
+  show,
+  visit,
+}: {
+  actions: Controls
+  selected: Star | null
+  choose: (s: Star | null) => void
+  show: (p: string) => void
+  visit: () => void
+}) {
+  const [mode, open] = useState(
+      location.search.includes("discovery=") ? "AI" : "",
+    ),
+    [expanded, toggle] = useState(false)
+  const count = Object.keys(a.records).length
+  const report = s && a.records[s.hostname],
+    c = a.config
+  const [models, setModels] = useState<string[]>([]),
+    [retry, reloadModels] = useState(0),
+    [labels, setLabels] = useState<Record<string, string>>({}),
+    [authError, notify] = useState(""),
+    [loading, wait] = useState(false)
+  async function connect(newAccount = false) {
+    notify("")
+    wait(true)
+    try {
+      const { url } = await api("chat/start", { newAccount })
+      location.assign(url)
+    } catch (e) {
+      notify(String(e))
+      wait(false)
+    }
+  }
+  async function disconnect() {
+    a.stopAI()
+    try {
+      await api("chat/disconnect", {})
+      setModels([])
+      a.configure(defaults)
+      notify("")
+    } catch (e) {
+      notify(String(e))
+    }
+  }
+  useEffect(() => {
+    const callback = new URLSearchParams(location.search).get("discovery")
+    if (callback) {
+      history.replaceState(null, "", location.pathname)
+      const failures: Record<string, string> = {
+        denied: "Authorization cancelled. Continue with ChatGPT to try again.",
+        expired:
+          "Sign-in expired. Restart from this browser and finish within ten minutes.",
+        exchange:
+          "Could not exchange the sign-in code. Check this computer's network and reconnect.",
+        identity:
+          "Could not verify the ChatGPT identity. Check this computer's clock and connection.",
+        invalid:
+          "Account mismatch or incomplete registration. Try Use another account.",
+        authorization:
+          "ChatGPT could not authorize this session. Check workspace permissions.",
+      }
+      if (callback !== "connected")
+        notify(
+          callback === "permission"
+            ? "ChatGPT plan usage wasn't granted."
+            : failures[callback] ||
+                "ChatGPT sign-in did not finish. Try again.",
+        )
+    }
+    if (c.provider === "ChatGPT" && mode === "AI") {
+      let live = true
+      if (!callback) notify("")
+      wait(true)
+      api("chat/status", {})
+        .then((data) => {
+          if (!live) return
+          setModels(data.models || [])
+          setLabels(data.labels || {})
+          if (callback === "connected" && !data.connected)
+            notify(
+              "Returned from sign-in without a local session. Allow cookies and reconnect in this browser.",
+            )
+          if (
+            data.connected &&
+            data.models?.length &&
+            !data.models.includes(c.model)
+          )
+            a.configure({ ...defaults, model: data.models[0] })
+        })
+        .catch((e) => {
+          if (live) {
+            setModels([])
+            notify(String(e))
+          }
+        })
+        .finally(() => {
+          if (live) wait(false)
+        })
+      return () => {
+        live = false
+      }
+    }
+  }, [mode, c.provider, retry])
+  const used = new Set(
+    [...a.network.runs, ...a.network.active].map((r) => r.id),
+  )
+  const available = new Set(
+    Array.from({ length: total }, (_, i) => i)
+      .filter((id) => !used.has(id))
+      .map(hostFor),
+  )
+  const nextRadio = stars
+    .filter((t) => available.has(t.hostname) && !a.queue.includes(t))
+    .sort(
+      (x, y) =>
+        Number(!!a.records[x.hostname]) - Number(!!a.records[y.hostname]) ||
+        x.sy_dist - y.sy_dist,
+    )
+    .slice(0, 3)
+  function launch(targets: Star[]) {
+    if (!targets.length) return
+    choose(targets[0])
+    a.add(targets)
+    open("")
+    toggle(false)
+  }
+  useEffect(() => {
+    if (s) {
+      open("")
+      document.querySelector(".survey")?.scrollTo(0, 0)
+    }
+  }, [s])
+  const list =
+    mode === "Log"
+      ? Object.keys(a.records)
+          .reverse()
+          .map((key) => stars.find((t) => t.hostname === key)!)
+          .filter(Boolean)
+      : a.suggestions.slice(0, 3)
+  return (
+    <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
+      <div className="bar">
+        <small>
+          {count} / {stars.length} SYSTEMS
+        </small>
+        <button onClick={() => open(mode === "Log" ? "" : "Log")}>
+          {mode === "Log" ? "Back" : "Log"}
+        </button>
+        <button onClick={() => open(mode === "AI" ? "" : "AI")}>
+          <Sparkles />
+          {a.credits
+            ? "AI · " + a.credits.toLocaleString() + " tokens"
+            : "AI setup"}
+        </button>
+      </div>
+      {a.error && <p role="alert">{a.error}</p>}
+      {a.queue.length > 0 && (
+        <div className="sending">
+          <span>
+            {a.reviewing ? "AI review" : a.active + " active"} ·{" "}
+            {a.queue.length - a.active} waiting
+          </span>
+          <button onClick={a.reviewing ? a.stopAI : a.clear}>
+            {a.reviewing ? "Stop AI" : "Clear next"}
+          </button>
+        </div>
+      )}
+      {mode === "AI" ? (
+        <>
+          <h2>AI discovery</h2>
+          {c.provider === "ChatGPT" && authError && (
+            <>
+              <p role="alert">{authError}</p>
+              <button
+                disabled={loading}
+                onClick={() => reloadModels((n) => n + 1)}
+              >
+                Retry connection
+              </button>
+            </>
+          )}
+          {c.provider === "ChatGPT" &&
+            (models.length ? (
+              <>
+                <p className="completeKey">ChatGPT connected · Local session</p>
+                <button onClick={disconnect}>Disconnect ChatGPT</button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="chatlogin"
+                  data-oai-siwc-button=""
+                  disabled={loading || !!a.queue.length}
+                  onClick={() => connect()}
+                >
+                  Continue with ChatGPT
+                </button>
+                <p>
+                  Eligible plans only. Sign in on this computer and approve plan
+                  usage. No requests run until you enable reviews.
+                </p>
+                <button
+                  disabled={loading || !!a.queue.length}
+                  onClick={() => connect(true)}
+                >
+                  Use another account
+                </button>
+              </>
+            ))}
+          <p>
+            Automatically review results as you scan in this tab until you stop,
+            close it or reach today's allocation.{" "}
+            {c.provider === "ChatGPT"
+              ? "One request per target uses ChatGPT plan allowance or credits. Output length varies."
+              : c.provider === "Ollama"
+                ? "Requires a local model."
+                : "One request per system. Paid provider rates apply."}
+          </p>
+          {a.credits || a.reviewing ? (
+            <>
+              <AllocationPanel key={c.provider} provider={c.provider} locked />
+              <button className="primary" onClick={a.stopAI}>
+                Stop reviews
+              </button>
+            </>
+          ) : (
+            <>
+              <select
+                value={c.provider}
+                onChange={(e) =>
+                  a.configure({ ...defaults, provider: e.target.value })
+                }
+              >
+                <option>ChatGPT</option>
+                <option>Ollama</option>
+                <option>OpenAI</option>
+                <option>OpenRouter</option>
+              </select>
+              {c.provider === "ChatGPT" ? (
+                models.length > 0 && (
+                  <select
+                    aria-label="ChatGPT model"
+                    value={c.model}
+                    onChange={(e) =>
+                      a.configure({ ...c, model: e.target.value })
+                    }
+                  >
+                    {models.map((m) => (
+                      <option key={m} value={m}>
+                        {labels[m] || m}
+                      </option>
+                    ))}
+                  </select>
+                )
+              ) : (
+                <input
+                  value={c.model}
+                  placeholder="Model ID"
+                  onChange={(e) =>
+                    a.configure({ ...c, model: e.target.value.trim() })
+                  }
+                />
+              )}
+              {c.provider !== "Ollama" && c.provider !== "ChatGPT" && (
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={c.key}
+                  placeholder="Provider key"
+                  onChange={(e) =>
+                    a.configure({ ...c, key: e.target.value.trim() })
+                  }
+                />
+              )}
+              {c.provider === "ChatGPT" ? (
+                <p>
+                  Listener sends measurements through the local server. Reviews
+                  stay on this device. Your pilot identity is separate.
+                </p>
+              ) : (
+                <p>
+                  The browser sends catalog or radio measurements directly to
+                  the provider. Keys stay in memory. Reviews are saved on this
+                  device.
+                </p>
+              )}
+              <AllocationPanel key={c.provider} provider={c.provider} />
+              <button
+                className="primary"
+                disabled={
+                  !!a.queue.length ||
+                  !c.model ||
+                  (c.provider === "ChatGPT"
+                    ? !models.includes(c.model)
+                    : c.provider !== "Ollama" && !c.key)
+                }
+                onClick={() => {
+                  if (a.enable()) open("")
+                }}
+              >
+                Enable automatic reviews
+              </button>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          {s && !mode && (
+            <div className="reading">
+              <div className="bar">
+                <h2>{name(s)}</h2>
+                <button title="Dismiss result" onClick={() => choose(null)}>
+                  <X />
+                </button>
+              </div>
+              <LifeSearch target={s} />
+              {report?.transit && <Eclipse report={report.transit} />}
+              {radio(s) && (
+                <p>
+                  {report?.summary ||
+                    (a.queue.includes(s)
+                      ? "Queued for research…"
+                      : "Select to research")}
+                </p>
+              )}
+              {report?.ai && (
+                <details open>
+                  <summary>
+                    {report.model} · {report.tokens ?? "Unknown"} tokens
+                  </summary>
+                  <p>{report.ai}</p>
+                </details>
+              )}
+              <div className="bar">
+                {s.planets.length > 0 && (
+                  <button onClick={visit}>View planets</button>
+                )}
+                {report?.windowId !== undefined && (
+                  <button onClick={() => show("Inspect/" + report.windowId)}>
+                    Evidence
+                  </button>
+                )}
+                {(radio(s) ||
+                  !report ||
+                  (hasLightCurve(s.hostname) && !report.transit) ||
+                  (a.credits > 0 && !report.ai)) && (
+                  <button
+                    disabled={
+                      a.queue.includes(s) ||
+                      (radio(s) && !available.has(s.hostname))
+                    }
+                    onClick={() => launch([s])}
+                  >
+                    {radio(s)
+                      ? available.has(s.hostname)
+                        ? "Next band"
+                        : "Complete"
+                      : "Research"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="bar">
+            <small>
+              {mode === "Log" ? "LOCAL RESULTS" : "SEARCH FOR LIFE"}
+            </small>
+            <button onClick={() => toggle(!expanded)}>
+              {expanded ? "Less" : "Why these?"}
+            </button>
+          </div>
+          {expanded && (
+            <p>
+              Our screen favors planets up to 1.8 Earth radii receiving
+              0.25–1.75× Earth’s starlight. High priority requires a match with
+              a published radius. Provisional matches rely on estimated radii.
+              Within tiers we consider closeness to Earth’s values, proximity
+              and multiple matches. Missing data can hide matches.
+            </p>
+          )}
+          {mode === "Log" && !list.length && <p>Select a star to begin.</p>}
+          {list.map((t) => (
+            <button
+              className="target"
+              key={t.hostname}
+              onClick={() => {
+                if (mode) {
+                  choose(t)
+                  open("")
+                } else launch([t])
+              }}
+            >
+              <div>
+                {name(t)}
+                <p>
+                  {ly(t)} ly ·{" "}
+                  {radio(t)
+                    ? "Radio"
+                    : priority(t) +
+                      " · " +
+                      profile(t).matches +
+                      (profile(t).matches === 1 ? " match" : " matches")}
+                </p>
+              </div>
+              <ChevronRight />
+            </button>
+          ))}
+          {!mode && (
+            <>
+              {list.length > 0 && (
+                <button className="primary" onClick={() => launch(list)}>
+                  Screen next {list.length} <ChevronRight />
+                </button>
+              )}
+              <div className="bar">
+                <small>
+                  <Radio /> RADIO SEARCH
+                </small>
+                <button onClick={() => show("Missions")}>
+                  {available.size} available
+                </button>
+              </div>
+              <div className="bands">
+                {nextRadio.map((t) => (
+                  <button
+                    title={"Scan " + t.hostname}
+                    key={t.hostname}
+                    onClick={() => launch([t])}
+                  >
+                    {name(t)}
+                  </button>
+                ))}
+              </div>
+              {nextRadio.length > 0 && (
+                <button className="radioGo" onClick={() => launch(nextRadio)}>
+                  Scan {nextRadio.length} radio{" "}
+                  {nextRadio.length === 1 ? "target" : "targets"} →
+                </button>
+              )}
+              <div className="bar">
+                <small>PARALLEL PROBES</small>
+                {Array.from({ length: a.capacity }, (_, i) => (
+                  <button
+                    key={i}
+                    aria-label={i + 1 + " parallel probes"}
+                    aria-pressed={a.slots === i + 1}
+                    disabled={!!a.queue.length}
+                    className={a.slots === i + 1 ? "completeKey" : ""}
+                    onClick={() => a.resize(i + 1)}
+                  >
+                    {i + 1}
+                  </button>
+                ))}
+              </div>
+              <small>STELLAR DIMMING · TESS</small>
+              <div className="bands">
+                {stars
+                  .filter((t) => hasLightCurve(t.hostname))
+                  .map((t) => (
+                    <button key={t.hostname} onClick={() => launch([t])}>
+                      {t.hostname === "HD 39091" ? "π Mensae" : t.hostname}
+                    </button>
+                  ))}
+              </div>
+              <p>
+                <span className="completeKey">Teal · Researched</span> · Dotted
+                line · Active
+                <br />
+                Radio scans contribute to the shared search.
+              </p>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}

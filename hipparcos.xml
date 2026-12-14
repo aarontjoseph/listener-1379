@@ -1,0 +1,43 @@
+<?xml version="1.0"?>
+<VOTABLE xmlns="http://www.ivoa.net/xml/VOTable/v1.3" xsi:schemaLocation="http://www.ivoa.net/xml/VOTable/v1.3 http://www.ivoa.net/xml/VOTable/v1.3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" version="1.4">
+ <RESOURCE type="results">
+  <INFO name="QUERY_STATUS" value="OK">No errors detected in query preprocessing</INFO>
+  <TABLE>
+   <DESCRIPTION>Query result for:&#xA;select hip_number,ra,dec,parallax from hipparcos where hip_number in (41211,3821,113357,42333,43726,40693,4454,4872,5521,68682,69414,69562,69673,70400,24454,23512,23311,23932,83000,83591,83599,83601,70865)</DESCRIPTION>
+   <FIELD datatype="int" ucd="meta.id" name="hip_number" width="6">
+    <DESCRIPTION>Identifier (HIP Number)</DESCRIPTION>
+    <VALUES null="-2147483648"/>
+   </FIELD>
+   <FIELD unit="deg" datatype="double" ucd="pos.eq.ra;meta.main" precision="F8" name="ra">
+    <DESCRIPTION>Right Ascension</DESCRIPTION>
+   </FIELD>
+   <FIELD unit="deg" datatype="double" ucd="pos.eq.dec;meta.main" precision="F8" name="dec">
+    <DESCRIPTION>Declination</DESCRIPTION>
+   </FIELD>
+   <FIELD unit="mas" datatype="double" ucd="pos.parallax.trig" precision="F2" name="parallax" width="7">
+    <DESCRIPTION>Trigonometric Parallax (mas)</DESCRIPTION>
+   </FIELD>
+   <DATA>
+    <BINARY>
+     <STREAM encoding="base64">
+AABdfEBTSUNR7wsQwDIrLFNFIXJAWtMzMzMzMwAAW9hAUvVkn2bjDsAxX1kSwMzk
+QFr3Cj1wo9cAAQ+6QGqy3UPS6JvALrYUKllv3kBC4UeuFHrhAACe9UBfJldm
+7yJiwClCcSeKiIVAU964UeuFHwAApV1AYC66qHfY1cAbOluoR1xgQEUo9cKP
+XCkAAFsPQFLM+wfIoUTAFwEAswNNEkBcXXCj1wo9AACqzkBgsmzfXBuKwBW8
+9lbe3vNATUAAAAAAAAABRo9AcAT0WtiTqsAUXa5b83DQQFZszMzMzM0AAUaH
+QHAEQxb7mhXAFEFFjn+KJEBXPrhR64UfAACg+0BfiV7BK4PnwA4CaVFSWBJA
+QmAAAAAAAAABDyZAaqYLYq9MtMAKje3hxVdjQEZx64UeuFIAAF+GQFOszHPh
+eSw/5Teu+KZva0BDEeuFHrhSAAFGkUBwBR80YITQP+aCCV96OQFASIeuFHrh
+SAABEwBAawGEykSHREAXR8wtP6k4QDWPXCj1wo8AAUQ4QG/NXpHmceRAIsAH
+X8W4W0BC/rhR64UfAAEMSkBqXE6JCipQQCWTNY4sUxpATh64UeuFHwABFNFA
+aywLeN9k1UAvDxgjN2egQFGD1wo9cKQAARApQGq9YTCsmylAMy/w7LysQ0BW
+NmZmZmZmAAG6zUB1hdtRYh1WQDTEyHsudIhAUEZmZmZmZgAAFZFAMazUWwuU
+XkBFd1YrmzlXQEKrhR64UewAAA7tQCiK4Z+XtWlATOiEopGP4EBk/64UeuFI
+AAATCEAvUPUtPiasQE8sI1F+TOJAWNwo9cKPXAAAEWZALIbsNyBSsUBRQtFD
+PpkYQES5mZmZmZo=
+     </STREAM>
+    </BINARY>
+   </DATA>
+  </TABLE>
+ </RESOURCE>
+</VOTABLE>

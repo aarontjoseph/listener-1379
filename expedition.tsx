@@ -1,0 +1,1229 @@
+import { DriftPlot } from "./DriftPlot"
+import { standings } from "./standings"
+import {
+  archive,
+  targets,
+  hostFor,
+  windowLabel,
+  compare,
+  describe,
+  total,
+  type Comparison,
+  type Scan,
+} from "./cadence.mjs"
+import { stability } from "./science.mjs"
+import { useState, useEffect, useRef } from "react"
+import { Vessel, hulls, factory, type Ship } from "./Fleet"
+import { AllocationPanel } from "./AllocationPanel"
+import { allocation, dayKey, preference, withAllocation } from "./allocation"
+import { analyze, source, band, count, width, rows } from "./science.mjs"
+import { X, ArrowRight, Radio, ShieldCheck } from "lucide-react"
+import "./expedition.css"
+type Result = ReturnType<typeof analyze>
+type Run = {
+  team?: string | null
+  player: string
+  id: number
+  probe: string
+  points: number
+  result: Result | Comparison
+  at: number
+}
+type Network = {
+  team: string
+  reviews: {
+    id: number
+    player: string
+    provider: string
+    model: string
+    followup: string
+  }[]
+  player: string
+  runs: Run[]
+  active: { id: number; player: string; probe: string; expires: number }[]
+  leaderboard: {
+    player: string
+    points: number
+    runs: number
+    checks: number
+  }[]
+}
+const empty: Network = {
+  team: "",
+  reviews: [],
+  player: "",
+  active: [],
+  runs: [],
+  leaderboard: [],
+}
+export async function api(action: string, body?: unknown) {
+  const res = await fetch(
+    "/api/" + action,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {},
+  )
+  if (!res.headers.get("Content-Type")?.includes("application/json"))
+    throw Error(
+      "Research requires the Node server. Open the shared preview on port 5190.",
+    )
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error)
+  return data
+}
+export function useResearch() {
+  const version = useRef(""),
+    latest = useRef(0)
+  const [network, set] = useState(empty),
+    [offline, error] = useState("")
+  async function refresh() {
+    const request = ++latest.current
+    try {
+      const response = await fetch("/api/state", {
+        headers: version.current ? { "If-None-Match": version.current } : {},
+        signal: AbortSignal.timeout(15000),
+      })
+      if (request !== latest.current) return
+      if (response.status !== 304) {
+        if (
+          !response.ok ||
+          !response.headers.get("Content-Type")?.includes("application/json")
+        )
+          throw Error("Research server unavailable.")
+        const data = await response.json()
+        if (request !== latest.current) return
+        version.current = response.headers.get("ETag") || ""
+        set(data)
+      }
+      error("")
+    } catch (e) {
+      if (request === latest.current) error(String(e))
+    }
+  }
+  useEffect(() => {
+    refresh()
+    const poll = () => {
+      if (!document.hidden) void refresh()
+    }
+    const timer = setInterval(poll, 18000)
+    document.addEventListener("visibilitychange", poll)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", poll)
+    }
+  }, [])
+  return { network, refresh, offline }
+}
+function Waterfall({ data }: { data: Float32Array }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const g = ref.current!.getContext("2d")!,
+      img = g.createImageData(width, rows)
+    const sorted = data.slice().sort(),
+      mid = sorted[sorted.length >> 1]
+    data.forEach((v, i) => {
+      const l = Math.max(0, Math.min(1, 0.21 + Math.log2(v / mid) * 1.9))
+      img.data.set(
+        [255 * l * l, 185 * l, 60 + 130 * l - 180 * l ** 4, 255],
+        i * 4,
+      )
+    })
+    g.putImageData(img, 0, 0)
+  }, [data])
+  return (
+    <canvas
+      ref={ref}
+      width={width}
+      height={rows}
+      aria-label="Power by channel and time, bright amber indicates stronger power"
+    />
+  )
+}
+export async function samples(id: number) {
+  const res = await fetch("/api/data/" + id)
+  if (!res.ok) throw Error("Failed to load observation")
+  return new Float32Array(await res.arrayBuffer())
+}
+function Review({
+  result,
+  id,
+  canShare,
+  refresh,
+}: {
+  result: Result | Comparison
+  id: number
+  canShare: boolean
+  refresh: () => Promise<void>
+}) {
+  const [review, setReview] = useState<{
+    provider: string
+    model: string
+    followup: string
+  } | null>(null)
+  const [status, notify] = useState("")
+  const [provider, set] = useState("Ollama"),
+    [model, modelSet] = useState(""),
+    [key, keySet] = useState(""),
+    [output, reply] = useState(""),
+    [busy, wait] = useState(false)
+  const controller = useRef<AbortController | null>(null)
+  useEffect(() => () => controller.current?.abort(), [])
+  const [models, setModels] = useState<string[]>([])
+  const [labels, setLabels] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (provider !== "ChatGPT") return
+    let current = true
+    api("chat/status", {})
+      .then((status) => {
+        if (current) {
+          setModels(status.models || [])
+          setLabels(status.labels || {})
+          modelSet(status.models?.[0] || "")
+        }
+      })
+      .catch((e) => reply(String(e)))
+    return () => {
+      current = false
+    }
+  }, [provider])
+  async function request() {
+    wait(true)
+    reply("")
+    setReview(null)
+    notify("")
+    const url =
+      provider === "Ollama"
+        ? "http://localhost:11434/v1"
+        : provider === "OpenAI"
+          ? "https://api.openai.com/v1"
+          : "https://openrouter.ai/api/v1"
+    controller.current = new AbortController()
+    try {
+      const chat = provider === "ChatGPT"
+      const input =
+        "host" in result
+          ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. " +
+            JSON.stringify(result)
+          : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with exactly one line: Control pointing, Instrument check, Repeat observation, No follow-up. " +
+            JSON.stringify(result)
+      const signal = AbortSignal.any([
+        controller.current.signal,
+        AbortSignal.timeout(60000),
+      ])
+      const send = async () => {
+        const response = chat
+          ? await fetch("/api/chat/review", {
+              method: "POST",
+              signal,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ input, model }),
+            })
+          : await fetch(url + "/chat/completions", {
+              method: "POST",
+              signal,
+              headers: {
+                "Content-Type": "application/json",
+                ...(provider === "Ollama"
+                  ? {}
+                  : { Authorization: "Bearer " + key }),
+              },
+              body: JSON.stringify({
+                model,
+                ...(provider === "OpenAI"
+                  ? { max_completion_tokens: 400 }
+                  : { max_tokens: 400 }),
+                messages: [
+                  {
+                    role: "user",
+                    content: input,
+                  },
+                ],
+              }),
+            })
+        if (!response.ok) throw Error("Provider returned " + response.status)
+        const raw = await response.json()
+        const data = chat
+          ? {
+              choices: [{ message: { content: raw.ai } }],
+              usage: { total_tokens: raw.tokens },
+            }
+          : raw
+        return { data, tokens: data.usage?.total_tokens }
+      }
+      const { data } =
+        provider === "Ollama"
+          ? await send()
+          : await withAllocation(
+              {
+                provider,
+                limit: allocation(preference(provider)),
+                day: dayKey(),
+              },
+              input,
+              signal,
+              send,
+            )
+      const followup = data.choices?.[0]?.message.content
+        ?.split("\n")[0]
+        ?.trim()
+      if (
+        [
+          "Control pointing",
+          "Instrument check",
+          "Repeat observation",
+          "No follow-up",
+        ].includes(followup)
+      )
+        setReview({ provider, model, followup })
+      reply(
+        (data.choices?.[0]?.message.content || "No text returned") +
+          " · " +
+          (data.usage?.total_tokens ?? "Unknown") +
+          " tokens",
+      )
+    } catch (e) {
+      reply(String(e))
+    } finally {
+      wait(false)
+      keySet("")
+    }
+  }
+  return (
+    <details>
+      <summary>Request an AI review</summary>
+      <p>
+        Optional, unverified and private to this view. Sends the measurements
+        directly to the selected service. Your key stays in memory until
+        submission finishes or you close this view.
+      </p>
+      <select
+        value={provider}
+        onChange={(e) => {
+          set(e.target.value)
+          keySet("")
+          modelSet("")
+        }}
+      >
+        {["ChatGPT", "Ollama", "OpenAI", "OpenRouter"].map((p) => (
+          <option key={p}>{p}</option>
+        ))}
+      </select>
+      {provider === "ChatGPT" ? (
+        models.length ? (
+          <select value={model} onChange={(e) => modelSet(e.target.value)}>
+            {models.map((id) => (
+              <option key={id} value={id}>
+                {labels[id] || id}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <p>Connect ChatGPT in AI setup on the star cloud first.</p>
+        )
+      ) : (
+        <input
+          placeholder="Model ID"
+          value={model}
+          onChange={(e) => modelSet(e.target.value)}
+        />
+      )}
+      {provider !== "Ollama" && provider !== "ChatGPT" && (
+        <input
+          autoComplete="off"
+          type="password"
+          placeholder="Provider API key"
+          value={key}
+          onChange={(e) => keySet(e.target.value)}
+        />
+      )}
+      <p>
+        {provider === "ChatGPT"
+          ? "One review uses your ChatGPT plan allowance or credits. Output length varies."
+          : "One request, about 200 input tokens and up to 400 output tokens."}{" "}
+        {provider === "ChatGPT"
+          ? ""
+          : provider === "Ollama"
+            ? "Requires a running local model with browser access."
+            : "Provider charges apply at your model’s rates."}
+      </p>
+      {provider !== "Ollama" && (
+        <AllocationPanel key={provider} provider={provider} locked={busy} />
+      )}
+      {busy ? (
+        <button onClick={() => controller.current?.abort()}>
+          Stop request
+        </button>
+      ) : (
+        <button
+          disabled={
+            !model || (provider !== "Ollama" && provider !== "ChatGPT" && !key)
+          }
+          onClick={request}
+        >
+          Send for review
+        </button>
+      )}
+      <p>{output}</p>
+      {canShare && review && (
+        <>
+          <p>
+            Share only “{review.followup}”, your pilot name and{" "}
+            {review.provider} / {review.model} with this network. This replaces
+            your previous suggestion.
+          </p>
+          <button
+            onClick={async () => {
+              try {
+                await api("review", { id, ...review })
+                await refresh()
+                notify("Suggestion shared")
+              } catch (e) {
+                notify(String(e))
+              }
+            }}
+          >
+            Share follow-up vote
+          </button>
+          <p>{status}</p>
+        </>
+      )}
+    </details>
+  )
+}
+export const pages = [
+  "Briefing",
+  "Missions",
+  "Hangar",
+  "Network",
+  "Evidence",
+  "Cadence",
+  "Account",
+]
+export function Expedition({
+  page,
+  go,
+  state,
+}: {
+  page: string
+  go: (p: string) => void
+  state: ReturnType<typeof useResearch>
+}) {
+  const { network: n, refresh, offline } = state
+  const [ship, change] = useState<Ship>(
+    () => JSON.parse(localStorage.getItem("ship") || "null") || factory,
+  )
+  const [selected, select] = useState(-1),
+    [notice, say] = useState(""),
+    [busy, lock] = useState(false),
+    [evidence, view] = useState<{
+      id: number
+      data: Float32Array
+      result: Result
+    } | null>(null)
+  const [user, username] = useState(""),
+    [pass, password] = useState(""),
+    [tab, open] = useState("Leaderboard")
+  const [groupCode, setGroupCode] = useState("")
+  const [days, period] = useState(0),
+    [teams, groupByTeam] = useState(false)
+  const leaders = standings(n.runs, days, teams)
+  const [comparison, display] = useState<{
+    id: number
+    result: Comparison
+    scans: Scan[]
+  } | null>(null)
+  const jobs = Array.from({ length: total }, (_, id) => ({
+    id,
+    runs: n.runs.filter((r) => r.id === id),
+    active: n.active.filter((r) => r.id === id),
+  }))
+  const flagged = jobs.filter((j) => j.runs[0]?.result.hits),
+    done = jobs.filter((j) => j.runs.length)
+  const [campaign, switchCampaign] = useState("HIP 35136")
+  const group = jobs.filter((j) => hostFor(j.id) === campaign)
+  const free = group.filter((j) => !j.runs.length && !j.active.length)
+  const job =
+      jobs[selected] ||
+      free[0] ||
+      flagged.find(
+        (j) =>
+          hostFor(j.id) === campaign &&
+          j.runs.length + j.active.length < 4 &&
+          !j.runs.some((r) => r.player === n.player),
+      ),
+    mine =
+      n.active.find((a) => a.player === n.player && a.id === selected) ||
+      n.active.find((a) => a.player === n.player)
+  const allow =
+    job &&
+    !job.runs.some((r) => r.player === n.player) &&
+    (!job.runs.length
+      ? !job.active.length
+      : job.runs[0].result.hits && job.runs.length + job.active.length < 4)
+  const probe = hulls[ship.id] + " / " + ship.name
+  function edit(p: Partial<Ship>) {
+    localStorage.setItem("hull:" + ship.id, JSON.stringify(ship))
+    const next: Ship =
+      p.id === undefined
+        ? { ...ship, ...p }
+        : JSON.parse(localStorage.getItem("hull:" + p.id) || "null") || {
+            ...factory,
+            id: p.id,
+          }
+    localStorage.setItem("hull:" + next.id, JSON.stringify(next))
+    change(next)
+    localStorage.setItem("ship", JSON.stringify(next))
+  }
+  function nav(p: string) {
+    say("")
+    go(p)
+  }
+  async function perform(fn: () => Promise<void>) {
+    lock(true)
+    say("")
+    try {
+      await fn()
+    } catch (e) {
+      say(String(e))
+    } finally {
+      await refresh()
+      lock(false)
+    }
+  }
+  async function launch(id: number) {
+    const resumed = mine?.id === id
+    if (!resumed) await api("claim", { id, probe })
+    try {
+      await refresh()
+      if (id >= count) {
+        const scans = await api("cadence/" + id),
+          result = compare(scans, id)
+        const response = await api("submit", { id, result })
+        display({ id, result, scans })
+        nav("Cadence")
+        say("Measurement validated · +" + response.points + " points")
+        return
+      }
+      const data = await samples(id)
+      const result = analyze(data, id)
+      await new Promise((resolve) => setTimeout(resolve, 1250))
+      const response = await api("submit", { id, result })
+      view({ id, result, data })
+      nav("Evidence")
+      say("Measurement validated  ·  +" + response.points + " points")
+    } catch (e) {
+      await api("stop", { id })
+      throw e
+    }
+  }
+  useEffect(() => {
+    document.querySelector(".console")?.scrollTo(0, 0)
+  }, [page, busy])
+  const close = () => {
+    localStorage.setItem("briefed", "yes")
+    nav("")
+  }
+  const inspect = (run: Run) =>
+    perform(async () => {
+      if ("host" in run.result) {
+        display({
+          id: run.id,
+          result: run.result,
+          scans: await api("cadence/" + run.id),
+        })
+        nav("Cadence")
+        return
+      }
+      view({ id: run.id, result: run.result, data: await samples(run.id) })
+      nav("Evidence")
+    })
+  useEffect(() => {
+    if (!page.startsWith("Inspect/")) return
+    const id = Number(page.slice(8))
+    const run = n.runs.find((item) => item.id === id)
+    if (run) {
+      switchCampaign(hostFor(id))
+      select(id)
+      void inspect(run)
+    } else {
+      switchCampaign(hostFor(id))
+      select(id)
+      nav("Missions")
+    }
+  }, [page])
+  if (!pages.includes(page)) return null
+  return (
+    <div className={"missionShade " + (page === "Briefing" ? "welcome" : "")}>
+      <div className="console" role="dialog" aria-label={page}>
+        <div className="cap">
+          <small>
+            <Radio /> LISTENER 1379 &nbsp; / &nbsp; {page.toUpperCase()}
+          </small>
+          <button disabled={busy} title="Close mission" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {offline && <p role="alert">{offline}</p>}
+        {notice && (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        )}
+        {busy ? (
+          <div className="launch">
+            <Vessel ship={ship} launch />
+            <h2>Transmitting…</h2>
+          </div>
+        ) : (
+          <>
+            {page === "Briefing" && (
+              <div className="how">
+                <h1>Start at the Sun</h1>
+                <p>
+                  Select any star to screen its planets using NASA catalog data.
+                  Select several in a row to build a queue. Dotted lines show
+                  active research only. Teal stars have results.
+                </p>
+                <p>
+                  Amber targets favor small planets with Earth-like incident
+                  energy. Blue targets have radio observations. Select one to
+                  analyze a frequency window and share the result under your
+                  pilot name.
+                </p>
+                <p>
+                  Use AI setup before selecting targets to add model-based
+                  reviews. Models suggest follow-up work. They do not establish
+                  evidence of life.
+                </p>
+                <button className="primary" onClick={close}>
+                  Explore the star cloud <ArrowRight />
+                </button>
+              </div>
+            )}
+            {page === "Hangar" && (
+              <>
+                <div className="tabs">
+                  {hulls.map((h, i) => (
+                    <button
+                      className={i === ship.id ? "active" : ""}
+                      key={h}
+                      onClick={() => edit({ id: i })}
+                    >
+                      {h}
+                    </button>
+                  ))}
+                </div>
+                <div className="split">
+                  <Vessel ship={ship} />
+                  <div>
+                    <small>HULL 0{ship.id + 1} / 06</small>
+                    <h1>{hulls[ship.id]}</h1>
+                    <p>
+                      Drag to inspect. All six probes run the same analysis.
+                    </p>
+                    <label>
+                      Call sign
+                      <input
+                        value={ship.name}
+                        maxLength={18}
+                        onChange={(e) => edit({ name: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Decal
+                      <input
+                        value={ship.mark}
+                        maxLength={6}
+                        onChange={(e) => edit({ mark: e.target.value })}
+                      />
+                    </label>
+                    {(["paint", "trim", "light"] as const).map((t) => (
+                      <label key={t}>
+                        {t}
+                        <input
+                          type="color"
+                          value={ship[t]}
+                          onChange={(e) => edit({ [t]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                    <button className="primary" onClick={() => nav("Missions")}>
+                      Use this probe <ArrowRight />
+                    </button>
+                  </div>
+                </div>
+                <small>SHIP LOG</small>
+                {n.runs
+                  .filter(
+                    (r) =>
+                      r.player === n.player &&
+                      r.probe.startsWith(hulls[ship.id] + " / "),
+                  )
+                  .map((r) => (
+                    <button key={r.id} onClick={() => inspect(r)}>
+                      {r.probe} · {hostFor(r.id)} · Window {r.id + 1} ·{" "}
+                      {r.points} pts
+                    </button>
+                  ))}
+              </>
+            )}
+            {page === "Missions" && (
+              <>
+                <div className="split">
+                  <div>
+                    <small>BREAKTHROUGH LISTEN &nbsp; / &nbsp; GBT</small>
+                    <div className="tabs">
+                      <select
+                        aria-label="Radio target"
+                        value={campaign}
+                        onChange={(e) => {
+                          switchCampaign(e.target.value)
+                          select(-1)
+                        }}
+                      >
+                        {["HIP 35136", ...targets].map((t) => (
+                          <option key={t} value={t}>
+                            {t} ·{" "}
+                            {
+                              jobs.filter(
+                                (j) => hostFor(j.id) === t && j.runs.length,
+                              ).length
+                            }{" "}
+                            / {t === "HIP 35136" ? count : 9}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <h1>{campaign}</h1>
+                    <p>
+                      {campaign === "HIP 35136"
+                        ? "Search a five-minute recording for persistent peaks. Each square covers 256 channels."
+                        : "Compare three target scans against three control pointings. Each square covers 100 MHz of archived turboSETI hits."}
+                    </p>
+                    <div
+                      className="grid"
+                      style={
+                        campaign === "HIP 35136"
+                          ? {}
+                          : { gridTemplateColumns: "repeat(3,1fr)" }
+                      }
+                    >
+                      {group.map((j) => (
+                        <button
+                          aria-label={"Window " + (j.id + 1)}
+                          title={j.id < count ? band(j.id) : windowLabel(j.id)}
+                          onClick={() => select(j.id)}
+                          className={
+                            (j.active.length
+                              ? "working"
+                              : j.runs[0]?.result.hits
+                                ? "flag"
+                                : j.runs.length
+                                  ? "done"
+                                  : "") + (job === j ? " focus" : "")
+                          }
+                          key={j.id}
+                        />
+                      ))}
+                    </div>
+                    <p className="legend">
+                      Gray · open &nbsp; White · active &nbsp; Teal · checked
+                      &nbsp; Amber · flagged
+                    </p>
+                  </div>
+                  <div>
+                    <button className="shipLink" onClick={() => nav("Hangar")}>
+                      {probe} &nbsp; / &nbsp; Customize →
+                    </button>
+                    <Vessel ship={ship} />
+                    {job && (
+                      <>
+                        <small>
+                          WINDOW {job.id + 1} / {total}
+                        </small>
+                        <h2>
+                          {job.id < count ? band(job.id) : windowLabel(job.id)}
+                        </h2>
+                        <p>
+                          {job.active.length
+                            ? "Assigned to " +
+                              job.active.map((a) => a.player).join(", ")
+                            : job.runs.length
+                              ? job.runs.length + " completed analyses"
+                              : job.id < count
+                                ? "256 channels × 273 time samples"
+                                : "6 archived hit lists"}
+                        </p>
+                        {job.runs[0] && (
+                          <button onClick={() => inspect(job.runs[0])}>
+                            Review evidence →
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {mine ? (
+                      <>
+                        <button
+                          className="primary"
+                          onClick={() => perform(() => launch(mine.id))}
+                        >
+                          Resume #{mine.id + 1}
+                        </button>
+                        <button
+                          onClick={() =>
+                            perform(() => api("stop", { id: mine.id }))
+                          }
+                        >
+                          Release window
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className="primary"
+                        disabled={!allow || !!offline}
+                        onClick={() => perform(() => launch(job.id))}
+                      >
+                        {allow
+                          ? job.runs.length
+                            ? "Verify measurement"
+                            : "Deploy probe"
+                          : "Unavailable"}
+                        <ArrowRight />
+                      </button>
+                    )}
+                    {selected >= 0 && (
+                      <button onClick={() => select(-1)}>Next available</button>
+                    )}
+                    <p>
+                      Free browser compute · No API key needed. Results and
+                      pilot names appear on this server’s leaderboard.
+                    </p>
+                  </div>
+                </div>
+                <div className="tabs">
+                  <button onClick={() => nav("Account")}>
+                    {n.player || "Sign in or fly as guest"}
+                  </button>
+                  <button onClick={() => nav("Network")}>Network</button>
+                  <button onClick={() => nav("Briefing")}>
+                    Mission briefing
+                  </button>
+                </div>
+              </>
+            )}
+            {page === "Cadence" && comparison && (
+              <>
+                <h1>{windowLabel(comparison.id)}</h1>
+                <p>{describe(comparison.id, comparison.result)}</p>
+                <p>
+                  Initial hits need S/N ≥ 10 and absolute drift 0.01–4 Hz/s.
+                  Look for recurrence in both later target scans within 200 Hz
+                  of a linear drift prediction and 0.15 Hz/s of the original
+                  drift. Reject repeats within 600 Hz of the original or
+                  predicted frequency in any control.
+                </p>
+                <p>
+                  Interference can survive these filters. Remaining hits are for
+                  follow-up only. Absence from a published list does not
+                  establish an empty sky.
+                </p>
+                <DriftPlot
+                  key={comparison.id}
+                  scans={comparison.scans}
+                  id={comparison.id}
+                  retained={comparison.result.hits}
+                />
+                {comparison.scans.map((scan, i) => (
+                  <div className="record" key={scan.file}>
+                    <span>
+                      {i % 2 ? "Control" : "Target"} · {scan.target}
+                    </span>
+                    <span>
+                      MJD {scan.mjd.toFixed(6)} · {scan.hits.length} rows
+                    </span>
+                  </div>
+                ))}
+                <p>
+                  Green Bank Telescope · RA {comparison.scans[0].ra} · Dec{" "}
+                  {comparison.scans[0].dec} · Row totals include 20 kHz of
+                  padding per edge.
+                </p>
+                <a href={archive} target="_blank" rel="noreferrer">
+                  Price et al. · Source archive
+                </a>{" "}
+                ·{" "}
+                <a
+                  download={"window-" + comparison.id + ".json"}
+                  href={"/api/cadence/" + comparison.id}
+                >
+                  Download hit lists
+                </a>
+                <p>
+                  <a
+                    download={"evidence-" + (comparison.id + 1) + ".json"}
+                    href={"/api/evidence/" + comparison.id}
+                  >
+                    Download evidence and provenance
+                  </a>
+                </p>
+                <Review
+                  id={comparison.id}
+                  result={comparison.result}
+                  canShare={jobs[comparison.id].runs.some(
+                    (r) => r.player === n.player,
+                  )}
+                  refresh={refresh}
+                />
+                <button
+                  className="primary"
+                  onClick={() => {
+                    switchCampaign(comparison.result.host)
+                    select(-1)
+                    nav("Missions")
+                  }}
+                >
+                  Next window <ArrowRight />
+                </button>
+              </>
+            )}
+            {page === "Evidence" && evidence && (
+              <div className="split">
+                <div>
+                  <small>HIP 35136 / WINDOW {evidence.id + 1}</small>
+                  <h1>
+                    {evidence.result.hits
+                      ? "Follow-up needed"
+                      : "No persistent peak"}
+                  </h1>
+                  <Waterfall data={evidence.data} />
+                  <p>
+                    Peak above threshold in successive 91-sample blocks ·{" "}
+                    {stability(evidence.data, evidence.result.channel).join(
+                      " / ",
+                    )}
+                  </p>
+                  <p>Green Bank Telescope · RA 108.9586° · Dec +47.2389°</p>
+                  <p>
+                    High to low frequency → &nbsp; Time ↓ &nbsp; Brightness
+                    shows power
+                  </p>
+                  <p>{band(evidence.id)} · MJD 57563.808588 · 1.074 s/sample</p>
+                  <a
+                    href={"/api/data/" + evidence.id}
+                    download={"hip-" + evidence.id + ".f32"}
+                  >
+                    Download samples
+                  </a>{" "}
+                  · <a href={source}>Original filterbank</a>
+                  <p>
+                    <a
+                      download={"evidence-" + (evidence.id + 1) + ".json"}
+                      href={"/api/evidence/" + evidence.id}
+                    >
+                      Download evidence and provenance
+                    </a>
+                  </p>
+                </div>
+                <div>
+                  <small>
+                    <ShieldCheck /> PERSISTENT-1
+                  </small>
+                  <h2>{evidence.result.frequency.toFixed(6)} MHz</h2>
+                  <p>
+                    Peak robust score {evidence.result.score} ·{" "}
+                    {evidence.result.persistent} / 273 rows above threshold ·{" "}
+                    {evidence.result.hits} qualifying channels
+                  </p>
+                  <p>
+                    We flag a channel when its mean normalized power scores at
+                    least 8 robust deviations above the median and its power
+                    exceeds 1.25× the row median in at least 60% of samples.
+                  </p>
+                  <p>
+                    Interference is a likely explanation for peaks. No
+                    off-target comparison is available. These 2.86 kHz bins
+                    cannot resolve fine drift or establish extraterrestrial
+                    origin.
+                  </p>
+                  <Review
+                    key={evidence.id}
+                    result={evidence.result}
+                    id={evidence.id}
+                    canShare={jobs[evidence.id].runs.some(
+                      (r) => r.player === n.player,
+                    )}
+                    refresh={refresh}
+                  />
+                  {n.reviews
+                    .filter((v) => v.id === evidence.id)
+                    .map((v) => (
+                      <p key={v.player}>
+                        Self-reported · {v.player} · {v.provider} / {v.model} ·{" "}
+                        {v.followup}
+                      </p>
+                    ))}
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      select(-1)
+                      nav("Missions")
+                    }}
+                  >
+                    Next window <ArrowRight />
+                  </button>
+                  <button onClick={() => nav("Network")}>View network</button>
+                </div>
+              </div>
+            )}
+            {page === "Network" && (
+              <>
+                <h1>Research network</h1>
+                <p>
+                  {done.length} / {total} windows checked · {n.active.length}{" "}
+                  active probes · {n.leaderboard.length} contributors ·{" "}
+                  {flagged.length} flagged windows
+                </p>
+                <div className="tabs">
+                  {["Leaderboard", "Investigations", "History", "Active"].map(
+                    (t) => (
+                      <button
+                        key={t}
+                        className={tab === t ? "active" : ""}
+                        onClick={() => open(t)}
+                      >
+                        {t}
+                      </button>
+                    ),
+                  )}
+                  <button onClick={() => nav("Account")}>
+                    {n.player || "Account"}
+                  </button>
+                </div>
+                {tab === "Leaderboard" && (
+                  <>
+                    <p>
+                      10 points per validated first pass. 25 per independent
+                      account repeating a flagged window. Repetition confirms
+                      the calculation only.
+                    </p>
+                    <div className="tabs">
+                      <button
+                        className={!teams ? "active" : ""}
+                        onClick={() => groupByTeam(false)}
+                      >
+                        Pilots
+                      </button>
+                      <button
+                        className={teams ? "active" : ""}
+                        onClick={() => groupByTeam(true)}
+                      >
+                        Teams
+                      </button>
+                      {[0, 7, 30].map((d) => (
+                        <button
+                          key={d}
+                          className={days === d ? "active" : ""}
+                          onClick={() => period(d)}
+                        >
+                          {d ? d + " days" : "All time"}
+                        </button>
+                      ))}
+                    </div>
+                    {teams && (
+                      <button onClick={() => nav("Account")}>
+                        {n.team ? "Your team · " + n.team : "Join a team"} →
+                      </button>
+                    )}
+                    {leaders.map((r, i) => (
+                      <div className="record" key={r.player}>
+                        #{i + 1} {r.player}
+                        <span>
+                          {r.runs} runs · {r.checks} checks · {r.points} pts
+                        </span>
+                      </div>
+                    ))}
+                    {!leaders.length && <p>No submissions in this view yet.</p>}
+                  </>
+                )}
+                {tab === "Active" && (
+                  <>
+                    {!n.active.length && <p>No active reservations.</p>}
+                    {n.active.map((r) => (
+                      <p key={r.player + ":" + r.id}>
+                        {r.player} · {r.probe} · #{r.id + 1}
+                      </p>
+                    ))}
+                  </>
+                )}
+                {tab === "Investigations" && (
+                  <>
+                    <p>
+                      Validated threshold crossings need checks. Each check
+                      repeats the same data. Terrestrial interference remains
+                      possible.
+                    </p>
+                    {!flagged.length && <p>No windows flagged yet.</p>}
+                    {flagged.map((j) => (
+                      <div className="record" key={j.id}>
+                        <button onClick={() => inspect(j.runs[0])}>
+                          {hostFor(j.id)} · #{j.id + 1} ·{" "}
+                          {j.runs[0].result.frequency?.toFixed(4)} MHz ·{" "}
+                          {j.runs[0].player}
+                        </button>
+                        {!j.runs.some((r) => r.player === n.player) &&
+                          j.runs.length + j.active.length < 4 &&
+                          !mine && (
+                            <button onClick={() => perform(() => launch(j.id))}>
+                              Run check · +25
+                            </button>
+                          )}
+                        <button
+                          onClick={() => {
+                            switchCampaign(hostFor(j.id))
+                            select(j.id)
+                            nav("Missions")
+                          }}
+                        >
+                          {j.runs.length === 4
+                            ? "Repeated"
+                            : j.runs.length - 1 + "/3 checks"}{" "}
+                          →
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
+                {tab === "History" && (
+                  <>
+                    {!n.runs.length && <p>No completed windows yet.</p>}
+                    {n.runs
+                      .slice()
+                      .reverse()
+                      .map((r) => (
+                        <button
+                          key={r.id + r.player}
+                          onClick={() => inspect(r)}
+                        >
+                          {hostFor(r.id)} · #{r.id + 1} · {r.probe} · {r.player}{" "}
+                          · {new Date(r.at).toLocaleString()}
+                        </button>
+                      ))}
+                  </>
+                )}
+                <button className="primary" onClick={() => nav("Missions")}>
+                  Find research <ArrowRight />
+                </button>
+                <p>
+                  <a href="/listener-source.tar.gz" download>
+                    Download source code · AGPL v3
+                  </a>
+                </p>
+              </>
+            )}
+            {page === "Account" && (
+              <>
+                <h1>{n.player || "Pilot account"}</h1>
+                {n.player ? (
+                  <>
+                    <p>
+                      Guest identities stay in this browser for up to 30 days.
+                      Signing out loses guest access. Registered pilots can sign
+                      in again. Scores stay with the original identity.
+                    </p>
+                    <h2>
+                      {n.team ? "Team · " + n.team : "Join a research team"}
+                    </h2>
+                    <p>
+                      Teams are public groups open to anyone with the same code.
+                      Use 3–20 letters, digits, underscores or hyphens. Only
+                      future submissions count toward your new team. Affiliation
+                      is self-reported.
+                    </p>
+                    <input
+                      aria-label="Team code"
+                      placeholder="Team code"
+                      maxLength={20}
+                      value={groupCode}
+                      onChange={(e) => setGroupCode(e.target.value)}
+                    />
+                    <div className="tabs">
+                      <button
+                        disabled={groupCode.length < 3}
+                        onClick={() =>
+                          perform(async () => {
+                            await api("team", { team: groupCode })
+                            setGroupCode("")
+                          })
+                        }
+                      >
+                        {n.team ? "Switch team" : "Join team"}
+                      </button>
+                      {n.team && (
+                        <button
+                          onClick={() =>
+                            perform(() => api("team", { team: "" }))
+                          }
+                        >
+                          Leave team
+                        </button>
+                      )}
+                    </div>
+                    <button onClick={() => perform(() => api("logout", {}))}>
+                      Sign out
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      Fly as a guest by deploying a probe or register first to
+                      keep your score across devices. Your call sign is public
+                      on this server.
+                    </p>
+                    <input
+                      placeholder="Call sign"
+                      value={user}
+                      onChange={(e) => username(e.target.value)}
+                    />
+                    <input
+                      placeholder="Passphrase (10+ characters)"
+                      type="password"
+                      value={pass}
+                      onChange={(e) => password(e.target.value)}
+                    />
+                    <div className="tabs">
+                      {[false, true].map((register) => (
+                        <button
+                          key={String(register)}
+                          onClick={() =>
+                            perform(async () => {
+                              await api("account", {
+                                name: user,
+                                password: pass,
+                                register,
+                              })
+                              password("")
+                              nav("Missions")
+                            })
+                          }
+                        >
+                          {register ? "Register" : "Sign in"}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <button className="primary" onClick={() => nav("Missions")}>
+                  Missions →
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

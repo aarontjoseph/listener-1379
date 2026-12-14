@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env*
+
+.playwright-mcp/
+hip.fil
+*.sqlite*
+*.gz
+*.fits
+*.session
+*.session.tmp
+PROGRESS.md
+briefing.jpg
+observatory.jpg

@@ -1,0 +1,126 @@
+import { analyze, count, width, rows } from "./science.mjs"
+import { compare, total, targets } from "./cadence.mjs"
+import { pathToFileURL } from "node:url"
+import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
+import { setTimeout as delay } from "node:timers/promises"
+
+export async function work({
+  origin = "http://127.0.0.1:5190",
+  limit = 1,
+  host,
+  verify = false,
+  sessionFile,
+  signal,
+  log = console.log,
+} = {}) {
+  const target = new URL(origin)
+  if (
+    target.origin !== origin.replace(/\/$/, "") ||
+    (target.protocol !== "https:" &&
+      !(
+        target.protocol === "http:" &&
+        ["localhost", "127.0.0.1"].includes(target.hostname)
+      ))
+  )
+    throw Error("Use an HTTPS origin or HTTP loopback.")
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
+    throw Error("Set WINDOWS to 1–400.")
+  if (host && !["HIP 35136", ...targets].includes(host))
+    throw Error("Unknown radio target.")
+  let cookie = ""
+  if (sessionFile && existsSync(sessionFile)) {
+    const saved = JSON.parse(readFileSync(sessionFile, "utf8"))
+    if (
+      saved.origin !== target.origin ||
+      !/^listener=[a-f0-9]{48}$/.test(saved.cookie)
+    )
+      throw Error("Worker session belongs to a different origin or is invalid.")
+    cookie = saved.cookie
+  }
+  async function request(action, body, cleanup = false) {
+    const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
+    const res = await fetch(target.origin + "/api/" + action, {
+      method: body ? "POST" : "GET",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", cookie },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: cleanup || !signal ? timeout : AbortSignal.any([signal, timeout]),
+    })
+    if (!res.ok)
+      throw Error("Server rejected " + action + " (" + res.status + ")")
+    if (action === "pilot") {
+      const issued = res.headers.get("set-cookie")?.split(";")[0]
+      if (issued) {
+        if (!/^listener=[a-f0-9]{48}$/.test(issued))
+          throw Error("Invalid guest cookie.")
+        cookie = issued
+        if (sessionFile) {
+          writeFileSync(
+            sessionFile + ".tmp",
+            JSON.stringify({ origin: target.origin, cookie }),
+            { mode: 0o600, flag: "wx" },
+          )
+          renameSync(sessionFile + ".tmp", sessionFile)
+        }
+      }
+      if (!cookie) throw Error("No worker session.")
+    }
+    if (action.startsWith("data/")) {
+      const sample = new Float32Array(await res.arrayBuffer())
+      if (sample.length !== width * rows) throw Error("Incomplete observation.")
+      return sample
+    }
+    return res.json()
+  }
+  const pilot = await request("pilot", {})
+  let completed = 0
+  while (completed < limit) {
+    signal?.throwIfAborted()
+    const { id } = await request("claim", {
+      next: true,
+      host: host || undefined,
+      verify,
+      probe: "Listener CPU",
+    })
+    if (id === null) break
+    if (!Number.isInteger(id) || id < 0 || id >= total)
+      throw Error("Invalid assignment.")
+    try {
+      const result =
+        id < count
+          ? analyze(await request("data/" + id), id)
+          : compare(await request("cadence/" + id), id)
+      const { points } = await request("submit", { id, result })
+      completed++
+      log({ player: pilot.player, window: id + 1, points, hits: result.hits })
+    } catch (error) {
+      await request("stop", { id }, true).catch(() => {})
+      throw error
+    }
+    if (completed < limit) await delay(1000, undefined, { signal })
+  }
+  return completed
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const controller = new AbortController()
+  for (const event of ["SIGINT", "SIGTERM"])
+    process.once(event, () => controller.abort())
+  try {
+    const completed = await work({
+      origin: process.env.LISTENER_ORIGIN,
+      limit: Number(process.env.WINDOWS ?? 1),
+      host: process.env.TARGET_STAR,
+      verify: process.env.VERIFY === "1",
+      sessionFile: process.env.WORKER_SESSION || "listener-worker.session",
+      signal: controller.signal,
+    })
+    console.log("Validated windows", completed)
+  } catch (error) {
+    console.error(controller.signal.aborted ? "Worker stopped." : error.message)
+    process.exitCode = 1
+  }
+}
