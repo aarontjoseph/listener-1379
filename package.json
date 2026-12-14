@@ -5,6 +5,8 @@
   "description": "",
   "scripts": {
     "build": "tsc --noEmit && vite build && node bundle.mjs",
+    "build:beta": "npm run build && node prepare-beta.mjs",
+    "test:beta": "node prepare-beta.mjs && node --test beta.test.mjs",
     "worker": "node worker.mjs",
     "benchmark": "node benchmark.mjs",
     "dev": "npm run build && node server.mjs",
@@ -17,11 +19,13 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/space-grotesk": "^5.3.1",
+    "@netlify/blobs": "^11.1.13",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "jose": "^6.3.1",
     "lucide-react": "^1.91.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
@@ -29,6 +33,7 @@
     "vite": "^8.4.2"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
     "prettier": "^3.10.3"
   }
 }

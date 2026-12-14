@@ -1,0 +1,138 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { PGlite } from "@electric-sql/pglite"
+import { readFileSync } from "node:fs"
+import references from "./.generated/references.json" with { type: "json" }
+import { respond } from "./hosted.mjs"
+import { shared } from "./shared.mjs"
+test("atomic shared store retries collisions and never returns pilot credentials", async () => {
+  let state = null,
+    version = 0
+  const store = {
+    async getWithMetadata() {
+      return state
+        ? { etag: String(version), data: structuredClone(state) }
+        : null
+    },
+    async setJSON(key, data, opts) {
+      if (state ? opts.onlyIfMatch !== String(version) : !opts.onlyIfNew)
+        return { modified: false }
+      state = structuredClone(data)
+      version++
+      return { modified: true }
+    },
+  }
+  function client() {
+    let cookie = ""
+    return async (action, data) => {
+      const request = new Request("https://listener.test/api/" + action, {
+        method: data ? "POST" : "GET",
+        body: JSON.stringify(data),
+        headers: {
+          "Content-Type": "application/json",
+          cookie,
+          origin: "https://listener.test",
+        },
+      })
+      const res = await shared(store, request, action, references, "127.0.0.1")
+      cookie = res.headers.get("set-cookie")?.split(";")[0] || cookie
+      return res.json()
+    }
+  }
+  const a = client(),
+    b = client()
+  await a("account", {
+    name: "Observer",
+    register: true,
+    password: "test-only-secret",
+  })
+  await b("pilot", {})
+  const claim = (c) => c("claim", { id: 262, probe: "Glider" })
+  const pair = await Promise.all([claim(a), claim(b)])
+  assert.equal(pair.filter((r) => r.id === 262).length, 1)
+  const winner = pair[0].error ? b : a,
+    other = pair[0].error ? a : b
+  assert.ok((await winner("submit", { id: 262, result: {} })).error)
+  const record = { id: 262, result: references[262].measurement }
+  assert.equal((await winner("submit", record)).points, 10)
+  assert.equal(
+    (await other("claim", { probe: "Probe", next: true, verify: true })).id,
+    262,
+  )
+  assert.equal((await other("submit", record)).points, 25)
+  const data = await b("state")
+  assert.equal(data.active.length, 0)
+  assert.doesNotMatch(JSON.stringify(data), /password|hash|token|salt|secret/)
+  assert.equal((await a("evidence/262")).submissions.length, 2)
+  const jobs = await Promise.all(
+    [1, 2, 3].map(() => a("claim", { probe: "V", host: "51 Peg" })),
+  )
+  assert.equal(new Set(jobs.map((r) => r.id)).size, 3)
+  assert.ok((await a("claim", { probe: "V", host: "51 Peg" })).error)
+})
+test("Postgres beta preserves identities, exclusive leases, expiry and verification", async (t) => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec(readFileSync("postgres.sql", "utf8"))
+  const rows = (await db.query("SELECT id,host FROM windows ORDER BY id")).rows
+  assert.deepEqual(
+    rows,
+    references.map(({ id, host }) => ({ id, host })),
+  )
+  const origin = "https://listener.test"
+  function client() {
+    let cookie = ""
+    return async (action, data) => {
+      const request = new Request(origin + "/api/" + action, {
+        method: data ? "POST" : "GET",
+        body: JSON.stringify(data),
+        headers: { "Content-Type": "application/json", cookie, origin },
+      })
+      const reply = await respond(db, request, action, references, "127.0.0.1")
+      cookie = reply.headers.get("set-cookie")?.split(";")[0] || cookie
+      return reply.json()
+    }
+  }
+  const a = client(),
+    b = client()
+  const credential = { name: "Alpha", password: "only-for-test" }
+  assert.equal(
+    (await a("account", { ...credential, register: true })).player,
+    "Alpha",
+  )
+  await a("logout", {})
+  assert.ok(
+    (await a("account", { ...credential, password: "incorrect-test" })).error,
+  )
+  assert.equal((await a("account", credential)).player, "Alpha")
+  await a("team", { team: "team1" })
+  const job = { probe: "test", id: 262 }
+  assert.equal((await a("claim", job)).id, 262)
+  assert.ok((await b("claim", job)).error)
+  assert.equal((await a("claim", { probe: "test", host: "51 Peg" })).id, 256)
+  await a("stop", { id: 256 })
+  assert.ok((await a("submit", { id: 262, result: {} })).error)
+  const record = { id: 262, result: references[262].measurement }
+  assert.equal((await a("submit", record)).points, 10)
+  assert.ok((await a("claim", job)).error)
+  assert.equal(
+    (await b("claim", { probe: "test", verify: true, next: true })).id,
+    262,
+  )
+  assert.equal((await b("submit", record)).points, 25)
+  const state = await a("state")
+  assert.equal(state.team, "TEAM1")
+  assert.equal(state.runs[0].team, "TEAM1")
+  assert.equal(state.leaderboard[0].points, 25)
+  assert.equal((await b("evidence/262")).submissions.length, 2)
+  assert.equal((await a("claim", { probe: "test", next: true })).id, 0)
+  await db.query("UPDATE reservations SET expires=0")
+  assert.ok(
+    (await a("submit", { id: 0, result: references[0].measurement })).error,
+  )
+  assert.equal((await b("claim", { probe: "test", next: true })).id, 0)
+  assert.equal(
+    (await b("submit", { id: 0, result: references[0].measurement })).points,
+    10,
+  )
+})

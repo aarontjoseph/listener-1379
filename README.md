@@ -1,4 +1,8 @@
-# Listener 1379 · Shared research preview 0.6
+# Listener 1379 · Public research beta
+
+[Open the star cloud](https://listener-1379.netlify.app/) · [Propose a method](https://github.com/aarontjoseph/listener-1379/issues/new/choose) · [Participation and privacy](https://listener-1379.netlify.app/privacy.html)
+
+Help analyze archived telescope data. Select a blue star to run a radio analysis, check another pilot’s measurement under Network → Investigations, or inspect two known transiting planets in Stellar dimming. Browser analysis works without a model, subscription or account registration. Do not interpret threshold crossings as detections of life.
 
 [Approved direction](DECISIONS.md) · [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md)
 
@@ -92,7 +96,13 @@ Open an evidence report, expand AI review and supply a model ID. The browser cal
 
 Run `npm run benchmark` to validate 144 real radio analyses with 24 simulated pilots and check 1,000 conditional status requests with 40 concurrent readers on loopback. The benchmark always uses an in-memory database. The browser polls every 18 seconds while visible, refreshes on return and uses a pilot-specific ETag. Changes to the network or account invalidate the previous snapshot. This test measures local polling overhead under a fixed workload. It does not establish production capacity.
 
-This is a local single-process MVP. The Node service uses SQLite WAL (listener.sqlite) and serves only the built frontend and API. For an isolated staging environment, persist the database directory, use a TLS proxy preserving the Host header, enable SECURE_COOKIE=1 and keep the Node listener private. HOST, PORT and LISTENER_DB are configurable. Back up SQLite via its online backup API. Do not commit database files or keys. Public deployment, account recovery, anti-abuse protections, moderation, provider-specific pricing, licensing review, multi-instance scheduling and large-scale load tests remain outstanding. No public endpoint or external paid services were provisioned.
+The public pilot campaign uses Netlify Functions and a strongly consistent Netlify Blobs store. The shared campaign uses conditional writes with retries. Production and draft stores are separate. This is intended for a finite campaign, up to 5,000 pilot records and 400 primary windows. The free hosting quota can pause the service. This setup has not been load-tested for large events. Backups, account recovery and abuse moderation need additional work before scaling.
+
+Run `npm run build:beta` for the static observations, source archive and private measurement references. Run `npm run test:beta` for collision and database tests. The generated .generated directory stays outside the public static directory. The site deploy uses netlify.toml. Forks should change the production hostname check in netlify/functions/network.mjs, the GitHub links and privacy contact. Never upload local databases, worker sessions or API keys. Use pseudonyms. Review hosted privacy terms before inviting participants.
+
+For the alternate PostgreSQL service, apply postgres.sql once to a new, isolated database and configure LISTENER_POSTGRES_URL as a private function environment variable. Use a different database for each preview and production. Do not switch a live campaign without migrating its data. The local PostgreSQL tests use PGlite. No managed database is required for the default beta.
+
+The local Node preview uses SQLite WAL (listener.sqlite). HOST, PORT and LISTENER_DB are configurable. Keep the listener private. Back up SQLite via its online backup API. ChatGPT plan sign-in requires the local IPv4 loopback installation. Pilot names, observations and sessions are independent between local and hosted servers. Set LISTENER_ORIGIN to the beta HTTPS URL in the CPU worker to contribute to the public leaderboard.
 
 ## Data
 

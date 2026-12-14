@@ -32,7 +32,7 @@ export async function work({
     const saved = JSON.parse(readFileSync(sessionFile, "utf8"))
     if (
       saved.origin !== target.origin ||
-      !/^listener=[a-f0-9]{48}$/.test(saved.cookie)
+      !/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(saved.cookie)
     )
       throw Error("Worker session belongs to a different origin or is invalid.")
     cookie = saved.cookie
@@ -51,7 +51,7 @@ export async function work({
     if (action === "pilot") {
       const issued = res.headers.get("set-cookie")?.split(";")[0]
       if (issued) {
-        if (!/^listener=[a-f0-9]{48}$/.test(issued))
+        if (!/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(issued))
           throw Error("Invalid guest cookie.")
         cookie = issued
         if (sessionFile) {

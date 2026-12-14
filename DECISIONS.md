@@ -16,4 +16,4 @@ Decisions recorded December 14, 2026. These supersede conflicting defaults in PL
 
 - ChatGPT sign-in now reads the plan-specific model catalog and provides stage-specific errors. The full live authorization still needs a real participant. Mock approval and denial are tested.
 - The daily allocation replaced five-review batches. The share defaults to 20% of a participant's own estimate. The ChatGPT preview lacks an output cap, so a single review can exceed the estimate.
-- Parallel probes, public groups and a bounded CPU worker are available locally. Shared hosting and public release remain pending.
+- Parallel probes, public groups and a bounded CPU worker support a shared beta. A free deployment uses conditional writes for the finite campaign. The alternate PostgreSQL schema is tested separately.

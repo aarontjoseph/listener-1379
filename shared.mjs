@@ -1,0 +1,314 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
+import { isDeepStrictEqual, promisify } from "node:util"
+import { setTimeout as wait } from "node:timers/promises"
+const digest = (v) => createHash("sha256").update(v).digest("hex")
+const random = () => randomBytes(24).toString("hex")
+const valid = (value, regex) => typeof value === "string" && regex.test(value)
+class Invalid extends Error {}
+function check(test, msg) {
+  if (!test) throw new Invalid(msg)
+}
+export async function shared(store, request, action, refs, ip) {
+  const now = Date.now(),
+    key = digest(
+      request.headers
+        .get("cookie")
+        ?.match(/(?:^|; *)__Host-listener=([a-f0-9]{48})(?:;|$)/)?.[1] || "",
+    )
+  const read = request.method === "GET"
+  let body = {}
+  const headers = new Headers({
+    "Cache-Control": "private, no-store",
+    Vary: "Cookie",
+  })
+  const send = (data, status = 200) => Response.json(data, { status, headers })
+  try {
+    if (!read) {
+      check(
+        request.method === "POST" &&
+          request.headers.get("content-type") === "application/json" &&
+          (!request.headers.has("origin") ||
+            request.headers.get("origin") === new URL(request.url).origin),
+        "Same-origin JSON required.",
+      )
+      const text = await request.text()
+      check(text.length <= 4096, "Request too large.")
+      try {
+        body = JSON.parse(text)
+      } catch {
+        throw new Invalid("Invalid JSON.")
+      }
+      check(
+        body && typeof body === "object" && !Array.isArray(body),
+        "JSON object required.",
+      )
+    }
+    for (let attempt = 0; attempt < 7; attempt++) {
+      headers.delete("Set-Cookie")
+      const saved = await store.getWithMetadata("network", {
+        type: "json",
+        consistency: "strong",
+      })
+      const data = saved?.data ?? {
+        sessions: [],
+        pilots: [],
+        active: [],
+        runs: [],
+        reviews: [],
+        limits: [],
+      }
+      const { runs, reviews, pilots } = data
+      data.active = data.active.filter((r) => r.expires > Date.now())
+      data.sessions = data.sessions.filter((s) => s.expires > now)
+      data.limits = data.limits.filter((r) => r.end > now)
+      const active = data.active
+      let pilot = pilots.find(
+        (p) => p.name === data.sessions.find((s) => s.token === key)?.player,
+      )
+      if (read) {
+        if (action === "state") {
+          const scores = new Map()
+          for (const r of runs) {
+            const row = scores.get(r.player) || {
+              player: r.player,
+              runs: 0,
+              checks: 0,
+              points: 0,
+            }
+            row.runs++
+            row.points += r.points
+            if (r.points === 25) row.checks++
+            scores.set(r.player, row)
+          }
+          const state = {
+            player: pilot?.name || "",
+            team: pilot?.team || "",
+            active,
+            runs,
+            reviews,
+            leaderboard: [...scores.values()].sort(
+              (a, b) => b.points - a.points || a.player.localeCompare(b.player),
+            ),
+          }
+          const etag = '"' + digest(JSON.stringify(state)) + '"'
+          headers.set("ETag", etag)
+          if (request.headers.get("if-none-match") === etag)
+            return new Response(null, { status: 304, headers })
+          return send(state)
+        }
+        if (/^evidence\/\d+$/.test(action)) {
+          const id = Number(action.split("/")[1])
+          const submissions = runs
+            .filter((r) => r.id === id)
+            .map(({ player, at, points }) => ({ player, at, points }))
+          if (submissions.length)
+            return send({
+              schema: "listener-evidence-1",
+              ...refs[id],
+              window: id + 1,
+              submissions,
+              telescope: "Green Bank Telescope",
+              code: "/listener-source.tar.gz",
+              caution:
+                "Replication checks the same archived data. Terrestrial interference remains possible.",
+            })
+        }
+        return send({ error: "No published evidence." }, 404)
+      }
+      let result = {},
+        status = 200
+      function cookie(token, age) {
+        headers.set(
+          "Set-Cookie",
+          "__Host-listener=" +
+            token +
+            "; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=" +
+            age,
+        )
+      }
+      const account = action === "account"
+      if (account || (!pilot && ["claim", "pilot"].includes(action))) {
+        const bucket = digest(
+          (account ? "account" : "guest") +
+            ":" +
+            ip +
+            ":" +
+            Math.floor(now / 60000),
+        )
+        let cap = data.limits.find((r) => r.bucket === bucket)
+        if (!cap) {
+          cap = { bucket, end: now + 60000, count: 0 }
+          data.limits.push(cap)
+        }
+        check(++cap.count <= (account ? 12 : 40), "Please retry in one minute.")
+        const name = account ? body.name : "Pilot-" + random().slice(0, 10)
+        if (account) {
+          check(
+            valid(name, /^[a-zA-Z0-9_-]{3,22}$/) &&
+              !/^pilot-/i.test(name) &&
+              typeof body.password === "string" &&
+              body.password.length >= 10 &&
+              body.password.length <= 150,
+            "Choose a 3–22 character call sign and a unique 10–150 character passphrase.",
+          )
+          pilot = pilots.find(
+            (p) => p.name.toLowerCase() === name.toLowerCase(),
+          )
+          const salt = pilot?.salt || random(),
+            hash = await promisify(scrypt)(body.password, salt, 64)
+          if (body.register && !pilot) {
+            pilot = { name, salt, hash: hash.toString("hex") }
+            pilots.push(pilot)
+          } else if (
+            body.register ||
+            !pilot?.hash ||
+            !timingSafeEqual(hash, Buffer.from(pilot.hash, "hex"))
+          ) {
+            status = 400
+            result = {
+              error: body.register
+                ? "Call sign unavailable."
+                : "Invalid credentials.",
+            }
+          }
+        } else {
+          pilot = { name }
+          pilots.push(pilot)
+        }
+        if (status === 200) {
+          const token = random()
+          data.sessions = data.sessions.filter((s) => s.token !== key)
+          data.sessions.push({
+            token: digest(token),
+            player: pilot.name,
+            expires: now + 2592000000,
+          })
+          cookie(token, 2592000)
+        }
+      } else if (action === "pilot") return send({ player: pilot.name })
+      if (status === 200) {
+        check(pilot, "Sign in to continue.")
+        const player = pilot.name
+        let { id, probe, host, model, provider, followup } = body
+        const mine = (r) => r.player === player
+        if (action === "account" || action === "pilot") result = { player }
+        else if (action === "logout") {
+          data.sessions = data.sessions.filter((s) => s.token !== key)
+          cookie("", 0)
+        } else if (action === "team") {
+          check(
+            valid(body.team, /^(?:[a-zA-Z0-9_-]{3,20})?$/),
+            "Invalid team code.",
+          )
+          pilot.team = body.team.toUpperCase()
+        } else if (action === "stop") {
+          check(id === undefined || Number.isInteger(id), "Invalid window.")
+          data.active = active.filter(
+            (r) => !mine(r) || (id !== undefined && id !== r.id),
+          )
+        } else if (action === "claim") {
+          check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid probe.")
+          check(active.filter(mine).length < 3, "All three probes are busy.")
+          const automatic =
+            id === undefined && (typeof host === "string" || body.next === true)
+          const candidates = new Map()
+          for (const r of [...runs, ...active]) {
+            const entry = candidates.get(r.id) || {
+              count: 0,
+              hits: false,
+              mine: false,
+            }
+            entry.count++
+            if (r.result?.hits) entry.hits = true
+            if (mine(r)) entry.mine = true
+            candidates.set(r.id, entry)
+          }
+          if (automatic) {
+            const window = refs
+              .filter((w) => {
+                if (host !== undefined && w.host !== host) return false
+                const c = candidates.get(w.id)
+                return body.verify === true
+                  ? c?.hits && !c.mine && c.count < 4
+                  : !c
+              })
+              .sort(
+                (a, b) =>
+                  (candidates.get(a.id)?.count || 0) -
+                  (candidates.get(b.id)?.count || 0),
+              )[0]
+            id = window?.id
+          }
+          if (id === undefined && body.next === true)
+            result = { player, id: null }
+          else {
+            check(
+              Number.isInteger(id) && refs[id],
+              "No available window. Try Investigations.",
+            )
+            const c = candidates.get(id)
+            check(
+              !c || (!c.mine && c.hits && c.count < 4),
+              "Window already assigned or complete.",
+            )
+            active.push({ id, player, probe, expires: Date.now() + 120000 })
+            result = { player, id }
+          }
+        } else if (action === "submit") {
+          const lease = active.find((r) => mine(r) && r.id === id)
+          check(lease, "Reservation expired.")
+          const value = refs[id].measurement
+          check(isDeepStrictEqual(body.result, value), "Measurement mismatch.")
+          const points = runs.some((r) => r.id === id) ? 25 : 10
+          runs.push({
+            id,
+            player,
+            probe: lease.probe,
+            team: pilot.team || null,
+            at: Date.now(),
+            points,
+            result: value,
+          })
+          data.active = active.filter((r) => r !== lease)
+          result = { points, result: value }
+        } else if (action === "review") {
+          check(
+            runs.some((r) => mine(r) && r.id === id),
+            "Analyze this window first.",
+          )
+          check(
+            ["ChatGPT", "Ollama", "OpenAI", "OpenRouter"].includes(provider) &&
+              valid(model, /^[a-zA-Z0-9:._/-]{1,80}$/) &&
+              [
+                "Control pointing",
+                "Instrument check",
+                "Repeat observation",
+                "No follow-up",
+              ].includes(followup),
+            "Invalid review.",
+          )
+          data.reviews = [
+            { id, player, model, provider, followup, at: now },
+            ...reviews.filter((r) => !mine(r) || r.id !== id),
+          ]
+        } else return send({ error: "Unknown request." }, 404)
+      }
+      if (data.pilots.length > 5000)
+        return send({ error: "Beta capacity reached." }, 503)
+      const { modified } = await store.setJSON(
+        "network",
+        data,
+        saved ? { onlyIfMatch: saved.etag } : { onlyIfNew: true },
+      )
+      if (modified) return send(result, status)
+      await wait(20 + Math.random() * 40 * (attempt + 1))
+    }
+    return send({ error: "Busy network. Please retry." }, 409)
+  } catch (e) {
+    if (e instanceof Invalid) {
+      headers.delete("Set-Cookie")
+      return send({ error: e.message }, 400)
+    }
+    throw e
+  }
+}

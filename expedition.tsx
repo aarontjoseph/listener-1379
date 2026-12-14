@@ -308,9 +308,11 @@ function Review({
           modelSet("")
         }}
       >
-        {["ChatGPT", "Ollama", "OpenAI", "OpenRouter"].map((p) => (
-          <option key={p}>{p}</option>
-        ))}
+        {["ChatGPT", "Ollama", "OpenAI", "OpenRouter"]
+          .filter((p) => p !== "ChatGPT" || location.hostname === "127.0.0.1")
+          .map((p) => (
+            <option key={p}>{p}</option>
+          ))}
       </select>
       {provider === "ChatGPT" ? (
         models.length ? (
@@ -1118,6 +1120,7 @@ export function Expedition({
                   Find research <ArrowRight />
                 </button>
                 <p>
+                  <a href="https://github.com/aarontjoseph/listener-1379" target="_blank" rel="noreferrer">Contribute on GitHub</a> ·{" "}
                   <a href="/listener-source.tar.gz" download>
                     Download source code · AGPL v3
                   </a>
@@ -1127,6 +1130,12 @@ export function Expedition({
             {page === "Account" && (
               <>
                 <h1>{n.player || "Pilot account"}</h1>
+                <p>
+                  Use pseudonyms for your pilot, team and probe.{" "}
+                  <a href="/privacy.html" target="_blank" rel="noreferrer">
+                    Public data and privacy
+                  </a>
+                </p>
                 {n.player ? (
                   <>
                     <p>

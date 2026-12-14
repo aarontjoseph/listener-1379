@@ -162,6 +162,8 @@ type Report = {
 }
 type Records = Record<string, Report>
 type Config = { provider: string; key: string; model: string }
+const loopback =
+  location.hostname === "127.0.0.1" && location.protocol === "http:"
 const defaults = { provider: "ChatGPT", model: "", key: "" }
 async function interpret(
   approval: Approval,
@@ -596,7 +598,7 @@ export function Survey({
                 "ChatGPT sign-in did not finish. Try again.",
         )
     }
-    if (c.provider === "ChatGPT" && mode === "AI") {
+    if (loopback && c.provider === "ChatGPT" && mode === "AI") {
       let live = true
       if (!callback) notify("")
       wait(true)
@@ -708,7 +710,17 @@ export function Survey({
               </button>
             </>
           )}
+          {c.provider === "ChatGPT" && !loopback && (
+            <p>
+              ChatGPT plan access requires Listener running on your computer.{" "}
+              <a href="/listener-source.tar.gz" download>
+                Download Listener
+              </a>{" "}
+              and follow the README. You can also choose another provider below.
+            </p>
+          )}
           {c.provider === "ChatGPT" &&
+            loopback &&
             (models.length ? (
               <>
                 <p className="completeKey">ChatGPT connected · Local session</p>
@@ -995,7 +1007,10 @@ export function Survey({
                 <span className="completeKey">Teal · Researched</span> · Dotted
                 line · Active
                 <br />
-                Radio scans contribute to the shared search.
+                Radio results and pilot names are public.{" "}
+                <a href="/privacy.html" target="_blank" rel="noreferrer">
+                  Privacy
+                </a>
               </p>
             </>
           )}

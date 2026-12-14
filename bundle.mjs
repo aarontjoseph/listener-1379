@@ -4,11 +4,13 @@ import { lstatSync } from "node:fs"
 // Explicit allowlist. Never package the checkout, database, credentials or local progress log.
 const files = `
 LICENSE README.md PLAN.md DECISIONS.md CONTRIBUTING.md
+netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs
+hosted.mjs prepare-beta.mjs beta.test.mjs
 .github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
 bundle.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
 science.mjs science.d.mts cadence.mjs cadence.d.mts
-index.html public/listener.svg allocation.ts AllocationPanel.tsx art.ts map.ts
+index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx art.ts map.ts
 probe.ts radio.worker.ts routes.ts standings.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx
 expedition.css style.css survey.css
 stars.json planets.json cadences.json radio-stars.json hipparcos.xml

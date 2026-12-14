@@ -147,7 +147,7 @@ export const server = createServer(async (req, res) => {
         return res.end(readFileSync("dist/listener-source.tar.gz"))
       }
       const file = path === "/" ? "/index.html" : path
-      if (!/^\/(index\.html|listener\.svg|assets\/[\w.-]+)$/.test(file))
+      if (!/^\/(index\.html|privacy\.html|listener\.svg|assets\/[\w.-]+)$/.test(file))
         return send({}, 404)
       const content = readFileSync("dist" + file)
       res.setHeader(
