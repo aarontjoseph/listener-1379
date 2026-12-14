@@ -12,4 +12,10 @@ Run `npm test` and `npm run build`. Include desktop and mobile checks for interf
 
 ## Findings
 
+Replay a flagged window, download the review worksheet and complete it before opening a [measurement review](https://github.com/aarontjoseph/listener-1379/issues/new?template=measurement-review.yml). Remove private information. Include the software revision, control checks and a falsifiable explanation. An issue requests discussion. It does not change the application or constitute an announcement.
+
+Maintainers record reviewed decisions by appending one event to `case-history.json` through a pull request. Use the one-based integer `window`, window digest `sha256`, public GitHub issue number `decision`, UTC ISO timestamp `at` with milliseconds, and `stage`. Start with `investigating`. The next step can be `needs-data` or a documented resolution for `interference`, `instrument` or `processing`. To reopen a case append a new `investigating` event. Make a separate decision issue for each step and preserve earlier entries.
+
+Reviewers should verify the issue's evidence, independent review, privacy and disposition before merging. The beta build checks the window digest, threshold crossing, timestamp order and permitted transitions. It cannot verify scientific judgment or the identity of a reviewer. No status awards points or automatically publishes an external announcement.
+
 Use the investigation view for replication. Include the observation checksum, method ID, channel, window, time and reproduction steps. Repeating a computation does not provide independent telescope evidence. Escalation requires independent observations, on/off controls, checks against terrestrial and instrumental sources and qualified human review before a public claim.

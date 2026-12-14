@@ -23,9 +23,10 @@ export async function verifyBytes(id, bytes) {
   return hash
 }
 
-export async function fetchWindow(id) {
+export async function fetchWindow(id, signal) {
+  const timeout = AbortSignal.timeout(60000)
   const response = await fetch(observationPath(id), {
-    signal: AbortSignal.timeout(60000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (!response.ok) throw Error("Could not download the observation.")
   const bytes = await response.arrayBuffer()

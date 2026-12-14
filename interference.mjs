@@ -1,0 +1,119 @@
+import {
+  archive,
+  compare,
+  hostFor,
+  rangeFor,
+  targets,
+  total,
+} from "./cadence.mjs"
+import hashes from "./window-hashes.json" with { type: "json" }
+
+const halfWidthHz = 600
+const offsetsHz = [
+  -15000, -12000, -9000, -6000, -3000, 0, 3000, 6000, 9000, 12000, 15000,
+]
+
+export function bandWindows(id) {
+  if (!Number.isInteger(id) || id < 256 || id >= total)
+    throw Error("Choose a cadence window.")
+  const start = 256 + ((id - 256) % 9)
+  return targets.map((_, i) => start + i * 9)
+}
+
+// Match integer Hz at the archive's six-decimal MHz precision. Count a
+// direction once per band even if several rows or pointings match.
+export function surroundings(frequencyMHz, others) {
+  const hz = Math.round(frequencyMHz * 1e6)
+  const buckets = offsetsHz.map((offsetHz) => ({ offsetHz, hosts: new Set() }))
+  const matches = []
+  for (const { id, scans } of others) {
+    const host = hostFor(id)
+    for (const [index, scan] of scans.entries()) {
+      let nearest,
+        rows = 0
+      for (const [frequency, drift, snr] of scan.hits) {
+        const deltaHz = Math.round(frequency * 1e6) - hz
+        if (Math.abs(deltaHz) > 15600) continue
+        const bucket = buckets[Math.round(deltaHz / 3000) + 5]
+        if (Math.abs(deltaHz - bucket.offsetHz) > halfWidthHz) continue
+        bucket.hosts.add(host)
+        if (bucket.offsetHz !== 0) continue
+        rows++
+        if (!nearest || Math.abs(deltaHz) < Math.abs(nearest.deltaHz))
+          nearest = {
+            frequencyMHz: frequency,
+            deltaHz,
+            driftHzPerSecond: drift,
+            snr,
+          }
+      }
+      if (nearest)
+        matches.push({
+          host,
+          window: id + 1,
+          pointing: index + 1,
+          role: index % 2 ? "control" : "target",
+          mjd: scan.mjd,
+          rows,
+          nearest,
+        })
+    }
+  }
+  const nearby = buckets
+    .filter((b) => b.offsetHz !== 0)
+    .map((b) => ({ offsetHz: b.offsetHz, directions: b.hosts.size }))
+  const ordered = nearby.map((b) => b.directions).sort((a, b) => a - b)
+  return {
+    frequencyMHz,
+    sensitivity: [10, 100, halfWidthHz].map((toleranceHz) => {
+      const within = matches.filter(
+        (m) => Math.abs(m.nearest.deltaHz) <= toleranceHz,
+      )
+      const count = (rows) => new Set(rows.map((m) => m.host)).size
+      return {
+        toleranceHz,
+        any: count(within),
+        target: count(within.filter((m) => m.role === "target")),
+        control: count(within.filter((m) => m.role === "control")),
+      }
+    }),
+    nearbyMedian: (ordered[4] + ordered[5]) / 2,
+    nearby,
+    matches,
+  }
+}
+
+export function interferenceReport(id, band) {
+  const ids = bandWindows(id)
+  if (
+    band.length !== ids.length ||
+    band.some((row, i) => row.id !== ids[i] || row.scans.length !== 6)
+  )
+    throw Error("Incomplete or misaligned comparison band.")
+  const source = band.find((row) => row.id === id)
+  const others = band.filter((row) => row !== source)
+  const retained = []
+  const measurement = compare(source.scans, id, retained)
+  return {
+    schema: "listener-interference-1",
+    archive,
+    host: hostFor(id),
+    window: id + 1,
+    startMHz: rangeFor(id),
+    halfWidthHz,
+    comparisonDirections: others.length,
+    inputs: ids.map((w) => ({
+      window: w + 1,
+      host: hostFor(w),
+      sha256: hashes[w],
+    })),
+    measurement,
+    candidates: retained.map(([frequency, drift, snr]) => ({
+      driftHzPerSecond: drift,
+      snr,
+      ...surroundings(frequency, others),
+    })),
+    limitations:
+      "Observed frequencies only. Different epochs, no motion correction or statistical significance. A match can be interference or chance. A missing match cannot establish a celestial source.",
+  }
+}

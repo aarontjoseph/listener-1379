@@ -682,6 +682,109 @@ test("local ChatGPT registration, callback validation and streamed inference", a
 })
 import { compare, section, total } from "./cadence.mjs"
 import cadences from "./cadences.json" with { type: "json" }
+import { caseIndex, reviewSheet } from "./cases.mjs"
+import hashes from "./window-hashes.json" with { type: "json" }
+test("review history binds decisions to flagged inputs and preserves reopened cases", () => {
+  const events = [
+    "investigating",
+    "needs-data",
+    "instrument",
+    "investigating",
+  ].map((stage, i) => ({
+    window: 263,
+    sha256: hashes[262],
+    stage,
+    at: new Date(1000 * i).toISOString(),
+    decision: i + 1,
+  }))
+  assert.deepEqual(caseIndex(events).get(262), events)
+  assert.throws(() => caseIndex(events, []))
+  assert.throws(() => caseIndex([events[2]]))
+  assert.throws(() => caseIndex([...events, events[1]]))
+  for (const bad of [
+    { window: 0 },
+    { decision: 0 },
+    { stage: "discovery" },
+    { sha256: hashes[1] },
+    { private: "text" },
+  ])
+    assert.throws(() => caseIndex([{ ...events[0], ...bad }]))
+  assert.match(reviewSheet(262, hashes[262]), /audit-cadence.mjs 263/)
+  assert.match(reviewSheet(2, hashes[2]), /persistent-1/)
+  assert.throws(() => reviewSheet(2, hashes[3]))
+})
+import {
+  bandWindows,
+  interferenceReport,
+  surroundings,
+} from "./interference.mjs"
+test("cross-pointing matches count hosts once, include exact boundaries and keep sidebands separate", () => {
+  const others = [
+    {
+      id: 265,
+      scans: [
+        {
+          hits: [
+            [1200.0006, 1, 10],
+            [1200.0001, 1, 20],
+            [1200.000601, 1, 20],
+          ],
+        },
+        {
+          hits: [
+            [1199.99999, 0, 10],
+            [1199.997, 1, 11],
+          ],
+        },
+        { hits: [[1200.00001, 0, 10]] },
+      ],
+    },
+  ]
+  const result = surroundings(1200, others)
+  assert.equal(result.matches.length, 3)
+  assert.equal(result.matches[0].rows, 2)
+  assert.equal(result.matches[0].nearest.deltaHz, 100)
+  assert.deepEqual(result.sensitivity[0], {
+    toleranceHz: 10,
+    any: 1,
+    target: 1,
+    control: 1,
+  })
+  assert.equal(result.nearby.find((r) => r.offsetHz === -3000).directions, 1)
+  assert.equal(surroundings(1190, others).matches.length, 0)
+  assert.throws(() => bandWindows(2))
+  assert.throws(() => interferenceReport(262, []))
+})
+test("all retained cadence hits agree with a brute force control search on unfiltered source lists", () => {
+  const counts = [0, 0, 0]
+  const bands = Array.from({ length: 9 }, (_, i) =>
+    bandWindows(256 + i).map((id) => ({ id, scans: section(cadences, id) })),
+  )
+  for (const band of bands)
+    for (const { id } of band) {
+      const report = interferenceReport(id, band)
+      assert.equal(report.comparisonDirections, 15)
+      for (const hit of report.candidates) {
+        for (const [i, row] of hit.sensitivity.entries()) {
+          const control = cadences.filter(
+            (group, index) =>
+              index !== Math.floor((id - 256) / 9) &&
+              [1, 3, 5].some((scan) =>
+                group[scan].hits.some(
+                  ([f]) =>
+                    Math.round(Math.abs(f - hit.frequencyMHz) * 1e6) <=
+                    row.toleranceHz,
+                ),
+              ),
+          )
+          assert.equal(row.control, control.length)
+          if (row.control) counts[i]++
+        }
+        assert.ok(hit.matches.every((m) => m.window !== report.window))
+      }
+    }
+  assert.deepEqual(counts, [13, 22, 24])
+})
 test("cadence archive and control veto", () => {
   const all = Array.from({ length: total - 256 }, (_, i) =>
     compare(section(cadences, i + 256), i + 256),

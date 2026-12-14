@@ -30,7 +30,15 @@ Optional WebGPU verification sums each integration in parallel, checks the mean 
 
 ## Archive
 
-Repeat cadence-1 on windows 259, 268 and every ninth window through 394. This compares the 1226–1326 MHz band across all 16 directions. Compare retained initial frequencies with those from other hosts inside a selectable symmetric tolerance. Ten initial hits survive in the shipped subset. Changing the tolerance demonstrates accidental coincidences. No barycentric correction, observing-time alignment or statistical correction is made. This diagnostic does not alter campaign scores.
+### Cross-pointing interference check
+
+In cadence evidence, **Compare other pointings** runs `listener-interference-1` on each retained first-pointing hit. It excludes the entire source sequence. For every other sequence in the same band, it examines the archived hit lists for three target and three control pointings, including hits that failed the cadence filter. This gives 90 comparison pointings. It counts each six-pointing sequence once per category, even when several rows match. Controls refer to the off-target pointings of those other observations. They are not simultaneous controls for the original observation.
+
+The comparison rounds frequencies to integer Hz at the precision in the imported lists. It uses symmetric, inclusive tolerances of 10, 100 and 600 Hz. For local context it also counts sequences within 600 Hz of each of ten frequencies shifted by ±3, ±6, ±9, ±12 and ±15 kHz, reporting their median. The input includes 20 kHz of padding at either edge. The sidebands describe the local density of listed hits. They do not supply a calibrated false-alarm probability. The screen does not correct for relative motion, account for different observation times, or require matching drift or signal strength.
+
+For a reproducible offline run, use `node audit-cadence.mjs 263` for displayed window 263 or `node audit-cadence.mjs` for all 144 cadence windows. The command checks the input fingerprints and writes a JSON array to standard output. The full run reports the 15 windows with retained hits. Of the 24 retained hits, 13 had a match in another sequence's controls within 10 Hz, 22 within 100 Hz and 24 within 600 Hz. These counts refer to the shipped sample. Nearby matches can be interference or chance. The result changes no scores or scientific classifications.
+
+Choose any of the nine 100 MHz bands from 1026 to 1926 MHz. The default repeats cadence-1 on windows 259, 268 and every ninth window through 394, comparing 1226–1326 MHz across all 16 directions. Ten hits survive in that band. Compare retained initial frequencies with those from other hosts inside a selectable symmetric tolerance or choose a window to inspect all its other pointings. No barycentric correction, observing-time alignment or statistical correction is made. This diagnostic does not alter campaign scores.
 
 ## Eclipse
 

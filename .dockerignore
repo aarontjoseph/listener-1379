@@ -22,6 +22,7 @@
 !.github/
 !.github/ISSUE_TEMPLATE/
 !.github/ISSUE_TEMPLATE/research-method.yml
+!.github/ISSUE_TEMPLATE/measurement-review.yml
 !.github/pull_request_template.md
 !netlify.toml
 !netlify/

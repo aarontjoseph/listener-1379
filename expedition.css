@@ -114,6 +114,20 @@ nav {
 }
 .evidenceCheck [role="status"] { color: #81e7cb; }
 .evidenceCheck [role="alert"] { color: #ffbe93; }
+.matchTable {
+  width: 100%;
+  margin: 12px 0;
+  font: 12px "IBM Plex Mono", monospace;
+  border-collapse: collapse;
+  text-align: right;
+}
+.matchTable :is(th,td) {
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.matchTable th:first-child { text-align: left; }
+.matchTable td { color:#81e7cb; }
+.evidenceCheck summary { cursor:pointer; padding:8px 0; }
 .split {
   display: grid;
   grid-template-columns: 1.1fr 1fr;

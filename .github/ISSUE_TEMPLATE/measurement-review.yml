@@ -1,0 +1,31 @@
+name: Review a measurement
+description: Document an archive check or request follow-up
+title: "[Review] "
+body:
+  - type: input
+    id: reference
+    attributes:
+      label: Displayed window, host, method and window SHA-256
+    validations:
+      required: true
+  - type: textarea
+    id: analysis
+    attributes:
+      label: Completed measurement review
+      description: Paste your completed replay worksheet. Include the software version, checks, alternative explanations and a testable follow-up. Omit all private logs, account details and AI conversations.
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: Independent observation evidence
+      description: Link separate observations and controls or state that none are available. Repeating a calculation on the same data is a computational check.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public review
+      options:
+        - label: I removed credentials, personal information and private logs.
+          required: true

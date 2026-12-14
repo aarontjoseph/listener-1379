@@ -1,4 +1,24 @@
 import { DriftPlot } from "./DriftPlot"
+import { Interference } from "./InterferencePanel"
+import { caseIndex, reviewSheet } from "./cases.mjs"
+import historyEvents from "./case-history.json"
+const cases = caseIndex(historyEvents)
+const stageLabels: Record<string, string> = {
+  investigating: "Under investigation",
+  "needs-data": "More data requested",
+  interference: "Resolved · interference",
+  instrument: "Resolved · instrument",
+  processing: "Resolved · processing",
+}
+function saveSheet(id: number, hash: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(
+    new Blob([reviewSheet(id, hash)], { type: "text/markdown" }),
+  )
+  link.download = "review-" + (id + 1) + ".md"
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 import { fetchWindow, replay, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
 import { standings } from "./standings"
@@ -246,6 +266,21 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
           Self-reported · {v.player} · {v.provider} / {v.model} · {v.followup}
         </p>
       ))}
+      {cases.get(id)?.map((event) => (
+        <p key={event.decision}>
+          {event.at.slice(0, 10)} · {stageLabels[event.stage]} ·{" "}
+          <a
+            target="_blank"
+            rel="noreferrer"
+            href={
+              "https://github.com/aarontjoseph/listener-1379/issues/" +
+              event.decision
+            }
+          >
+            Decision #{event.decision}
+          </a>
+        </p>
+      ))}
       <p>
         Recalculate from the archived input on this device. This checks the
         published measurement, awards no points and uses no AI.
@@ -255,11 +290,30 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
       </button>
       {hash && (
         <p role="status">
-          Input, provenance and measurement match. The signal origin remains
-          unverified.
+          Input, provenance and measurement match. Replay alone cannot establish
+          signal origin.
           <br />
           Window SHA-256 · <code>{hash}</code>
         </p>
+      )}
+      {hash && submissions[0]?.result.hits > 0 && (
+        <div>
+          <button onClick={() => saveSheet(id, hash)}>
+            Download review worksheet
+          </button>
+          <p>
+            Complete it privately. To request scientific review, remove private
+            information and open a{" "}
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href="https://github.com/aarontjoseph/listener-1379/issues/new?template=measurement-review.yml"
+            >
+              public GitHub issue
+            </a>
+            .
+          </p>
+        </div>
       )}
       {error && <p role="alert">Replay failed. {error}</p>}
     </section>
@@ -992,6 +1046,13 @@ export function Expedition({
                   id={comparison.id}
                   retained={comparison.result.hits}
                 />
+                {comparison.result.hits > 0 && (
+                  <Interference
+                    key={comparison.id}
+                    id={comparison.id}
+                    scans={comparison.scans}
+                  />
+                )}
                 {comparison.scans.map((scan, i) => (
                   <div className="record" key={scan.file}>
                     <span>
@@ -1257,6 +1318,11 @@ export function Expedition({
                     )}
                     {queues[stage as keyof typeof queues].map((j) => (
                       <div className="record" key={j.id}>
+                        {cases.has(j.id) && (
+                          <small>
+                            {stageLabels[cases.get(j.id)!.at(-1)!.stage]}
+                          </small>
+                        )}
                         <button onClick={() => inspect(j.runs[0])}>
                           {hostFor(j.id)} · #{j.id + 1} ·{" "}
                           {j.runs[0].result.frequency?.toFixed(4)} MHz ·{" "}

@@ -97,6 +97,8 @@ The star panel keeps earlier radio windows and their AI reviews under **Previous
 
 ### Reproduce a measurement
 
+Open **Research lab → Archive** to compare any of nine frequency bands across 16 stars without a pilot account. Choose **1626–1726 MHz**, click **Compare 16 targets**, then select **51 Peg** to examine window 263. For windows with retained hits, **Compare other pointings** checks each frequency against 90 other pointings in the same band. Download the comparison JSON to inspect the source fingerprints, matching offsets, times, drift, signal-to-noise and nearby frequencies. The [method and limitations](METHODS.md#cross-pointing-interference-check) include instructions for repeating this locally without an account, model or network connection.
+
 Open Network → Investigations to find flagged windows awaiting their first repeat, windows already repeated, or checks available to your account. Open a window and select **Replay measurement**. Listener downloads the input again, checks its SHA-256 fingerprint against the release manifest, verifies the telescope, target, frequency range and input provenance, then recalculates every measurement field. The check uses no model, sends no result and awards no points.
 
 For an offline check, use a trusted copy of this release and Node 24. Save the evidence JSON and the corresponding unmodified samples or hit lists from the same window. Run one of the following commands from the project directory, substituting your actual filenames.

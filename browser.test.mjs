@@ -138,6 +138,32 @@ test(
         await p.locator(".record button").first().click()
         await p.getByText("Replay measurement", { exact: true }).click()
         await p.getByText(/Input, provenance and measurement match/).waitFor()
+        const sheet = p.waitForEvent("download")
+        await p.getByText("Download review worksheet", { exact: true }).click()
+        assert.equal((await sheet).suggestedFilename(), "review-263.md")
+        await p.getByText("Compare other pointings", { exact: true }).click()
+        await p.getByText(/Checked 90 pointings/).waitFor()
+        assert.equal(await p.locator(".matchTable").count(), 2)
+        assert.deepEqual(
+          await p
+            .locator(".matchTable")
+            .first()
+            .locator("tbody tr")
+            .last()
+            .locator("td")
+            .allTextContents(),
+          ["3", "4", "4"],
+        )
+        const download = p.waitForEvent("download")
+        await p.getByText("Download comparison", { exact: true }).click()
+        assert.equal(
+          (await download).suggestedFilename(),
+          "interference-263.json",
+        )
+        assert.equal(
+          (await (await fetch(origin + "/api/state")).json()).runs.length,
+          2,
+        )
         assert.ok(
           await p
             .locator(".console")
@@ -205,6 +231,32 @@ test(
         await p.locator(".console").getByText(/Gamma/).waitFor()
         assert.equal(sizes.at(-1), 2)
         assert.equal(await p.locator(".console").getByText(/Aster/).count(), 0)
+        await p.close()
+      },
+    )
+    await t.test(
+      "archive checks any band locally and reuses verified windows",
+      async () => {
+        const p = await page(1440, 900)
+        const requests = []
+        p.on("request", (r) => requests.push(r))
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Archive", { exact: true }).click()
+        await p.getByLabel("Frequency band").selectOption("262")
+        await p.getByText("Compare 16 targets", { exact: true }).click()
+        await p.getByLabel("Retained window").selectOption("262")
+        await p.getByText("Compare other pointings", { exact: true }).click()
+        await p.getByText(/Checked 90 pointings/).waitFor()
+        assert.equal(
+          requests.filter((r) => r.url().includes("/api/cadence/")).length,
+          16,
+        )
+        await p.getByLabel("Frequency band").selectOption("256")
+        assert.equal(await p.locator(".matchTable").count(), 0)
+        await p.getByText("Compare 16 targets", { exact: true }).click()
+        await p.getByText(/0 retained hits/).waitFor()
+        assert.equal(requests.filter((r) => r.method() === "POST").length, 0)
         await p.close()
       },
     )

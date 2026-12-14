@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { slice } from "./data.mjs"
+import { caseIndex } from "./cases.mjs"
+import history from "./case-history.json" with { type: "json" }
 import { verifyBytes } from "./replay.mjs"
 import { analyze, count, band, source, sha } from "./science.mjs"
 import {
@@ -58,4 +60,5 @@ for (let id = 0; id < total; id++) {
     })
   }
 }
+caseIndex(history, references)
 writeFileSync(".generated/references.json", JSON.stringify(references))

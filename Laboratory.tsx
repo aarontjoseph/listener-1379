@@ -1,4 +1,6 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { Interference, loadBand } from "./InterferencePanel"
+import type { Band } from "./interference.mjs"
 import { fetchWindow } from "./replay.mjs"
 import {
   color,
@@ -10,7 +12,7 @@ import {
 } from "./methods"
 import spectrumData from "./wasp39.json"
 import { gpuSeries } from "./pulse-gpu.mjs"
-import { targets, compare, type Scan } from "./cadence.mjs"
+import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { source, band } from "./science.mjs"
 
@@ -246,9 +248,14 @@ function Search({ mode }: { mode: string }) {
   const [transit, curve] = useState<Transit | null>(null)
   const [gpu, accelerate] = useState(false),
     [backend, report] = useState("")
-  const [rows, update] = useState<{ host: string; frequency: number }[] | null>(
-    null,
-  )
+  const [rows, update] = useState<
+    { id: number; host: string; frequency: number }[] | null
+  >(null)
+  const [start, changeBand] = useState(258)
+  const [loaded, cache] = useState<Band>([])
+  const [selected, inspect] = useState(0)
+  const task = useRef<AbortController | null>(null)
+  useEffect(() => () => task.current?.abort(), [])
   const [threshold, select] = useState(1000)
   const [busy, lock] = useState(false)
   async function run(task: () => Promise<void>) {
@@ -263,17 +270,26 @@ function Search({ mode }: { mode: string }) {
     }
   }
   async function archive() {
-    const hits: { host: string; frequency: number }[] = []
-    for (const [i, host] of targets.entries()) {
-      const id = 258 + i * 9
-      const scans: Scan[] = JSON.parse(
-          new TextDecoder().decode(await fetchWindow(id)),
-        ),
-        retained: number[][] = []
-      compare(scans, id, retained)
-      for (const [frequency] of retained) hits.push({ host, frequency })
+    const ctl = new AbortController()
+    task.current = ctl
+    try {
+      const band = await loadBand(start, ctl.signal)
+      const hits: { id: number; host: string; frequency: number }[] = []
+      for (const { id, scans } of band) {
+        const retained: number[][] = []
+        compare(scans, id, retained)
+        for (const [frequency] of retained)
+          hits.push({ id, host: hostFor(id), frequency })
+      }
+      cache(band)
+      inspect(hits[0]?.id ?? 0)
+      update(hits)
+    } catch (e) {
+      if (!ctl.signal.aborted) throw e
+    } finally {
+      ctl.abort()
+      task.current = null
     }
-    update(hits)
   }
   return (
     <>
@@ -366,11 +382,31 @@ function Search({ mode }: { mode: string }) {
         <>
           <h1>Test for common interference</h1>
           <p>
-            Rerun the 1226–1326 MHz cadence filter across 16 directions. Compare
-            the retained first-pointing frequencies. Repetition across unrelated
+            Rerun a 100 MHz cadence filter across 16 directions. Compare the
+            retained first-pointing frequencies. Repetition across unrelated
             stars can indicate interference. A wider tolerance also increases
             chance matches.
           </p>
+          <label>
+            Frequency band{" "}
+            <select
+              aria-label="Frequency band"
+              value={start}
+              disabled={busy}
+              onChange={(e) => {
+                changeBand(Number(e.target.value))
+                update(null)
+                cache([])
+                status("")
+              }}
+            >
+              {Array.from({ length: 9 }, (_, i) => 256 + i).map((id) => (
+                <option key={id} value={id}>
+                  {rangeFor(id)}–{rangeFor(id) + 100} MHz
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             disabled={busy}
             className="primary"
@@ -378,8 +414,32 @@ function Search({ mode }: { mode: string }) {
           >
             {busy ? "Comparing directions…" : "Compare 16 targets"}
           </button>
+          {busy && (
+            <button onClick={() => task.current?.abort()}>
+              Cancel comparison
+            </button>
+          )}
           {rows && (
             <>
+              {rows.length > 0 && (
+                <>
+                  <label>
+                    Inspect a retained window{" "}
+                    <select
+                      aria-label="Retained window"
+                      value={selected}
+                      onChange={(e) => inspect(Number(e.target.value))}
+                    >
+                      {[...new Set(rows.map((r) => r.id))].map((id) => (
+                        <option key={id} value={id}>
+                          {hostFor(id)} · #{id + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Interference key={selected} id={selected} loaded={loaded} />
+                </>
+              )}
               <div className="tabs">
                 {[1000, 25000, 100000].map((hz) => (
                   <button
