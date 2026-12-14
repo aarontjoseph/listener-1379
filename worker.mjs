@@ -1,6 +1,6 @@
-import { analyze, count } from "./science.mjs"
-import { verifyBytes } from "./replay.mjs"
-import { compare, total, targets } from "./cadence.mjs"
+import { count } from "./science.mjs"
+import { compute } from "./compute.mjs"
+import { hostFor, total, targets } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
@@ -31,6 +31,8 @@ export async function work({
     throw Error("Set WINDOWS to 1–400.")
   if (!Number.isInteger(slots) || slots < 1 || slots > 3)
     throw Error("Set PROBES to 1–3.")
+  if (![false, true, "priority"].includes(verify))
+    throw Error("Set VERIFY to 0, 1 or priority.")
   if (continuous && !sessionFile)
     throw Error("Continuous work requires a persistent session.")
   if (team && !/^[a-zA-Z0-9_-]{3,20}$/.test(team))
@@ -75,13 +77,8 @@ export async function work({
       }
       if (!cookie) throw Error("No worker session.")
     }
-    if (action.startsWith("data/") || action.startsWith("cadence/")) {
-      const bytes = await res.arrayBuffer()
-      await verifyBytes(Number(action.split("/")[1]), bytes)
-      return action.startsWith("data/")
-        ? new Float32Array(bytes)
-        : JSON.parse(new TextDecoder().decode(bytes))
-    }
+    if (action.startsWith("data/") || action.startsWith("cadence/"))
+      return res.arrayBuffer()
     return res.json()
   }
   const pilot = await request("pilot", {})
@@ -89,23 +86,34 @@ export async function work({
   let completed = 0
   async function windowTask() {
     signal?.throwIfAborted()
-    const { id } = await request("claim", {
-      next: true,
-      host: host || undefined,
-      verify,
-      probe: "Listener CPU",
-    })
+    const claim = (repeat) =>
+      request("claim", {
+        next: true,
+        host: host || undefined,
+        verify: repeat,
+        probe: "Listener CPU",
+      })
+    let lease = await claim(verify !== false)
+    if (lease.id === null && verify === "priority") lease = await claim(false)
+    const { id } = lease
     if (id === null) return false
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
     try {
-      const result =
-        id < count
-          ? analyze(await request("data/" + id), id)
-          : compare(await request("cadence/" + id), id)
+      if (lease.player !== pilot.player || (host && hostFor(id) !== host))
+        throw Error("Assignment does not match the current pilot or target.")
+      const bytes = await request((id < count ? "data/" : "cadence/") + id)
+      const result = await compute(id, bytes, slots > 1, signal)
+      signal?.throwIfAborted()
       const { points } = await request("submit", { id, result })
       completed++
-      log({ player: pilot.player, window: id + 1, points, hits: result.hits })
+      log({
+        player: pilot.player,
+        host: hostFor(id),
+        window: id + 1,
+        points,
+        hits: result.hits,
+      })
     } catch (error) {
       await request("stop", { id }, true).catch(() => {})
       throw error
@@ -142,7 +150,12 @@ if (
       continuous: process.env.WAIT_FOR_WORK === "1",
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
-      verify: process.env.VERIFY === "1",
+      verify:
+        process.env.VERIFY === "1"
+          ? true
+          : !process.env.VERIFY || process.env.VERIFY === "0"
+            ? false
+            : process.env.VERIFY,
       sessionFile: process.env.WORKER_SESSION || "listener-worker.session",
       signal: controller.signal,
     })

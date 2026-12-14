@@ -267,7 +267,14 @@ export async function respond(client, req, action, references, ip) {
       )
       if (automatic) {
         const candidate = await first(
-          `SELECT w.id FROM listener.windows w
+          `WITH occupied AS (
+            SELECT id FROM listener.measurements
+            UNION SELECT id FROM listener.reservations WHERE expires>$2
+          ), coverage AS (
+            SELECT host,count(*) AS bands FROM listener.windows
+            JOIN occupied USING(id) GROUP BY host
+          )
+          SELECT w.id FROM listener.windows w LEFT JOIN coverage c ON c.host=w.host
          WHERE ($1::text IS NULL OR w.host=$1)
          AND NOT EXISTS(SELECT 1 FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2 AND a.player=$3)
          AND NOT EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id AND m.player=$3)
@@ -276,7 +283,12 @@ export async function respond(client, req, action, references, ip) {
             AND (SELECT count(*) FROM listener.measurements m WHERE m.id=w.id)+(SELECT count(*) FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2)<4
          ELSE NOT EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id)
             AND NOT EXISTS(SELECT 1 FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2) END
-         ORDER BY (SELECT count(*) FROM listener.measurements m WHERE m.id=w.id), w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED`,
+         ORDER BY CASE WHEN $4::boolean THEN
+           (SELECT count(*) FROM listener.measurements m WHERE m.id=w.id) +
+           (SELECT count(*) FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2)
+           ELSE coalesce(c.bands,0) END,
+           CASE WHEN $4::boolean THEN (SELECT min(m.at) FROM listener.measurements m WHERE m.id=w.id) END,
+           w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED`,
           host ?? null,
           now,
           player,

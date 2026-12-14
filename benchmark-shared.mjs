@@ -50,9 +50,10 @@ const store = {
   },
 }
 const cache = {}
-function poll(i, tag, view) {
+function poll(i, tag, view, cursor) {
   const request = new Request("https://benchmark.invalid/api/state", {
     headers: {
+      ...(cursor ? { "X-Listener-Runs": cursor } : {}),
       cookie: "__Host-listener=" + cookie(i),
       "If-None-Match": tag || "",
     },
@@ -119,6 +120,19 @@ await bench("unchanged, no projection reuse", 100, undefined, true)
 await bench("unchanged, conditional reads", participants, cache, true)
 assert.equal(transfers, 101)
 assert.equal(reads, 101 + 2 * participants)
+const prefix = await (await poll(0, "", cache, "start")).json()
+const full = await (await poll(0, "", cache)).text()
+const delta = await (await poll(0, "", cache, prefix.cursor)).text()
+const appended = await (
+  await poll(0, "", cache, [...cache.view.prefixes.keys()].at(-2))
+).text()
+assert.equal(JSON.parse(appended).runs.length, 1)
+assert.equal(JSON.parse(delta).runs.length, 0)
+console.log({
+  fullBytes: Buffer.byteLength(full),
+  noNewRunsBytes: Buffer.byteLength(delta),
+  oneNewRunBytes: Buffer.byteLength(appended),
+})
 console.log(
   "Simulation excludes network latency, storage billing and function cold starts.",
 )

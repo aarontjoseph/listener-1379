@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { setTimeout as wait } from "node:timers/promises"
+import { nextPrimary } from "./cadence.mjs"
 const digest = (v) => createHash("sha256").update(v).digest("hex")
 const random = () => randomBytes(24).toString("hex")
 const valid = (value, regex) => typeof value === "string" && regex.test(value)
@@ -12,7 +13,14 @@ function check(test, msg) {
 // Keep account hashes, passphrases and request counters out of the projection.
 function project(data, version, now) {
   const scores = new Map()
+  // Prefixes cover the complete public submission history, including ordering.
+  // A changed or repaired record forces a full refresh for affected clients.
+  const prefixes = new Map()
+  let cursor = digest("listener-runs-v1")
+  prefixes.set(cursor, 0)
   for (const r of data.runs) {
+    cursor = digest(cursor + JSON.stringify(r))
+    prefixes.set(cursor, prefixes.size)
     const row = scores.get(r.player) || {
       player: r.player,
       runs: 0,
@@ -44,6 +52,11 @@ function project(data, version, now) {
       })
   return {
     version,
+    cursor,
+    prefixes,
+    runs: data.runs,
+    active,
+    reviews: data.reviews,
     json,
     digest: digest(json),
     sessions,
@@ -81,16 +94,34 @@ async function readState(store, request, headers, key, cache) {
     if (cache) cache.view = view
   }
   const session = view.sessions.get(key)
-  const identity = JSON.stringify(
+  const account =
     session?.expires > Date.now()
       ? { player: session.player, team: session.team }
-      : { player: "", team: "" },
-  )
-  const etag = '"' + digest(identity + view.digest) + '"'
+      : { player: "", team: "" }
+  const identity = JSON.stringify(account)
+  const cursor = request.headers.get("x-listener-runs")
+  const incremental = cursor === "start" || /^[a-f0-9]{64}$/.test(cursor)
+  headers.set("Vary", "Cookie, X-Listener-Runs")
+  const etag =
+    '"' + digest(identity + view.digest + (incremental ? "-compact" : "")) + '"'
   headers.set("ETag", etag)
   if (request.headers.get("if-none-match") === etag)
     return new Response(null, { status: 304, headers })
   headers.set("Content-Type", "application/json")
+  if (incremental) {
+    const start = view.prefixes.get(cursor)
+    return Response.json(
+      {
+        ...account,
+        active: view.active,
+        reviews: view.reviews,
+        base: start === undefined ? null : cursor,
+        cursor: view.cursor,
+        runs: view.runs.slice(start ?? 0),
+      },
+      { headers },
+    )
+  }
   return new Response(identity.slice(0, -1) + "," + view.json.slice(1), {
     headers,
   })
@@ -275,28 +306,29 @@ export async function shared(store, request, action, refs, ip, cache) {
               count: 0,
               hits: false,
               mine: false,
+              first: Infinity,
             }
             entry.count++
+            if (r.result) entry.first = Math.min(entry.first, r.at)
             if (r.result?.hits) entry.hits = true
             if (mine(r)) entry.mine = true
             candidates.set(r.id, entry)
           }
-          if (automatic) {
+          if (automatic && body.verify === true) {
             const window = refs
               .filter((w) => {
                 if (host !== undefined && w.host !== host) return false
                 const c = candidates.get(w.id)
-                return body.verify === true
-                  ? c?.hits && !c.mine && c.count < 4
-                  : !c
+                return c?.hits && !c.mine && c.count < 4
               })
               .sort(
                 (a, b) =>
-                  (candidates.get(a.id)?.count || 0) -
-                  (candidates.get(b.id)?.count || 0),
+                  candidates.get(a.id).count - candidates.get(b.id).count ||
+                  candidates.get(a.id).first - candidates.get(b.id).first ||
+                  a.id - b.id,
               )[0]
             id = window?.id
-          }
+          } else if (automatic) id = nextPrimary(candidates, host)
           if (id === undefined && body.next === true && playerName)
             return send({ player, id: null })
           if (id === undefined && body.next === true)

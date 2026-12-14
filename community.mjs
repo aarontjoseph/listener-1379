@@ -71,6 +71,8 @@ export async function community(req, res, send, transport = fetch) {
   if (session) headers.set("Cookie", "__Host-listener=" + session)
   if (/^"[a-f0-9]{64}"$/.test(h["if-none-match"]))
     headers.set("If-None-Match", h["if-none-match"])
+  if (action === "state" && /^(start|[a-f0-9]{64})$/.test(h["x-listener-runs"]))
+    headers.set("X-Listener-Runs", h["x-listener-runs"])
   let body
   if (!read) {
     try {

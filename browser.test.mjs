@@ -4,6 +4,7 @@ import { chromium } from "playwright-core"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { compare } from "./cadence.mjs"
+import { shared } from "./shared.mjs"
 
 test(
   "isolated desktop and mobile research flows",
@@ -142,6 +143,68 @@ test(
             .locator(".console")
             .evaluate((e) => e.scrollWidth <= e.clientWidth),
         )
+        await p.close()
+      },
+    )
+    await t.test(
+      "shared network appends new results and replaces edited history without duplicates",
+      async () => {
+        const p = await page(1300, 840)
+        const run = (id, player) => ({
+          id,
+          player,
+          at: id + 1,
+          points: 10,
+          probe: "Test",
+          result: { hits: 0 },
+        })
+        const data = {
+          sessions: [],
+          pilots: [],
+          active: [],
+          reviews: [],
+          runs: [run(0, "Aster")],
+        }
+        const store = {
+          getWithMetadata: async () => ({
+            etag: "v" + data.runs.length,
+            data: structuredClone(data),
+          }),
+        }
+        const sizes = []
+        await p.route(origin + "/api/state", async (route) => {
+          const request = route.request()
+          const response = await shared(
+            store,
+            new Request(request.url(), { headers: request.headers() }),
+            "state",
+            [],
+            "127.0.0.1",
+          )
+          if (response.status === 304) return route.fulfill({ status: 304 })
+          const json = await response.json()
+          sizes.push(json.runs.length)
+          return route.fulfill({
+            json,
+            headers: { etag: response.headers.get("etag") },
+          })
+        })
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText(/1 \/ 400 windows checked/).waitFor()
+        data.runs.push(run(1, "Beta"))
+        const refresh = () =>
+          p.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          )
+        await refresh()
+        await p.getByText(/2 \/ 400 windows checked/).waitFor()
+        assert.equal(sizes.at(-1), 1)
+        data.runs[0] = run(0, "Gamma")
+        await refresh()
+        await p.locator(".console").getByText(/Gamma/).waitFor()
+        assert.equal(sizes.at(-1), 2)
+        assert.equal(await p.locator(".console").getByText(/Aster/).count(), 0)
         await p.close()
       },
     )

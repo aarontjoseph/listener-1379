@@ -83,6 +83,64 @@ test("conditional network reads isolate pilots, recheck session and lease expiry
   assert.equal((await poll(updated.headers.get("etag"))).status, 304)
 })
 
+test("history cursors resume across cold starts and reset when a prior submission changes", async () => {
+  const data = { pilots: [], sessions: [], reviews: [], active: [], runs: [] }
+  let version = 0
+  const store = {
+    getWithMetadata: async () => ({
+      etag: String(++version),
+      data: structuredClone(data),
+    }),
+  }
+  const poll = async (cursor, tag = "") =>
+    shared(
+      store,
+      new Request("https://listener.test/api/state", {
+        headers: { "X-Listener-Runs": cursor, "If-None-Match": tag },
+      }),
+      "state",
+      references,
+      "127.0.0.1",
+      {},
+    )
+  data.runs.push({
+    id: 0,
+    player: "A",
+    points: 10,
+    result: references[0].measurement,
+  })
+  const first = await poll("start")
+  const initial = await first.json()
+  assert.equal(initial.base, null)
+  assert.deepEqual(initial.runs, data.runs)
+  assert.equal(initial.leaderboard, undefined)
+  assert.equal(
+    (await poll(initial.cursor, first.headers.get("etag"))).status,
+    304,
+  )
+  data.active.push({ id: 1, player: "B", expires: Date.now() + 60000 })
+  const busy = await (
+    await poll(initial.cursor, first.headers.get("etag"))
+  ).json()
+  assert.deepEqual(busy.runs, [])
+  assert.equal(busy.active.length, 1)
+  assert.equal(busy.cursor, initial.cursor)
+  data.runs.push({
+    id: 1,
+    player: "B",
+    points: 10,
+    result: references[1].measurement,
+  })
+  data.active = []
+  const next = await (await poll(initial.cursor)).json()
+  assert.equal(next.base, initial.cursor)
+  assert.deepEqual(next.runs, [data.runs[1]])
+  assert.deepEqual(initial.runs.concat(next.runs), data.runs)
+  data.runs[0].team = "NEW"
+  const reset = await (await poll(next.cursor)).json()
+  assert.equal(reset.base, null)
+  assert.deepEqual(reset.runs, data.runs)
+})
 function localPilot(store) {
   let cookie = ""
   const host = "127.0.0.1:5190"
@@ -260,6 +318,10 @@ test("atomic shared store retries collisions and never returns pilot credentials
   )
   await relay("logout", {})
   assert.equal((await relay("state")).player, "")
+  const order = []
+  for (let i = 0; i < 3; i++)
+    order.push((await b("claim", { next: true, probe: "Fleet" })).id)
+  assert.deepEqual(order, [265, 274, 283])
 })
 test("Postgres beta preserves identities, exclusive leases, expiry and verification", async (t) => {
   const db = new PGlite()
@@ -336,6 +398,8 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   assert.equal(state.leaderboard[0].points, 25)
   assert.equal((await b("evidence/262")).submissions.length, 2)
   assert.equal((await a("claim", { probe: "test", next: true })).id, 0)
+  assert.equal((await a("claim", { probe: "test", next: true })).id, 265)
+  assert.equal((await a("claim", { probe: "test", next: true })).id, 274)
   await db.query("UPDATE listener.reservations SET expires=0")
   assert.ok(
     (await a("submit", { id: 0, result: references[0].measurement })).error,

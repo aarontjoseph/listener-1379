@@ -594,10 +594,15 @@ export function useSurvey(
   const openHosts = new Set(
     [...coverage].filter(([, row]) => row.free).map(([host]) => host),
   )
+  const assigned = (star: Star) => {
+    const row = coverage.get(star.hostname)!
+    return row.windows - row.free
+  }
   const radioChoices = stars
     .filter((t) => openHosts.has(t.hostname) && !queue.includes(t))
     .sort(
       (a, b) =>
+        assigned(a) - assigned(b) ||
         Number(!!records[a.hostname]) - Number(!!records[b.hostname]) ||
         a.sy_dist - b.sy_dist,
     )

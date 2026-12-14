@@ -86,6 +86,10 @@ export async function api(action: string, body?: unknown) {
 }
 export function useResearch() {
   const version = useRef(""),
+    history = useRef<{ cursor: string; runs: Run[] }>({
+      cursor: "start",
+      runs: [],
+    }),
     latest = useRef(0),
     pending = useRef<Promise<boolean> | null>(null)
   const [network, set] = useState(empty),
@@ -95,8 +99,12 @@ export function useResearch() {
   }
   async function readState(request: number): Promise<boolean> {
     try {
+      const previous = history.current
       const response = await fetch(networkPath("state"), {
-        headers: version.current ? { "If-None-Match": version.current } : {},
+        headers: {
+          "X-Listener-Runs": previous.cursor,
+          ...(version.current ? { "If-None-Match": version.current } : {}),
+        },
         signal: AbortSignal.timeout(15000),
       })
       if (request !== latest.current) return pending.current!
@@ -108,6 +116,19 @@ export function useResearch() {
           throw Error("Research server unavailable.")
         const data = await response.json()
         if (request !== latest.current) return pending.current!
+        if (data.cursor !== undefined) {
+          if (
+            !/^[a-f0-9]{64}$/.test(data.cursor) ||
+            (data.base !== null && data.base !== previous.cursor)
+          ) {
+            history.current = { cursor: "start", runs: [] }
+            version.current = ""
+            throw Error("History changed. Refreshing on the next poll.")
+          }
+          if (data.base !== null) data.runs = previous.runs.concat(data.runs)
+          data.leaderboard = standings(data.runs, 0, false)
+        }
+        history.current = { cursor: data.cursor || "start", runs: data.runs }
         version.current = response.headers.get("ETag") || ""
         set(data)
       }

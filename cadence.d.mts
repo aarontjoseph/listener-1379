@@ -21,6 +21,10 @@ export type Comparison = {
 }
 export const archive: string, targets: string[], total: number
 export function hostFor(id: number): string
+export function nextPrimary(
+  occupied: ReadonlySet<number> | ReadonlyMap<number, unknown>,
+  host?: string,
+): number | undefined
 export function windowLabel(id: number): string
 export function rangeFor(id: number): number
 export function compare(

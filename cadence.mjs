@@ -5,6 +5,27 @@ export const total = 256 + 9 * targets.length
 export function hostFor(id) {
   return id < 256 ? "HIP 35136" : targets[Math.floor((id - 256) / 9)]
 }
+// Count a band once, even if multiple pilots are checking it.
+export function nextPrimary(occupied, host) {
+  const used = new Map()
+  const free = new Map()
+  for (let id = 0; id < total; id++) {
+    const name = hostFor(id)
+    if (host !== undefined && host !== name) continue
+    if (occupied.has(id)) used.set(name, (used.get(name) || 0) + 1)
+    else if (!free.has(name)) free.set(name, id)
+  }
+  let best,
+    fewest = Infinity
+  for (const [name, id] of free) {
+    const assigned = used.get(name) || 0
+    if (assigned < fewest) {
+      best = id
+      fewest = assigned
+    }
+  }
+  return best
+}
 export function rangeFor(id) {
   return 1026 + 100 * ((id - 256) % 9)
 }

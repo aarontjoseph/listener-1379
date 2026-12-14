@@ -3,6 +3,7 @@ import {
   section,
   compare,
   hostFor,
+  nextPrimary,
   archive,
   windowLabel,
 } from "./cadence.mjs"
@@ -390,16 +391,13 @@ export const server = createServer(async (req, res) => {
           const matches = (i) =>
             body.host === undefined || hostFor(i) === body.host
           if (body.verify === true) {
-            const candidates = sql(`SELECT id, count(*) checks FROM runs
+            const candidates = sql(`SELECT id, count(*)+(SELECT count(*) FROM leases l WHERE l.id=runs.id) checks FROM runs
               WHERE json_extract(result,'$.hits')>0
               AND id NOT IN (SELECT id FROM runs WHERE player=? UNION SELECT id FROM leases WHERE player=?)
               GROUP BY id HAVING count(*)+(SELECT count(*) FROM leases l WHERE l.id=runs.id)<4
               ORDER BY checks, min(at),id`).all(player, player)
             id = candidates.find((c) => matches(c.id))?.id
-          } else
-            id = Array.from({ length: total }, (_, i) => i).find(
-              (i) => matches(i) && !assigned.has(i),
-            )
+          } else id = nextPrimary(assigned, body.host)
           if (id === undefined && body.next === true) {
             db.exec("COMMIT")
             return send({ player, id: null })

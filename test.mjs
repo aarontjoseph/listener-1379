@@ -241,6 +241,35 @@ test("TESS sector 1 known transit benchmarks", () => {
 import assert from "node:assert/strict"
 import { slice } from "./data.mjs"
 import { work } from "./worker.mjs"
+import { compute } from "./compute.mjs"
+import { nextPrimary, hostFor } from "./cadence.mjs"
+test("unrestricted first passes rotate across available hosts and respect explicit targets", () => {
+  const occupied = new Set()
+  const hosts = []
+  for (let i = 0; i < total; i++) {
+    const id = nextPrimary(occupied)
+    assert.ok(Number.isInteger(id) && !occupied.has(id))
+    hosts.push(hostFor(id))
+    occupied.add(id)
+  }
+  for (let round = 0; round < 9; round++)
+    assert.equal(new Set(hosts.slice(round * 17, round * 17 + 17)).size, 17)
+  assert.equal(nextPrimary(occupied), undefined)
+  occupied.delete(258)
+  assert.equal(nextPrimary(occupied, "Gl 49"), undefined)
+  assert.equal(nextPrimary(occupied, "51 Peg"), 258)
+})
+test("CPU probes transfer inputs, reject corrupt observations and respect cancellation", async () => {
+  const sample = slice(2)
+  const expected = analyze(sample, 2)
+  assert.deepEqual(await compute(2, sample.buffer, true), expected)
+  assert.equal(sample.byteLength, 0)
+  await assert.rejects(compute(2, new ArrayBuffer(4), true), /checksum/)
+  const controller = new AbortController()
+  const pending = compute(2, slice(2).buffer, true, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, { name: "AbortError" })
+})
 import { analyze, rows, width, count } from "./science.mjs"
 process.env.LISTENER_DB = ":memory:"
 const { server } = await import("./server.mjs")
@@ -422,6 +451,30 @@ test("leased window, validation, verification, session recovery and concurrency"
     (await a("state")).runs.filter((r) => r.team === "CLUSTER").length,
     3,
   )
+  const priority = []
+  assert.equal(
+    await work({
+      origin,
+      verify: "priority",
+      host: "51 Peg",
+      limit: 2,
+      slots: 2,
+      log: (e) => priority.push(e),
+    }),
+    2,
+  )
+  assert.deepEqual(priority.map((e) => e.points).sort(), [10, 25])
+  assert.ok(priority.every((e) => e.host === "51 Peg"))
+  const distributed = []
+  await work({
+    origin,
+    limit: 3,
+    slots: 3,
+    log: (e) => distributed.push(e.host),
+  })
+  assert.equal(new Set(distributed).size, 3)
+  assert.equal((await a("state")).active.length, 0)
+  await assert.rejects(work({ origin, verify: "invalid" }), /VERIFY/)
 })
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
 import { generateKeyPair, SignJWT } from "jose"
