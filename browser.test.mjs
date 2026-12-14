@@ -68,6 +68,25 @@ test(
       return p
     }
     await t.test(
+      "callback explains missing cookies and retry restores model access without opting in",
+      async () => {
+        const p = await page(1440, 900)
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        await p.goto(origin + "/?discovery=connected")
+        await p
+          .getByText(/Returned from sign-in without a local session/)
+          .waitFor()
+        assert.equal(new URL(p.url()).search, "")
+        await p.unroute("**/api/chat/status")
+        await p.getByText("Retry connection").click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "AI defaults off, autonomous scans need separate consent and stop cleanly",
       async () => {
         const p = await page(1440, 900)
@@ -80,6 +99,10 @@ test(
           "20",
         )
         await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText(/AI · .*tokens/).click()
+        await p.getByText("Stop reviews", { exact: true }).click()
         await p.getByText("Enable automatic reviews", { exact: true }).click()
         assert.equal(
           await p.getByLabel("Include enabled AI reviews").isChecked(),

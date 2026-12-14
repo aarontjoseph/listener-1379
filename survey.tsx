@@ -336,6 +336,7 @@ export function useSurvey(
     }
   }
   function stopAI() {
+    autoConsent.current = false
     budget.current = null
     arm(0)
     controller.current?.abort()
@@ -403,6 +404,7 @@ export function useSurvey(
     paths.queued = waiting.current.map((s) => s.hostname)
   }
   async function run(s: Star) {
+    const approval = budget.current
     const automatic = autoTasks.current.has(s)
     const ship: Ship =
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
@@ -511,21 +513,31 @@ export function useSurvey(
         await new Promise((resolve) => setTimeout(resolve, remaining))
       register(s, report)
       if (automatic) tally((n) => n + 1)
-      if (budget.current && !report.ai && (!automatic || autoConsent.current)) {
+      if (
+        approval &&
+        approval === budget.current &&
+        !report.ai &&
+        (!automatic || autoConsent.current)
+      ) {
         reviewChain.current = reviewChain.current.then(async () => {
-          if (!budget.current || (automatic && !autoConsent.current)) return
+          if (
+            budget.current !== approval ||
+            (automatic && !autoConsent.current)
+          )
+            return
           busy(true)
           const ctl = new AbortController()
           controller.current = ctl
           const timer = setTimeout(() => ctl.abort(), 60000)
           try {
             const reviewed = await interpret(
-              budget.current,
+              approval,
               settings.current,
               s,
               report,
               ctl.signal,
             )
+            if (approval !== budget.current) return
             register(s, reviewed)
             if (!reviewed.tokens)
               throw Error("Provider did not report usage. Reserve retained.")
@@ -537,7 +549,7 @@ export function useSurvey(
           } catch (e) {
             if (controller.current === ctl)
               warn("AI review stopped. " + String(e) + " Local analysis saved.")
-            stopAI()
+            if (budget.current === approval) stopAI()
           } finally {
             busy(false)
             clearTimeout(timer)
@@ -836,6 +848,8 @@ export function Survey({
         })
         .catch((e) => {
           if (live) {
+            a.stopAI()
+            a.configure(defaults)
             setModels([])
             notify(String(e))
           }
@@ -852,6 +866,9 @@ export function Survey({
     nextRadio = a.radioChoices.slice(0, 3)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
   const [includeAI, setAutoAI] = useState(false)
+  useEffect(() => {
+    if (!a.credits) setAutoAI(false)
+  }, [a.credits])
   function launch(targets: Star[]) {
     if (!targets.length) return
     choose(targets[0])

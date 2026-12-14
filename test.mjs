@@ -476,6 +476,52 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal((await a("state")).active.length, 0)
   await assert.rejects(work({ origin, verify: "invalid" }), /VERIFY/)
 })
+test("CPU fleet reconciles lost writes by probe, retries reads and rejects false receipts", async (t) => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  t.after(() => server.close())
+  const origin = "http://127.0.0.1:" + server.address().port
+  const real = globalThis.fetch
+  let claims = 0,
+    submits = 0,
+    reads = 0,
+    mode = "recover"
+  const lost = () => {
+    throw new TypeError("socket closed")
+  }
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.split("/")[2]
+    if (action === "claim" && ++claims === 1)
+      return new Response(null, { status: 409 })
+    if (action === "data" && ++reads === 1)
+      return new Response(null, { status: 503 })
+    if (action === "submit" && ++submits === 1) return lost()
+    if (action === "submit" && mode === "false")
+      return Response.json({ points: 10, result: {} })
+    if (action === "submit" && mode === "denied")
+      return new Response(null, { status: 403 })
+    const response = await real(url, options)
+    if (mode === "recover" && (action === "claim" || action === "submit")) {
+      assert.equal(response.status, 200)
+      await response.json()
+      return lost()
+    }
+    return response
+  })
+  const logs = []
+  const config = { origin, host: "HIP 35136", log: (r) => logs.push(r) }
+  assert.equal(await work({ ...config, slots: 3, limit: 3 }), 3)
+  assert.equal(new Set(logs.map((r) => r.window)).size, 3)
+  assert.deepEqual([claims, reads, submits], [4, 4, 4])
+  mode = "false"
+  await assert.rejects(work(config), /receipt/)
+  mode = "denied"
+  await assert.rejects(work(config), /403/)
+  assert.equal(submits, 6)
+  assert.equal(logs.length, 3)
+  const state = await (await real(origin + "/api/state")).json()
+  assert.equal(state.active.length, 0)
+  assert.equal(state.runs.filter((r) => r.player === logs[0].player).length, 3)
+})
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"

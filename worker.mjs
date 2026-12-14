@@ -4,6 +4,15 @@ import { hostFor, total, targets } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
+import { randomBytes } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
+class Rejection extends Error {
+  constructor(action, status) {
+    super("Server rejected " + action + " (" + status + ")")
+    this.status = status
+  }
+}
 
 export async function work({
   origin = "http://127.0.0.1:5190",
@@ -49,7 +58,7 @@ export async function work({
       throw Error("Worker session belongs to a different origin or is invalid.")
     cookie = saved.cookie
   }
-  async function request(action, body, cleanup = false) {
+  async function attempt(action, body, cleanup) {
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
     const res = await fetch(target.origin + "/api/" + action, {
       method: body ? "POST" : "GET",
@@ -58,8 +67,10 @@ export async function work({
       body: body ? JSON.stringify(body) : undefined,
       signal: cleanup || !signal ? timeout : AbortSignal.any([signal, timeout]),
     })
-    if (!res.ok)
-      throw Error("Server rejected " + action + " (" + res.status + ")")
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      throw new Rejection(action, res.status)
+    }
     if (action === "pilot") {
       const issued = res.headers.get("set-cookie")?.split(";")[0]
       if (issued) {
@@ -81,18 +92,58 @@ export async function work({
       return res.arrayBuffer()
     return res.json()
   }
+  async function request(action, body, cleanup = false) {
+    for (let n = 0; ; n++) {
+      try {
+        return await attempt(action, body, cleanup)
+      } catch (error) {
+        if (cleanup) throw error
+        signal?.throwIfAborted()
+        const busy = error.status === 409
+        const transient =
+          error instanceof Rejection
+            ? [408, 500, 502, 503, 504].includes(error.status)
+            : ["TypeError", "TimeoutError", "SyntaxError"].includes(error.name)
+        // A conflict means no write committed. Other lost writes must be
+        // reconciled by probe tag before we can safely continue.
+        if (n >= 2 || !(busy || (!body && transient))) throw error
+        await delay(400 * 2 ** n + Math.random() * 250, undefined, { signal })
+      }
+    }
+  }
   const pilot = await request("pilot", {})
   if (team) await request("team", { team })
   let completed = 0
   async function windowTask() {
     signal?.throwIfAborted()
-    const claim = (repeat) =>
-      request("claim", {
-        next: true,
-        host: host || undefined,
-        verify: repeat,
-        probe: "Listener CPU",
-      })
+    const probe = "Listener CPU " + randomBytes(6).toString("hex")
+    const mine = (row) => row.player === pilot.player && row.probe === probe
+    async function reconcile(error) {
+      signal?.throwIfAborted()
+      if (
+        error instanceof Rejection &&
+        error.status < 500 &&
+        error.status !== 408
+      )
+        throw error
+      const state = await request("state")
+      if (state.player !== pilot.player) throw error
+      return state
+    }
+    const claim = async (repeat) => {
+      try {
+        return await request("claim", {
+          next: true,
+          host: host || undefined,
+          verify: repeat,
+          probe,
+        })
+      } catch (error) {
+        const matches = (await reconcile(error)).active.filter(mine)
+        if (matches.length !== 1) throw error
+        return matches[0]
+      }
+    }
     let lease = await claim(verify !== false)
     if (lease.id === null && verify === "priority") lease = await claim(false)
     const { id } = lease
@@ -105,7 +156,25 @@ export async function work({
       const bytes = await request((id < count ? "data/" : "cadence/") + id)
       const result = await compute(id, bytes, slots > 1, signal)
       signal?.throwIfAborted()
-      const { points } = await request("submit", { id, result })
+      let receipt
+      const matches = (row) => mine(row) && row.id === id
+      for (let n = 0; n < 2; n++) {
+        try {
+          receipt = await request("submit", { id, result })
+          break
+        } catch (error) {
+          const state = await reconcile(error)
+          receipt = state.runs.find(matches)
+          if (receipt) break
+          if (n || !state.active.some(matches)) throw error
+        }
+      }
+      const { points } = receipt
+      if (
+        ![10, 25].includes(points) ||
+        !isDeepStrictEqual(receipt.result, result)
+      )
+        throw Error("Server receipt does not match the measurement.")
       completed++
       log({
         player: pilot.player,
