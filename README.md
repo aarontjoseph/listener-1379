@@ -14,6 +14,8 @@ Use Node 24 and tar. Install with `npm ci`, then run `npm run dev` to type-check
 
 ## First expedition
 
+Choose **Verify** in the Auto scan menu to redirect available probes to other pilots’ flagged radio windows. The number indicates eligible windows, excluding your submissions, your active reservations and windows with all check slots taken. The server rechecks each assignment. A successful repeat earns 25 points and checks the calculation on the same data. It cannot establish an independent observation or a discovery. No external announcement is triggered.
+
 Select **Auto scan** with Planets to screen unvisited catalog targets by priority, or choose Radio to submit available telescope windows to the public network. Planet-only mode skips radio nodes so a local screen cannot publish a radio result. The fleet replenishes available probe slots until you stop, close the tab or exhaust eligible targets. **Stop auto** prevents new launches and allows ongoing numerical work to finish. Automatic scans use no model unless you separately enable AI and check Include enabled AI reviews. A failure to reserve or submit a window pauses automatic launches. Curved, dotted flights start at Sol and disappear after research.
 
 The home screen is centered on the Sun. Click a star to enqueue research, or use **Screen next 3** to sweep the current priorities. The map preserves direction under rotation, with log-compressed stellar distances, enlarged solar orbits and symbolic probes. Dotted routes appear only for active research. Teal stars have results. Select Sol or use Return to the Sun to recenter. Nothing is transmitted into space. The Log stores the latest result per system locally. Shared radio submissions remain in Network.

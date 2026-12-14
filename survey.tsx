@@ -11,6 +11,8 @@ import { paths } from "./routes"
 import { api, useResearch } from "./expedition"
 
 import "./survey.css"
+import { verificationWindows } from "./standings"
+type AutoMode = "Planets" | "Radio" | "Verify"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -255,10 +257,10 @@ export function useSurvey(
     waiting = useRef<Star[]>([])
   const [reviewing, busy] = useState(false)
   const [error, warn] = useState("")
-  const [auto, automate] = useState<"Planets" | "Radio" | null>(null)
+  const [auto, automate] = useState<AutoMode | null>(null)
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
-  const autoTasks = useRef(new Set<Star>())
+  const autoTasks = useRef(new Map<Star, AutoMode>())
   const autoConsent = useRef(false)
   const activeAuto = useRef(false)
   function stopAuto(note = "Stopped") {
@@ -369,7 +371,18 @@ export function useSurvey(
           })
           await joining.current
         }
-        const { id } = await api("claim", { host: s.hostname, probe })
+        const verify = autoTasks.current.get(s) === "Verify"
+        const { id } = await api("claim", {
+          host: s.hostname,
+          probe,
+          ...(verify ? { next: true, verify: true } : {}),
+        })
+        if (id === null) {
+          await network.refresh()
+          throw Error(
+            "Verification slots changed. Refresh the available checks.",
+          )
+        }
         try {
           const measurement = await measure(id)
           const { points } = await api("submit", {
@@ -515,19 +528,28 @@ export function useSurvey(
         Number(!!records[a.hostname]) - Number(!!records[b.hostname]) ||
         a.sy_dist - b.sy_dist,
     )
+  const verificationIds = verificationWindows(network.network)
+  const verifyHosts = [...new Set(verificationIds.map(hostFor))]
+  const verifyChoices = verifyHosts
+    .map((host) => stars.find((s) => s.hostname === host))
+    .filter((s): s is Star => !!s)
   useEffect(() => {
     if (!auto || !activeAuto.current) return
     const room = slots - waiting.current.length
     if (room < 1) return
     const pool =
-      auto === "Planets" ? suggestions.filter((t) => !radio(t)) : radioChoices
+      auto === "Planets"
+        ? suggestions.filter((t) => !radio(t))
+        : auto === "Verify"
+          ? verifyChoices
+          : radioChoices
     const next = pool.filter((t) => !waiting.current.includes(t)).slice(0, room)
     if (!next.length) {
       if (!waiting.current.length) stopAuto("No available targets left")
       return
     }
     for (const target of next) {
-      autoTasks.current.add(target)
+      autoTasks.current.set(target, auto)
       waiting.current.push(target)
     }
     dispatch()
@@ -553,7 +575,8 @@ export function useSurvey(
     outcome,
     radioChoices,
     openHosts,
-    startAuto: (mode: "Planets" | "Radio", includeAI: boolean) => {
+    checks: verificationIds.length,
+    startAuto: (mode: AutoMode, includeAI: boolean) => {
       if (activeAuto.current || waiting.current.length) return
       warn("")
       tally(0)
@@ -702,7 +725,7 @@ export function Survey({
   }, [mode, c.provider, retry])
   const available = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
-  const [scanMode, scanType] = useState<"Planets" | "Radio">("Planets")
+  const [scanMode, scanType] = useState<AutoMode>("Planets")
   const [includeAI, setAutoAI] = useState(false)
   function launch(targets: Star[]) {
     if (!targets.length) return
@@ -748,15 +771,16 @@ export function Survey({
               aria-label="Autonomous scan targets"
               disabled={!!a.queue.length}
               value={scanMode}
-              onChange={(e) =>
-                scanType(e.target.value === "Radio" ? "Radio" : "Planets")
-              }
+              onChange={(e) => scanType(e.target.value as AutoMode)}
             >
               <option>Planets</option>
               <option>Radio</option>
+              <option value="Verify">Verify · {a.checks}</option>
             </select>
             <button
-              disabled={!!a.queue.length}
+              disabled={
+                !!a.queue.length || (scanMode === "Verify" && !a.checks)
+              }
               onClick={() => {
                 a.startAuto(scanMode, includeAI)
                 setAutoAI(false)
@@ -780,7 +804,9 @@ export function Survey({
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
             {scanMode === "Planets"
               ? "Screens unvisited catalog targets in priority order."
-              : "Claims free radio windows and posts results publicly."}{" "}
+              : scanMode === "Verify"
+                ? "Repeats other pilots’ flagged windows. Checks the calculation only. Results are public."
+                : "Claims free radio windows and posts results publicly."}{" "}
             Runs until stopped or complete.
           </p>
         </div>

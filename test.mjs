@@ -1,3 +1,33 @@
+test("verification fleet ignores own work, non-hits, busy windows and full checks", async () => {
+  const { verificationWindows } = await import("./standings.ts")
+  const run = (id, player = "other", hits = 1) => ({
+    id,
+    player,
+    result: { hits },
+    at: id,
+  })
+  const network = {
+    player: "me",
+    runs: [
+      run(1, "me"),
+      run(2, "a", 0),
+      run(3),
+      run(4),
+      run(4, "b"),
+      run(5),
+      run(6),
+      run(7),
+      run(7, "b"),
+      run(7, "c"),
+      run(7, "d"),
+    ],
+    active: [
+      { id: 3, player: "me" },
+      ...["a", "b", "c"].map((player) => ({ id: 5, player })),
+    ],
+  }
+  assert.deepEqual(verificationWindows(network), [6, 4])
+})
 import test from "node:test"
 import {
   spectrum,
