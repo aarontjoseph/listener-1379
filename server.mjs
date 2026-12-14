@@ -14,6 +14,7 @@ if (
   throw Error("Radio dataset mismatch")
 const cadences = JSON.parse(archiveData)
 import { connection } from "./chatgpt.mjs"
+import { community } from "./community.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto"
@@ -137,6 +138,7 @@ export const server = createServer(async (req, res) => {
         throttle("signin:" + req.socket.remoteAddress)
     }
     if (path === "/auth/callback") return await chat(req, res, path, null, send)
+    if (path.startsWith("/community/")) return await community(req,res,send)
     if (!path.startsWith("/api/")) {
       if (path === "/listener-source.tar.gz") {
         res.setHeader("Content-Type", "application/gzip")

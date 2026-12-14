@@ -8,7 +8,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/jose ./node_modules/jose
-COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs data.mjs science.mjs server.mjs worker.mjs ./
+COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs ./
 RUN mkdir /state && chown node:node /state /app
 USER node
 ENV HOST=0.0.0.0 PORT=5190 LISTENER_DB=/state/listener.sqlite

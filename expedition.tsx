@@ -57,9 +57,16 @@ const empty: Network = {
   runs: [],
   leaderboard: [],
 }
+import {
+  loopback,
+  publicMode,
+  networkPath,
+  switchNetwork,
+  workspaceKey,
+} from "./workspace"
 export async function api(action: string, body?: unknown) {
   const res = await fetch(
-    "/api/" + action,
+    networkPath(action),
     body
       ? {
           method: "POST",
@@ -78,17 +85,20 @@ export async function api(action: string, body?: unknown) {
 }
 export function useResearch() {
   const version = useRef(""),
-    latest = useRef(0)
+    latest = useRef(0),
+    pending = useRef<Promise<boolean> | null>(null)
   const [network, set] = useState(empty),
     [offline, error] = useState("")
-  async function refresh() {
-    const request = ++latest.current
+  function refresh() {
+    return (pending.current = readState(++latest.current))
+  }
+  async function readState(request: number): Promise<boolean> {
     try {
-      const response = await fetch("/api/state", {
+      const response = await fetch(networkPath("state"), {
         headers: version.current ? { "If-None-Match": version.current } : {},
         signal: AbortSignal.timeout(15000),
       })
-      if (request !== latest.current) return
+      if (request !== latest.current) return pending.current!
       if (response.status !== 304) {
         if (
           !response.ok ||
@@ -96,13 +106,16 @@ export function useResearch() {
         )
           throw Error("Research server unavailable.")
         const data = await response.json()
-        if (request !== latest.current) return
+        if (request !== latest.current) return pending.current!
         version.current = response.headers.get("ETag") || ""
         set(data)
       }
       error("")
+      return true
     } catch (e) {
-      if (request === latest.current) error(String(e))
+      if (request !== latest.current) return pending.current!
+      error(String(e))
+      return false
     }
   }
   useEffect(() => {
@@ -117,7 +130,7 @@ export function useResearch() {
       document.removeEventListener("visibilitychange", poll)
     }
   }, [])
-  return { network, refresh, offline }
+  return { network, refresh, offline, ready: network !== empty }
 }
 function Waterfall({ data }: { data: Float32Array }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -158,7 +171,7 @@ function Review({
   result: Result | Comparison
   id: number
   canShare: boolean
-  refresh: () => Promise<void>
+  refresh: () => Promise<unknown>
 }) {
   const [review, setReview] = useState<{
     provider: string
@@ -408,17 +421,21 @@ export const pages = [
   "Account",
 ]
 export function Expedition({
+  running,
   page,
   go,
   state,
 }: {
+  running: boolean
   page: string
   go: (p: string) => void
   state: ReturnType<typeof useResearch>
 }) {
   const { network: n, refresh, offline } = state
   const [ship, change] = useState<Ship>(
-    () => JSON.parse(localStorage.getItem("ship") || "null") || factory,
+    () =>
+      JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
+      factory,
   )
   const [selected, select] = useState(-1),
     [notice, say] = useState(""),
@@ -470,17 +487,19 @@ export function Expedition({
       : job.runs[0].result.hits && job.runs.length + job.active.length < 4)
   const probe = hulls[ship.id] + " / " + ship.name
   function edit(p: Partial<Ship>) {
-    localStorage.setItem("hull:" + ship.id, JSON.stringify(ship))
+    localStorage.setItem(workspaceKey("hull:" + ship.id), JSON.stringify(ship))
     const next: Ship =
       p.id === undefined
         ? { ...ship, ...p }
-        : JSON.parse(localStorage.getItem("hull:" + p.id) || "null") || {
+        : JSON.parse(
+            localStorage.getItem(workspaceKey("hull:" + p.id)) || "null",
+          ) || {
             ...factory,
             id: p.id,
           }
-    localStorage.setItem("hull:" + next.id, JSON.stringify(next))
+    localStorage.setItem(workspaceKey("hull:" + next.id), JSON.stringify(next))
     change(next)
-    localStorage.setItem("ship", JSON.stringify(next))
+    localStorage.setItem(workspaceKey("ship"), JSON.stringify(next))
   }
   function nav(p: string) {
     say("")
@@ -873,7 +892,7 @@ export function Expedition({
                 <p>
                   <a
                     download={"evidence-" + (comparison.id + 1) + ".json"}
-                    href={"/api/evidence/" + comparison.id}
+                    href={networkPath("evidence/" + comparison.id)}
                   >
                     Download evidence and provenance
                   </a>
@@ -930,7 +949,7 @@ export function Expedition({
                   <p>
                     <a
                       download={"evidence-" + (evidence.id + 1) + ".json"}
-                      href={"/api/evidence/" + evidence.id}
+                      href={networkPath("evidence/" + evidence.id)}
                     >
                       Download evidence and provenance
                     </a>
@@ -990,6 +1009,23 @@ export function Expedition({
             {page === "Network" && (
               <>
                 <h1>Research network</h1>
+                {loopback && (
+                  <section>
+                    <p>
+                      {publicMode
+                        ? "Public beta · Radio results go to the shared leaderboard. Your AI session stays on this computer."
+                        : "Local only · Join the public beta in this tab to share new radio results, pilot, team and probe names. Previous work and AI text stay private."}
+                    </p>
+                    <button disabled={busy || running} onClick={switchNetwork}>
+                      {publicMode ? "Return to local" : "Join public beta"}
+                    </button>
+                    <p>
+                      {running
+                        ? "Finish scanning to switch networks."
+                        : "Switching reloads this tab and turns off AI reviews. Each network has its own pilot account."}
+                    </p>
+                  </section>
+                )}
                 <p>
                   {done.length} / {total} windows checked · {n.active.length}{" "}
                   active probes · {n.leaderboard.length} contributors ·{" "}

@@ -62,9 +62,8 @@ export async function shared(store, request, action, refs, ip) {
       data.sessions = data.sessions.filter((s) => s.expires > now)
       data.limits = data.limits.filter((r) => r.end > now)
       const active = data.active
-      let pilot = pilots.find(
-        (p) => p.name === data.sessions.find((s) => s.token === key)?.player,
-      )
+      const playerName = data.sessions.find((s) => s.token === key)?.player
+      let pilot = playerName && pilots.find((p) => p.name === playerName)
       if (read) {
         if (action === "state") {
           const scores = new Map()

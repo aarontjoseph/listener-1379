@@ -16,22 +16,40 @@ export function allocation({ daily, percent }: Allowance) {
 export const preferenceKey = (provider: string) => "allocation:" + provider
 export const ledgerKey = (provider: string) => "ledger:" + provider
 export function preference(provider: string): Allowance {
-  const saved = JSON.parse(
-    localStorage.getItem(preferenceKey(provider)) || "null",
-  )
-  return saved && allocation(saved) ? saved : { daily: 0, percent: 20 }
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(preferenceKey(provider)) || "null",
+    )
+    if (saved && allocation(saved)) return saved
+  } catch {
+    // An unreadable preference grants no allowance.
+  }
+  return { daily: 0, percent: 20 }
 }
 export function ledger(provider: string, day = dayKey()) {
-  const record = JSON.parse(localStorage.getItem(ledgerKey(provider)) || "null")
-  if (!record || record.day !== day) return { day, used: 0, held: 0 }
-  for (const n of [record.used, record.held])
-    if (!Number.isSafeInteger(n) || n < 0)
-      throw Error("Invalid usage record. Reviews paused.")
-  return { day, used: Number(record.used), held: Number(record.held) }
+  const empty = { day, used: 0, held: 0, invalid: false }
+  try {
+    const raw = localStorage.getItem(ledgerKey(provider))
+    if (raw == null) return empty
+    const record = JSON.parse(raw)
+    if (
+      typeof record?.day !== "string" ||
+      !/^\d{4}-\d{1,2}-\d{1,2}$/.test(record.day)
+    )
+      throw Error()
+    for (const n of [record.used, record.held])
+      if (!Number.isSafeInteger(n) || n < 0) throw Error()
+    return record.day !== day
+      ? empty
+      : { ...empty, used: Number(record.used), held: Number(record.held) }
+  } catch {
+    return { ...empty, invalid: true }
+  }
 }
 export function available(approval: Approval) {
   if (approval.day !== dayKey()) return 0
   const record = ledger(approval.provider)
+  if (record.invalid) return 0
   return Math.max(
     0,
     Math.min(approval.limit, allocation(preference(approval.provider))) -

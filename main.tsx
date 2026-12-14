@@ -1,5 +1,6 @@
 import "./style.css"
 import { Survey, useSurvey, profile } from "./survey"
+import { publicMode } from "./workspace"
 import React, { useEffect, useState, useRef, useMemo } from "react"
 import { createRoot } from "react-dom/client"
 import {
@@ -230,7 +231,9 @@ function App() {
                     }
                   >
                     <Icon />
-                    <span>{m}</span>
+                    <span>
+                      {publicMode && m === "Network" ? "Public beta" : m}
+                    </span>
                   </button>
                 )
               })}
@@ -422,7 +425,12 @@ function App() {
           </button>
         </div>
       )}
-      <Expedition page={panel} go={show} state={research} />
+      <Expedition
+        page={panel}
+        go={show}
+        state={research}
+        running={!!actions.queue.length || !!actions.auto}
+      />
       {panel && !panel.startsWith("Inspect/") && !pages.includes(panel) && (
         <div className="shade" onClick={() => show("")}>
           <article className="box" onClick={(e) => e.stopPropagation()}>

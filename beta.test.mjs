@@ -5,6 +5,50 @@ import { readFileSync } from "node:fs"
 import references from "./.generated/references.json" with { type: "json" }
 import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
+import { community } from "./community.mjs"
+import { Readable } from "node:stream"
+
+function localPilot(store) {
+  let cookie = ""
+  const host = "127.0.0.1:5190"
+  return async (action, body) => {
+    const req = Object.assign(
+      Readable.from(body ? [JSON.stringify(body)] : []),
+      {
+        method: body ? "POST" : "GET",
+        url: "/community/" + action,
+        headers: {
+          cookie,
+          host,
+          origin: "http://" + host,
+          "content-type": "application/json",
+        },
+        socket: {
+          localPort: 5190,
+          localAddress: "127.0.0.1",
+          remoteAddress: "127.0.0.1",
+        },
+      },
+    )
+    return community(
+      req,
+      {
+        setHeader(name, value) {
+          if (name === "Set-Cookie") cookie = value.split(";")[0]
+        },
+      },
+      (data) => data,
+      (url, options) =>
+        shared(
+          store,
+          new Request(url, options),
+          new URL(url).pathname.slice(5),
+          references,
+          "127.0.0.1",
+        ),
+    )
+  }
+}
 test("atomic shared store retries collisions and never returns pilot credentials", async () => {
   let state = null,
     version = 0
@@ -69,6 +113,35 @@ test("atomic shared store retries collisions and never returns pilot credentials
   )
   assert.equal(new Set(jobs.map((r) => r.id)).size, 3)
   assert.ok((await a("claim", { probe: "V", host: "51 Peg" })).error)
+  const relay = localPilot(store)
+  const { player } = await relay("pilot", {})
+  assert.match(player, /^Pilot-/)
+  assert.equal((await relay("state")).player, player)
+  assert.equal(
+    (
+      await relay("claim", {
+        host: "51 Peg",
+        probe: "Relay",
+        next: true,
+        verify: true,
+      })
+    ).id,
+    262,
+  )
+  assert.equal((await relay("submit", record)).points, 25)
+  assert.equal((await relay("evidence/262")).submissions.length, 3)
+  assert.equal((await relay("claim", { id: 0, probe: "Relay" })).id, 0)
+  assert.equal(
+    (await relay("submit", { id: 0, result: references[0].measurement }))
+      .points,
+    10,
+  )
+  assert.equal(
+    (await a("state")).leaderboard.find((row) => row.player === player).points,
+    35,
+  )
+  await relay("logout", {})
+  assert.equal((await relay("state")).player, "")
 })
 test("Postgres beta preserves identities, exclusive leases, expiry and verification", async (t) => {
   const db = new PGlite()

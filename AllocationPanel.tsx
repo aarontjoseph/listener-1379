@@ -33,8 +33,15 @@ export function AllocationPanel({
     localStorage.setItem(preferenceKey(provider), JSON.stringify(next))
     change(next)
   }
-  const { used, held } = ledger(provider, dayKey()),
+  const { used, held, invalid } = ledger(provider, dayKey()),
     cap = allocation(setting)
+  if (invalid)
+    return (
+      <p role="alert">
+        Cannot read today's {provider} usage. AI reviews are paused. Numerical
+        scans remain available.
+      </p>
+    )
   return (
     <fieldset className="allocation" disabled={locked}>
       <legend>Today's {provider} research</legend>

@@ -29,6 +29,111 @@ test("verification fleet ignores own work, non-hits, busy windows and full check
   assert.deepEqual(verificationWindows(network), [6, 4])
 })
 import test from "node:test"
+import { Readable } from "node:stream"
+import { community } from "./community.mjs"
+
+test("local beta relay keeps discovery, credentials and private fields separate", async () => {
+  const host = "127.0.0.1:5190",
+    token = "a".repeat(48)
+  let calls = 0,
+    sent,
+    cookie
+  async function request(action, body, extra = {}) {
+    const req = Object.assign(
+      Readable.from(body ? [JSON.stringify(body)] : []),
+      {
+        socket: {
+          localPort: 5190,
+          localAddress: "127.0.0.1",
+          remoteAddress: "127.0.0.1",
+        },
+        url: "/community/" + action,
+        method: body ? "POST" : "GET",
+        headers: {
+          host,
+          origin: "http://" + host,
+          "content-type": "application/json",
+          cookie: "chat=private; publicpilot=" + token + "; listener=local",
+          authorization: "Bearer private",
+          ...extra,
+        },
+      },
+    )
+    return community(
+      req,
+      {
+        setHeader(k, v) {
+          if (k === "Set-Cookie") cookie = v
+        },
+      },
+      (data, status) => status,
+      async (url, opts) => {
+        calls++
+        sent = {
+          url,
+          headers: Object.fromEntries(opts.headers),
+          body: opts.body,
+          redirect: opts.redirect,
+        }
+        return Response.json(
+          {},
+          {
+            headers: {
+              "set-cookie":
+                "__Host-listener=" +
+                (action === "logout" ? "" : token) +
+                "; Secure; Path=/",
+            },
+          },
+        )
+      },
+    )
+  }
+  for (const action of [
+    "chat/status",
+    "chat/review",
+    "claim?extra",
+    "../api/claim",
+    "state",
+  ])
+    assert.equal(await request(action, {}), 403)
+  assert.equal(
+    await request("pilot", {}, { origin: "https://other.example" }),
+    403,
+  )
+  assert.equal(
+    await request("state", null, { "x-forwarded-for": "1.2.3.4" }),
+    403,
+  )
+  assert.equal(await request("state", null, { host: "other.example" }), 403)
+  assert.equal(await request("claim", { probe: { secret: "private" } }), 400)
+  assert.equal(calls, 0)
+  assert.equal(
+    await request("submit", {
+      id: 5,
+      result: { hits: 1, ai: "private" },
+      key: "private",
+    }),
+    200,
+  )
+  assert.deepEqual(sent, {
+    url: "https://listener-1379.netlify.app/api/submit",
+    redirect: "error",
+    headers: {
+      "content-type": "application/json",
+      cookie: "__Host-listener=" + token,
+    },
+    body: JSON.stringify({ id: 5, result: { hits: 1 } }),
+  })
+  assert.equal(
+    cookie,
+    "publicpilot=" +
+      token +
+      "; HttpOnly; SameSite=Strict; Path=/community/; Max-Age=2592000",
+  )
+  assert.equal(await request("logout", {}), 200)
+  assert.match(cookie, /^publicpilot=; .*Max-Age=0$/)
+})
 import {
   spectrum,
   color,
@@ -575,6 +680,19 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   )
   await send(async () => ({ tokens: 12000 }), { ...approval, limit: 10000 })
   assert.equal(available({ ...approval, limit: 10000 }), 0)
+  for (const bad of [
+    "{",
+    "null",
+    "{}",
+    JSON.stringify({ day: dayKey(), used: -1, held: 0 }),
+  ]) {
+    storage.set("ledger:" + provider, bad)
+    assert.equal(available(approval), 0)
+    assert.equal(ledger(provider).invalid, true)
+    await assert.rejects(send(review), /reserve/)
+  }
+  storage.set(preferenceKey(provider), "{")
+  assert.deepEqual(preference(provider), { daily: 0, percent: 20 })
   ctl.abort()
   await assert.rejects(send(review))
   assert.equal(calls, 1)

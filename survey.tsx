@@ -12,7 +12,7 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { verificationWindows } from "./standings"
-type AutoMode = "Planets" | "Radio" | "Verify"
+type AutoMode = "Planets" | "Radio" | "Verify" | "Priority"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -164,8 +164,8 @@ type Report = {
 }
 type Records = Record<string, Report>
 type Config = { provider: string; key: string; model: string }
-const loopback =
-  location.hostname === "127.0.0.1" && location.protocol === "http:"
+import { loopback, publicMode, workspaceKey } from "./workspace"
+const localOnly = loopback && !publicMode
 const defaults = { provider: "ChatGPT", model: "", key: "" }
 async function interpret(
   approval: Approval,
@@ -250,7 +250,7 @@ export function useSurvey(
   choose: (s: Star | null) => void,
 ) {
   const [records, set] = useState<Records>(() =>
-    JSON.parse(localStorage.getItem("survey1") || "{}"),
+    JSON.parse(localStorage.getItem(workspaceKey("survey1")) || "{}"),
   )
   const current = useRef(records)
   const [queue, list] = useState<Star[]>([]),
@@ -263,6 +263,7 @@ export function useSurvey(
   const autoTasks = useRef(new Map<Star, AutoMode>())
   const autoConsent = useRef(false)
   const activeAuto = useRef(false)
+  const misses = useRef(0)
   function stopAuto(note = "Stopped") {
     activeAuto.current = false
     automate(null)
@@ -281,7 +282,7 @@ export function useSurvey(
     const next = { ...current.current, [s.hostname]: r }
     current.current = next
     set(next)
-    localStorage.setItem("survey1", JSON.stringify(next))
+    localStorage.setItem(workspaceKey("survey1"), JSON.stringify(next))
   }
   function stopAI() {
     budget.current = null
@@ -353,7 +354,8 @@ export function useSurvey(
   async function run(s: Star) {
     const automatic = autoTasks.current.has(s)
     const ship: Ship =
-      JSON.parse(localStorage.getItem("ship") || "null") || factory
+      JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
+      factory
     const probe = hulls[ship.id] + " / " + ship.name
     const started = performance.now()
     paths.flights.set(s.hostname, {
@@ -375,15 +377,18 @@ export function useSurvey(
         const { id } = await api("claim", {
           host: s.hostname,
           probe,
-          ...(verify ? { next: true, verify: true } : {}),
+          ...(automatic ? { next: true, verify } : {}),
         })
         if (id === null) {
-          await network.refresh()
-          throw Error(
-            "Verification slots changed. Refresh the available checks.",
-          )
+          if (!(await network.refresh()))
+            throw Error("Could not refresh assignments.")
+          if (++misses.current > 3)
+            throw Error("Assignments are changing quickly. Try again shortly.")
+          // Another pilot took the last slot. Refill from the updated map.
+          return
         }
         try {
+          misses.current = 0
           const measurement = await measure(id)
           const { points } = await api("submit", {
             id,
@@ -416,7 +421,8 @@ export function useSurvey(
             }
           }
           report.windowId = id
-          await network.refresh()
+          if (!(await network.refresh()) && automatic)
+            stopAuto("Paused until the network reconnects")
         } catch (e) {
           await api("stop", { id })
           throw e
@@ -487,12 +493,13 @@ export function useSurvey(
     } catch (e) {
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
+    } finally {
+      autoTasks.current.delete(s)
+      waiting.current = waiting.current.filter((t) => t !== s)
+      paths.flights.delete(s.hostname)
+      running.current.delete(s)
+      dispatch()
     }
-    autoTasks.current.delete(s)
-    waiting.current = waiting.current.filter((t) => t !== s)
-    paths.flights.delete(s.hostname)
-    running.current.delete(s)
-    dispatch()
   }
   function add(targets: Star[]) {
     warn("")
@@ -529,6 +536,25 @@ export function useSurvey(
         a.sy_dist - b.sy_dist,
     )
   const verificationIds = verificationWindows(network.network)
+  const seen = useRef<Set<number> | null>(null)
+  const [alerts, setAlerts] = useState<number[]>([])
+  useEffect(() => {
+    if (!network.ready) return
+    const flagged = new Set(
+      network.network.runs.filter((r) => r.result.hits).map((r) => r.id),
+    )
+    const previous = seen.current
+    seen.current = flagged
+    if (previous)
+      setAlerts((old) =>
+        [
+          ...new Set([
+            ...old,
+            ...verificationIds.filter((id) => !previous.has(id)),
+          ]),
+        ].filter((id) => verificationIds.includes(id)),
+      )
+  }, [network.network, network.ready])
   const verifyHosts = [...new Set(verificationIds.map(hostFor))]
   const verifyChoices = verifyHosts
     .map((host) => stars.find((s) => s.hostname === host))
@@ -542,14 +568,19 @@ export function useSurvey(
         ? suggestions.filter((t) => !radio(t))
         : auto === "Verify"
           ? verifyChoices
-          : radioChoices
+          : auto === "Priority"
+            ? [...new Set([...verifyChoices, ...radioChoices])]
+            : radioChoices
     const next = pool.filter((t) => !waiting.current.includes(t)).slice(0, room)
     if (!next.length) {
       if (!waiting.current.length) stopAuto("No available targets left")
       return
     }
     for (const target of next) {
-      autoTasks.current.set(target, auto)
+      autoTasks.current.set(
+        target,
+        auto === "Priority" && verifyChoices.includes(target) ? "Verify" : auto,
+      )
       waiting.current.push(target)
     }
     dispatch()
@@ -568,6 +599,8 @@ export function useSurvey(
   return {
     records,
     network: network.network,
+    ready: network.ready,
+    offline: network.offline,
     queue,
     suggestions,
     auto,
@@ -576,10 +609,13 @@ export function useSurvey(
     radioChoices,
     openHosts,
     checks: verificationIds.length,
+    alerts,
+    dismissAlerts: () => setAlerts([]),
     startAuto: (mode: AutoMode, includeAI: boolean) => {
       if (activeAuto.current || waiting.current.length) return
       warn("")
       tally(0)
+      misses.current = 0
       finish("")
       activeAuto.current = true
       autoConsent.current = includeAI && !!budget.current
@@ -685,8 +721,9 @@ export function Survey({
         notify(
           callback === "permission"
             ? "ChatGPT plan usage wasn't granted."
-            : failures[callback] ||
-                "ChatGPT sign-in did not finish. Try again.",
+            : Object.hasOwn(failures, callback)
+              ? failures[callback]
+              : "ChatGPT sign-in did not finish. Try again.",
         )
     }
     if (loopback && c.provider === "ChatGPT" && mode === "AI") {
@@ -764,6 +801,30 @@ export function Survey({
         </button>
       </div>
       {a.error && <p role="alert">{a.error}</p>}
+      {!!a.alerts.length && (
+        <div className="autoScan" role="status">
+          <p>
+            {hostFor(a.alerts[0])} · {a.alerts.length} new flagged{" "}
+            {a.alerts.length === 1 ? "window" : "windows"} available for repeat
+            analysis. Interference is possible.
+          </p>
+          <div className="bar">
+            {!a.auto && (
+              <button
+                onClick={() => {
+                  scanType("Verify")
+                  setAutoAI(false)
+                  open("")
+                  a.dismissAlerts()
+                }}
+              >
+                Select Verify
+              </button>
+            )}
+            <button onClick={a.dismissAlerts}>Dismiss</button>
+          </div>
+        </div>
+      )}
       {!mode && !a.auto && (
         <div className="autoScan">
           <div className="bar">
@@ -776,10 +837,13 @@ export function Survey({
               <option>Planets</option>
               <option>Radio</option>
               <option value="Verify">Verify · {a.checks}</option>
+              <option value="Priority">Verify + radio</option>
             </select>
             <button
               disabled={
-                !!a.queue.length || (scanMode === "Verify" && !a.checks)
+                !!a.queue.length ||
+                (scanMode === "Verify" && !a.checks) ||
+                (scanMode !== "Planets" && (!a.ready || !!a.offline))
               }
               onClick={() => {
                 a.startAuto(scanMode, includeAI)
@@ -805,8 +869,16 @@ export function Survey({
             {scanMode === "Planets"
               ? "Screens unvisited catalog targets in priority order."
               : scanMode === "Verify"
-                ? "Repeats other pilots’ flagged windows. Checks the calculation only. Results are public."
-                : "Claims free radio windows and posts results publicly."}{" "}
+                ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                : scanMode === "Priority"
+                  ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                  : "Claims unsearched radio windows."}{" "}
+            {scanMode !== "Planets" &&
+              (a.offline
+                ? "Network unavailable. "
+                : localOnly
+                  ? "Local network only. "
+                  : "Results are public. ")}
             Runs until stopped or complete.
           </p>
         </div>
@@ -815,7 +887,8 @@ export function Survey({
         <div className="autoScan">
           <div className="bar">
             <strong>
-              Auto · {a.auto} · {a.scanned}
+              Auto · {a.auto === "Priority" ? "Verify + radio" : a.auto} ·{" "}
+              {a.scanned}
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
@@ -853,7 +926,8 @@ export function Survey({
               <a href="/listener-source.tar.gz" download>
                 Download Listener
               </a>{" "}
-              and follow the README. You can also choose another provider below.
+              and follow the README. Select Network → Join public beta in the
+              local app to contribute radio results.
             </p>
           )}
           {c.provider === "ChatGPT" &&
@@ -1147,7 +1221,9 @@ export function Survey({
                 <span className="completeKey">Teal · Researched</span> · Dotted
                 line · Active
                 <br />
-                Radio results and pilot names are public.{" "}
+                {localOnly
+                  ? "Local only · Join the beta in Network."
+                  : "Radio results and pilot names are public."}{" "}
                 <a href="/privacy.html" target="_blank" rel="noreferrer">
                   Privacy
                 </a>
