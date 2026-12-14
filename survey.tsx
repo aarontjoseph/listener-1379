@@ -255,6 +255,18 @@ export function useSurvey(
     waiting = useRef<Star[]>([])
   const [reviewing, busy] = useState(false)
   const [error, warn] = useState("")
+  const [auto, automate] = useState<"Planets" | "Radio" | null>(null)
+  const [scanned, tally] = useState(0),
+    [outcome, finish] = useState("")
+  const autoTasks = useRef(new Set<Star>())
+  const autoConsent = useRef(false)
+  const activeAuto = useRef(false)
+  function stopAuto(note = "Stopped") {
+    activeAuto.current = false
+    automate(null)
+    finish(note)
+    autoConsent.current = false
+  }
   const [config, configure] = useState(defaults),
     [credits, arm] = useState(0)
   const controller = useRef<AbortController | null>(null)
@@ -337,6 +349,7 @@ export function useSurvey(
     paths.queued = waiting.current.map((s) => s.hostname)
   }
   async function run(s: Star) {
+    const automatic = autoTasks.current.has(s)
     const ship: Ship =
       JSON.parse(localStorage.getItem("ship") || "null") || factory
     const probe = hulls[ship.id] + " / " + ship.name
@@ -422,9 +435,10 @@ export function useSurvey(
       if (remaining > 0)
         await new Promise((resolve) => setTimeout(resolve, remaining))
       register(s, report)
-      if (budget.current && !report.ai) {
+      if (automatic) tally((n) => n + 1)
+      if (budget.current && !report.ai && (!automatic || autoConsent.current)) {
         reviewChain.current = reviewChain.current.then(async () => {
-          if (!budget.current) return
+          if (!budget.current || (automatic && !autoConsent.current)) return
           busy(true)
           const ctl = new AbortController()
           controller.current = ctl
@@ -458,8 +472,10 @@ export function useSurvey(
         await reviewChain.current
       }
     } catch (e) {
+      if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     }
+    autoTasks.current.delete(s)
     waiting.current = waiting.current.filter((t) => t !== s)
     paths.flights.delete(s.hostname)
     running.current.delete(s)
@@ -484,6 +500,38 @@ export function useSurvey(
     choose(s)
     add([s])
   }
+  const openWindows = new Set(
+    [...network.network.runs, ...network.network.active].map((r) => r.id),
+  )
+  const openHosts = new Set(
+    Array.from({ length: total }, (_, id) => id)
+      .filter((id) => !openWindows.has(id))
+      .map(hostFor),
+  )
+  const radioChoices = stars
+    .filter((t) => openHosts.has(t.hostname) && !queue.includes(t))
+    .sort(
+      (a, b) =>
+        Number(!!records[a.hostname]) - Number(!!records[b.hostname]) ||
+        a.sy_dist - b.sy_dist,
+    )
+  useEffect(() => {
+    if (!auto || !activeAuto.current) return
+    const room = slots - waiting.current.length
+    if (room < 1) return
+    const pool =
+      auto === "Planets" ? suggestions.filter((t) => !radio(t)) : radioChoices
+    const next = pool.filter((t) => !waiting.current.includes(t)).slice(0, room)
+    if (!next.length) {
+      if (!waiting.current.length) stopAuto("No available targets left")
+      return
+    }
+    for (const target of next) {
+      autoTasks.current.add(target)
+      waiting.current.push(target)
+    }
+    dispatch()
+  }, [auto, slots, queue, network.network])
   useEffect(() => {
     paths.done = [
       ...new Set([
@@ -500,6 +548,25 @@ export function useSurvey(
     network: network.network,
     queue,
     suggestions,
+    auto,
+    scanned,
+    outcome,
+    radioChoices,
+    openHosts,
+    startAuto: (mode: "Planets" | "Radio", includeAI: boolean) => {
+      if (activeAuto.current || waiting.current.length) return
+      warn("")
+      tally(0)
+      finish("")
+      activeAuto.current = true
+      autoConsent.current = includeAI && !!budget.current
+      automate(mode)
+      choose(null)
+    },
+    stopAuto: () => {
+      stopAuto()
+      if (controller.current) stopAI()
+    },
     slots,
     capacity,
     active: running.current.size,
@@ -519,6 +586,7 @@ export function useSurvey(
     enable,
     stopAI,
     clear: () => {
+      if (activeAuto.current) stopAuto()
       waiting.current = waiting.current.filter((t) => running.current.has(t))
       sync()
       stopAI()
@@ -632,22 +700,10 @@ export function Survey({
       }
     }
   }, [mode, c.provider, retry])
-  const used = new Set(
-    [...a.network.runs, ...a.network.active].map((r) => r.id),
-  )
-  const available = new Set(
-    Array.from({ length: total }, (_, i) => i)
-      .filter((id) => !used.has(id))
-      .map(hostFor),
-  )
-  const nextRadio = stars
-    .filter((t) => available.has(t.hostname) && !a.queue.includes(t))
-    .sort(
-      (x, y) =>
-        Number(!!a.records[x.hostname]) - Number(!!a.records[y.hostname]) ||
-        x.sy_dist - y.sy_dist,
-    )
-    .slice(0, 3)
+  const available = a.openHosts,
+    nextRadio = a.radioChoices.slice(0, 3)
+  const [scanMode, scanType] = useState<"Planets" | "Radio">("Planets")
+  const [includeAI, setAutoAI] = useState(false)
   function launch(targets: Star[]) {
     if (!targets.length) return
     choose(targets[0])
@@ -685,7 +741,62 @@ export function Survey({
         </button>
       </div>
       {a.error && <p role="alert">{a.error}</p>}
-      {a.queue.length > 0 && (
+      {!mode && !a.auto && (
+        <div className="autoScan">
+          <div className="bar">
+            <select
+              aria-label="Autonomous scan targets"
+              disabled={!!a.queue.length}
+              value={scanMode}
+              onChange={(e) =>
+                scanType(e.target.value === "Radio" ? "Radio" : "Planets")
+              }
+            >
+              <option>Planets</option>
+              <option>Radio</option>
+            </select>
+            <button
+              disabled={!!a.queue.length}
+              onClick={() => {
+                a.startAuto(scanMode, includeAI)
+                setAutoAI(false)
+                document.querySelector(".survey")?.scrollTo(0, 0)
+              }}
+            >
+              Auto scan
+            </button>
+          </div>
+          {a.credits > 0 && (
+            <label>
+              <input
+                type="checkbox"
+                checked={includeAI}
+                onChange={(e) => setAutoAI(e.target.checked)}
+              />
+              Include enabled AI reviews
+            </label>
+          )}
+          <p>
+            {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
+            {scanMode === "Planets"
+              ? "Screens unvisited catalog targets in priority order."
+              : "Claims free radio windows and posts results publicly."}{" "}
+            Runs until stopped or complete.
+          </p>
+        </div>
+      )}
+      {a.auto && (
+        <div className="autoScan">
+          <div className="bar">
+            <strong>
+              Auto · {a.auto} · {a.scanned}
+            </strong>
+            <button onClick={a.stopAuto}>Stop auto</button>
+          </div>
+          <p>{a.queue.map((t) => name(t)).join(" · ") || "Finding targets…"}</p>
+        </div>
+      )}
+      {!a.auto && a.queue.length > 0 && (
         <div className="sending">
           <span>
             {a.reviewing ? "AI review" : a.active + " active"} ·{" "}

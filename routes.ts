@@ -7,6 +7,15 @@ export const paths = {
   top: [] as string[],
   queued: [] as string[],
 }
+// Local coordinates along the Sol-to-star axis. The marker tracks the Bézier tangent.
+export function arcPose(length: number, bend: number, t: number) {
+  const u = Math.max(0, Math.min(t, 1))
+  return {
+    x: length * u,
+    y: 2 * bend * u * (1 - u),
+    heading: Math.atan2(2 * bend * (1 - 2 * u), length),
+  }
+}
 export function drawNetwork(
   canvas: HTMLCanvasElement,
   w: number,
@@ -75,6 +84,10 @@ export function drawNetwork(
     const dx = coords[3 * i] - x,
       dy = coords[3 * i + 1] - y,
       length = Math.hypot(dx, dy)
+    if (length < 0.5) continue
+    const bend =
+      (i % 2 === 0 ? -1 : 1) *
+      Math.min(length * (0.36 + 0.045 * (i % 4)), Math.min(w, h) * 0.32)
     g.save()
     g.translate(x, y)
     g.rotate(Math.atan2(dy, dx))
@@ -84,11 +97,26 @@ export function drawNetwork(
     g.strokeStyle = "#ffc470"
     g.lineWidth = 2
     g.moveTo(0, 0)
-    g.lineTo(length, 0)
+    g.quadraticCurveTo(length / 2, bend, length, 0)
     g.stroke()
     {
-      const t = Math.min(1, (time - flight.started) / 1150)
-      g.translate(Math.min(length, 12 + (length - 12) * t * t), 0)
+      const t = Math.max(0, Math.min(1, (time - flight.started) / 1150))
+      const progress = t * (0.55 + 0.45 * t)
+      const pose = arcPose(length, bend, progress)
+      g.setLineDash([])
+      g.fillStyle = flight.engine
+      for (let j = 1; j <= 15; j++) {
+        const u = progress - (j * 3 + 6) / length
+        if (u < 0) break
+        const dot = arcPose(length, bend, u)
+        g.globalAlpha = 0.65 * (1 - j / 16)
+        g.beginPath()
+        g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)
+        g.fill()
+      }
+      g.globalAlpha = 1
+      g.translate(pose.x, pose.y)
+      g.rotate(pose.heading)
       g.shadowColor = flight.engine
       g.shadowBlur = 8
       g.fillStyle = flight.engine

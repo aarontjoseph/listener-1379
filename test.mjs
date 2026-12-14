@@ -394,7 +394,11 @@ test("display both retained hits with inconsistent drift signs", () => {
   assert.ok(hits.every((h) => h.inconsistent))
 })
 test("dotted paths appear only for the active target", async (t) => {
-  const { drawNetwork, paths } = await import("./routes.ts")
+  const { drawNetwork, paths, arcPose } = await import("./routes.ts")
+  assert.equal(arcPose(200, 80, 0).x, 0)
+  assert.equal(arcPose(200, 80, 0.5).y, 40)
+  assert.equal(arcPose(200, 80, 1).y, 0)
+  assert.ok(arcPose(200, 80, 0).heading > 0 && arcPose(200, 80, 1).heading < 0)
   const previous = globalThis.devicePixelRatio
   globalThis.devicePixelRatio = 1
   t.after(() => {
@@ -404,11 +408,20 @@ test("dotted paths appear only for the active target", async (t) => {
     paths.flights.clear()
   })
   let dashes = 0,
+    arcs = 0,
     clears = 0
   const context = new Proxy(
     {
       createRadialGradient: () => ({ addColorStop() {} }),
-      setLineDash: () => dashes++,
+      setLineDash: (pattern) => {
+        if (pattern.length) dashes++
+      },
+      quadraticCurveTo: (x, y, end, h) => {
+        assert.equal(x, end / 2)
+        assert.notEqual(y, 0)
+        assert.equal(h, 0)
+        arcs++
+      },
       clearRect: () => clears++,
     },
     { get: (obj, key) => obj[key] ?? (() => {}) },
@@ -446,6 +459,7 @@ test("dotted paths appear only for the active target", async (t) => {
   draw()
   assert.equal(dashes, 3)
   assert.equal(clears, 4)
+  assert.equal(arcs, 3)
 })
 test("leaderboard filters periods and retains contribution-time team credit", async () => {
   const { standings } = await import("./standings.ts")
