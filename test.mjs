@@ -1,4 +1,34 @@
 import test from "node:test"
+import {
+  spectrum,
+  color,
+  trajectory,
+  pulse,
+  timeSeries,
+  coincidences,
+} from "./methods.ts"
+import wasp from "./wasp39.json" with { type: "json" }
+test("research lab benchmarks and negative controls", () => {
+  assert.equal(wasp.length, 120)
+  assert.equal(Math.round(spectrum(wasp).difference), 922)
+  assert.equal(
+    spectrum(wasp.map((p) => ({ ...p, plntransdep: 2 }))).difference,
+    0,
+  )
+  assert.equal(color(4.082, 3.696, 0.015, 0.021).value.toFixed(3), "0.386")
+  assert.equal(trajectory(1.201133796102373, 0.2559115812959116).bound, false)
+  assert.equal(trajectory(0.75, 0.2559115812959116).bound, true)
+  assert.equal(pulse(timeSeries(slice(2))).hits.length, 0)
+  assert.deepEqual(pulse([1, 2, 3, 2, 1, 2, 3, 2, 100]).hits, [8])
+  assert.ok(pulse(Array(12).fill(1)).flat)
+  const rows = [
+    { host: "A", frequency: 1307 },
+    { host: "A", frequency: 1307.0001 },
+    { host: "B", frequency: 1307.005 },
+  ]
+  assert.deepEqual(coincidences(rows, 1000)[0].others, [])
+  assert.deepEqual(coincidences(rows, 10000)[2].others, ["A"])
+})
 import piMen from "./tess-261136679.json" with { type: "json" }
 import lhs from "./tess-410153553.json" with { type: "json" }
 import { dimming, fold, photometry } from "./dimming.ts"
@@ -175,6 +205,25 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal(await work({ ...recorder, host: "Gl 49", verify: true }), 0)
   await assert.rejects(work({ origin: "http://example.com" }), /loopback/)
   await assert.rejects(work({ origin, limit: -1 }), /WINDOWS/)
+  await assert.rejects(work({ origin, slots: 4 }), /PROBES/)
+  const batch = []
+  assert.equal(
+    await work({
+      origin,
+      host: "Gl 49",
+      slots: 3,
+      limit: 3,
+      team: "Cluster",
+      log: (r) => batch.push(r),
+    }),
+    3,
+  )
+  assert.equal(new Set(batch.map((r) => r.player)).size, 1)
+  assert.equal(new Set(batch.map((r) => r.window)).size, 3)
+  assert.equal(
+    (await a("state")).runs.filter((r) => r.team === "CLUSTER").length,
+    3,
+  )
 })
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
 import { generateKeyPair, SignJWT } from "jose"

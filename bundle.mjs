@@ -15,6 +15,7 @@ probe.ts radio.worker.ts routes.ts standings.ts DriftPlot.tsx expedition.tsx Fle
 expedition.css style.css survey.css
 stars.json planets.json cadences.json radio-stars.json hipparcos.xml
 dimming.ts Eclipse.tsx import-tess.mjs tess-410153553.json tess-261136679.json
+Laboratory.tsx methods.ts wasp39.json METHODS.md pulse-gpu.mjs pulse-gpu.d.mts
 `
   .trim()
   .split(/\s+/)

@@ -1,0 +1,35 @@
+# Listener 1379 · Research lab
+
+Open Missions → Research lab. These version-one analysis exercises are local and unscored. The browser does not submit their results as new observations, send them to an AI provider or publish alerts. Only the immutable radio campaigns in the [research guide](README.md) award points. All screening thresholds are exploratory. Record source versions, uncertainty, missing data and alternative explanations before interpreting any outlier.
+
+## Atmosphere
+
+[WASP-39 b transmission spectrum query](https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+centralwavelng,bandwidth,plntransdep,plntransdeperr1,plnratror,facility,instrument,plntranreflink+from+transitspec+where+plntname=%27WASP-39+b%27+and+centralwavelng+between+3.9+and+4.7+order+by+centralwavelng&format=json) from the NASA Exoplanet Archive, accessed 2026-12-14. Select the 120 rows with instrument "Near Infrared Spectrograph (NIRSpec) - G395H" from [Alderson et al.](https://arxiv.org/abs/2211.10488). Keep centralwavelng and bandwidth in micrometres, plntransdep and plntransdeperr1 in percent. wasp39.json stores these columns. Use the median transit depth in [4.25,4.35) µm minus the mean of the median depths in [4.05,4.15) and [4.50,4.60) µm. Convert percent to parts per million by multiplying by 10,000. The reference contrast is 921.85 ppm. This comparison does not propagate uncertainties, fit atmospheric models or provide a statistical significance. See [NASA’s account of the known CO₂ feature](https://science.nasa.gov/asset/webb/exoplanet-wasp-39-b-nirspec-transmission-spectrum/). A molecular feature alone cannot diagnose biology.
+
+## Afterglow
+
+[AllWISE source query](https://irsa.ipac.caltech.edu/TAP/sync?QUERY=SELECT%20TOP%205%20designation%2Cra%2Cdec%2Cw3mpro%2Cw4mpro%2Cw3sigmpro%2Cw4sigmpro%2Ccc_flags%2Cph_qual%2Cw3sat%2Cw4sat%20FROM%20allwise_p3as_psd%20WHERE%20CONTAINS(POINT(%27ICRS%27%2Cra%2Cdec)%2CCIRCLE(%27ICRS%27%2C124.6010091%2C-12.6364246%2C0.003))%3D1&FORMAT=csv) from NASA/IPAC IRSA, accessed 2026-12-14. Source J081824.16-123806.1 has W3 and W4 magnitudes of 4.082 ± 0.015 and 3.696 ± 0.021. Both match the NASA Exoplanet Archive composite entry for HD 69830. The AllWISE contamination flags are 0000, band quality BBAA and saturation fractions zero in both bands. The color is W3 minus W4. Combine catalog errors in quadrature and compare the long-to-short flux ratio to a zero-color source using 10 raised to 0.4 times the color. This exercise does not fit a photosphere or measure an absolute dust luminosity. See [NASA's interpretation of this system](https://science.nasa.gov/photojournal/super-comet-or-big-asteroid-belt/).
+
+This publication makes use of data products from the Wide-field Infrared Survey Explorer, which is a joint project of the University of California, Los Angeles, and the Jet Propulsion Laboratory/California Institute of Technology, funded by the National Aeronautics and Space Administration. This publication also uses data products from NEOWISE, a project of the Jet Propulsion Laboratory/California Institute of Technology, funded by the Planetary Science Division of NASA.
+
+## Drifter
+
+[JPL Small-Body Database, 1I](https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=1I&full-prec=true), accessed 2026-12-14. Orbit solution 16 at JD 2458080.5 gives e = 1.201133796102373 with reported uncertainty 0.000021064 and perihelion q = 0.2559115812959116 AU with uncertainty 0.0000066635 AU. Plot the orbital-plane conic r = q(1+e)/(1+e cos θ) for positive r below 4 AU at one-degree steps. The signed semimajor axis is q/(1−e). The comparison orbit uses a hypothetical e of 0.75. This geometry ignores perturbations and is not an ephemeris or an origin classification.
+
+## Lighthouse
+
+Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each of the 273 time samples. Flag positive deviations of at least eight times the scaled median absolute deviation from median power. Scaling is 1.4826. A zero spread returns insufficient variation. The third window gives zero crossings. A synthetic impulse test checks the detector. Averaging suppresses narrow peaks. Time resolution and lack of dispersion correction limit sensitivity to short bursts. No significance or source classification is implied.
+
+Optional WebGPU verification sums each integration in parallel, checks the mean values against the CPU within 0.001% relative tolerance or 1e-10 absolute tolerance, and compares the complete list of flagged rows. On mismatch or unsupported hardware the CPU reference is used. Only this screen requests GPU compute for analysis. The map renderer has a separate graphics backend.
+
+## Archive
+
+Repeat cadence-1 on windows 259, 268 and every ninth window through 394. This compares the 1226–1326 MHz band across all 16 directions. Compare retained initial frequencies with those from other hosts inside a selectable symmetric tolerance. Ten initial hits survive in the shipped subset. Changing the tolerance demonstrates accidental coincidences. No barycentric correction, observing-time alignment or statistical correction is made. This diagnostic does not alter campaign scores.
+
+## Eclipse
+
+See the [TESS processing and known planet benchmarks](README.md#eclipse--stellar-dimming). The supplied orbital periods are inputs. Dimming is not evidence of an engineered structure.
+
+## Open research
+
+Load an intensity sequence of 8–2,000 finite numbers, up to 100,000 bytes, without headers. Each sample is assigned its position in the file. The values run through the same local robust impulse calculation as Lighthouse. Inputs stay in memory and disappear on closing the panel. This interface accepts data only. New code goes through the [method proposal process](CONTRIBUTING.md) and cannot be executed from an uploaded file.

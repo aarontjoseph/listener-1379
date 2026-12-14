@@ -31,12 +31,12 @@ export async function respond(client, req, action, references, ip) {
   async function limit(prefix, max) {
     const bucket = digest(prefix + ":" + ip + ":" + Math.floor(now / 60000))
     const { requests } = await first(
-      "INSERT INTO request_limits VALUES($1,1,$2) ON CONFLICT(bucket) DO UPDATE SET requests=request_limits.requests+1 RETURNING requests",
+      "INSERT INTO listener.request_limits VALUES($1,1,$2) ON CONFLICT(bucket) DO UPDATE SET requests=request_limits.requests+1 RETURNING requests",
       bucket,
       now + 60000,
     )
     if (requests === 1)
-      await query("DELETE FROM request_limits WHERE expires<$1", now)
+      await query("DELETE FROM listener.request_limits WHERE expires<$1", now)
     check(requests <= max, "Too many attempts. Try again in one minute.")
   }
   let transaction = false
@@ -44,10 +44,10 @@ export async function respond(client, req, action, references, ip) {
     if (action === "state" && req.method === "GET") {
       const state = await first(
         `SELECT
-       (SELECT row_to_json(a) FROM (SELECT name AS player,team FROM pilots JOIN logins ON name=pilot WHERE digest=$1 AND expires>$2) a) AS account,
-       (SELECT json_agg(r ORDER BY at,id) FROM measurements r) AS runs,
-       (SELECT json_agg(l ORDER BY expires,id) FROM reservations l WHERE expires>$2) AS active,
-       (SELECT json_agg(s ORDER BY at DESC) FROM suggestions s) AS reviews`,
+       (SELECT row_to_json(a) FROM (SELECT name AS player,team FROM listener.pilots JOIN listener.logins ON name=pilot WHERE digest=$1 AND expires>$2) a) AS account,
+       (SELECT json_agg(r ORDER BY at,id) FROM listener.measurements r) AS runs,
+       (SELECT json_agg(l ORDER BY expires,id) FROM listener.reservations l WHERE expires>$2) AS active,
+       (SELECT json_agg(s ORDER BY at DESC) FROM listener.suggestions s) AS reviews`,
         token,
         now,
       )
@@ -85,7 +85,7 @@ export async function respond(client, req, action, references, ip) {
       const id = Number(action.split("/")[1])
       check(references[id], "Invalid window")
       const submissions = await query(
-        "SELECT player,at::float8 AS at,points FROM measurements WHERE id=$1 ORDER BY at",
+        "SELECT player,at::float8 AS at,points FROM listener.measurements WHERE id=$1 ORDER BY at",
         id,
       )
       if (!submissions.length)
@@ -120,7 +120,7 @@ export async function respond(client, req, action, references, ip) {
     )
     let { id, probe, host } = body
     let pilot = await first(
-      "SELECT name,team FROM pilots JOIN logins ON pilot=name WHERE digest=$1 AND expires>$2",
+      "SELECT name,team FROM listener.pilots JOIN listener.logins ON pilot=name WHERE digest=$1 AND expires>$2",
       token,
       now,
     )
@@ -142,7 +142,7 @@ export async function respond(client, req, action, references, ip) {
           "Use a public call sign and a unique passphrase of 10–150 characters.",
         )
         pilot = await first(
-          "SELECT name,salt,passhash FROM pilots WHERE lower(name)=lower($1)",
+          "SELECT name,salt,passhash FROM listener.pilots WHERE lower(name)=lower($1)",
           name,
         )
         salt = pilot?.salt || random()
@@ -156,7 +156,7 @@ export async function respond(client, req, action, references, ip) {
       }
       if (!account || body.register) {
         const created = await first(
-          "INSERT INTO pilots(name,salt,passhash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING name",
+          "INSERT INTO listener.pilots(name,salt,passhash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING name",
           name,
           salt ?? null,
           hash?.toString("hex") ?? null,
@@ -166,12 +166,12 @@ export async function respond(client, req, action, references, ip) {
       }
       const key = random()
       await query(
-        "DELETE FROM logins WHERE expires<=$1 OR digest=$2",
+        "DELETE FROM listener.logins WHERE expires<=$1 OR digest=$2",
         now,
         token,
       )
       await query(
-        "INSERT INTO logins VALUES($1,$2,$3)",
+        "INSERT INTO listener.logins VALUES($1,$2,$3)",
         digest(key),
         pilot.name,
         now + 2592000000,
@@ -183,7 +183,7 @@ export async function respond(client, req, action, references, ip) {
     const player = pilot.name
     if (action === "pilot") return send({ player })
     if (action === "logout") {
-      await query("DELETE FROM logins WHERE digest=$1", token)
+      await query("DELETE FROM listener.logins WHERE digest=$1", token)
       headers.set("Set-Cookie", stamp("", 0))
       return send({})
     }
@@ -193,7 +193,7 @@ export async function respond(client, req, action, references, ip) {
         "Use 3–20 letters, digits, underscores or hyphens.",
       )
       await query(
-        "UPDATE pilots SET team=$1 WHERE name=$2",
+        "UPDATE listener.pilots SET team=$1 WHERE name=$2",
         body.team.toUpperCase(),
         player,
       )
@@ -202,7 +202,7 @@ export async function respond(client, req, action, references, ip) {
     if (action === "stop") {
       check(id === undefined || Number.isInteger(id), "Invalid window.")
       await query(
-        "DELETE FROM reservations WHERE player=$1 AND ($2::int IS NULL OR id=$2)",
+        "DELETE FROM listener.reservations WHERE player=$1 AND ($2::int IS NULL OR id=$2)",
         player,
         id ?? null,
       )
@@ -229,14 +229,14 @@ export async function respond(client, req, action, references, ip) {
       )
       check(
         await first(
-          "SELECT 1 FROM measurements WHERE id=$1 AND player=$2",
+          "SELECT 1 FROM listener.measurements WHERE id=$1 AND player=$2",
           id,
           player,
         ),
         "Analyze this window first.",
       )
       await query(
-        "INSERT INTO suggestions VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id,player) DO UPDATE SET provider=$3,model=$4,followup=$5,at=$6",
+        "INSERT INTO listener.suggestions VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id,player) DO UPDATE SET provider=$3,model=$4,followup=$5,at=$6",
         id,
         player,
         provider,
@@ -250,7 +250,7 @@ export async function respond(client, req, action, references, ip) {
     await query("BEGIN")
     transaction = true
     const owner = await first(
-      "SELECT team FROM pilots WHERE name=$1 FOR UPDATE",
+      "SELECT team FROM listener.pilots WHERE name=$1 FOR UPDATE",
       player,
     )
     if (action === "claim") {
@@ -258,7 +258,7 @@ export async function respond(client, req, action, references, ip) {
       check(
         (
           await first(
-            "SELECT count(*)::int AS n FROM reservations WHERE player=$1 AND expires>$2",
+            "SELECT count(*)::int AS n FROM listener.reservations WHERE player=$1 AND expires>$2",
             player,
             now,
           )
@@ -267,16 +267,16 @@ export async function respond(client, req, action, references, ip) {
       )
       if (automatic) {
         const candidate = await first(
-          `SELECT w.id FROM windows w
+          `SELECT w.id FROM listener.windows w
          WHERE ($1::text IS NULL OR w.host=$1)
-         AND NOT EXISTS(SELECT 1 FROM reservations a WHERE a.id=w.id AND a.expires>$2 AND a.player=$3)
-         AND NOT EXISTS(SELECT 1 FROM measurements m WHERE m.id=w.id AND m.player=$3)
+         AND NOT EXISTS(SELECT 1 FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2 AND a.player=$3)
+         AND NOT EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id AND m.player=$3)
          AND CASE WHEN $4::boolean THEN
-            EXISTS(SELECT 1 FROM measurements m WHERE m.id=w.id AND (m.result->>'hits')::int>0)
-            AND (SELECT count(*) FROM measurements m WHERE m.id=w.id)+(SELECT count(*) FROM reservations a WHERE a.id=w.id AND a.expires>$2)<4
-         ELSE NOT EXISTS(SELECT 1 FROM measurements m WHERE m.id=w.id)
-            AND NOT EXISTS(SELECT 1 FROM reservations a WHERE a.id=w.id AND a.expires>$2) END
-         ORDER BY (SELECT count(*) FROM measurements m WHERE m.id=w.id), w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED`,
+            EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id AND (m.result->>'hits')::int>0)
+            AND (SELECT count(*) FROM listener.measurements m WHERE m.id=w.id)+(SELECT count(*) FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2)<4
+         ELSE NOT EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id)
+            AND NOT EXISTS(SELECT 1 FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2) END
+         ORDER BY (SELECT count(*) FROM listener.measurements m WHERE m.id=w.id), w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED`,
           host ?? null,
           now,
           player,
@@ -291,19 +291,19 @@ export async function respond(client, req, action, references, ip) {
         id = candidate.id
       }
     }
-    await first("SELECT id FROM windows WHERE id=$1 FOR UPDATE", id)
+    await first("SELECT id FROM listener.windows WHERE id=$1 FOR UPDATE", id)
     const current = Date.now()
     await query(
-      "DELETE FROM reservations WHERE id=$1 AND expires<=$2",
+      "DELETE FROM listener.reservations WHERE id=$1 AND expires<=$2",
       id,
       current,
     )
     const prior = await query(
-      "SELECT player,result FROM measurements WHERE id=$1",
+      "SELECT player,result FROM listener.measurements WHERE id=$1",
       id,
     )
     const leases = await query(
-      "SELECT player,probe FROM reservations WHERE id=$1",
+      "SELECT player,probe FROM listener.reservations WHERE id=$1",
       id,
     )
     check(
@@ -326,7 +326,7 @@ export async function respond(client, req, action, references, ip) {
           "Assignment changed. Please retry.",
         )
       await query(
-        "INSERT INTO reservations VALUES($1,$2,$3,$4)",
+        "INSERT INTO listener.reservations VALUES($1,$2,$3,$4)",
         id,
         player,
         current + 120000,
@@ -339,7 +339,7 @@ export async function respond(client, req, action, references, ip) {
       check(isDeepStrictEqual(body.result, result), "Measurement mismatch.")
       const points = prior.length ? 25 : 10
       await query(
-        "INSERT INTO measurements VALUES($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO listener.measurements VALUES($1,$2,$3,$4,$5,$6,$7)",
         id,
         player,
         lease.probe,
@@ -349,7 +349,7 @@ export async function respond(client, req, action, references, ip) {
         JSON.stringify(result),
       )
       await query(
-        "DELETE FROM reservations WHERE id=$1 AND player=$2",
+        "DELETE FROM listener.reservations WHERE id=$1 AND player=$2",
         id,
         player,
       )

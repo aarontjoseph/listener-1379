@@ -72,9 +72,28 @@ test("atomic shared store retries collisions and never returns pilot credentials
 })
 test("Postgres beta preserves identities, exclusive leases, expiry and verification", async (t) => {
   const db = new PGlite()
+  await db.exec(
+    "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;",
+  )
   t.after(() => db.close())
   await db.exec(readFileSync("postgres.sql", "utf8"))
-  const rows = (await db.query("SELECT id,host FROM windows ORDER BY id")).rows
+  assert.equal(
+    (
+      await db.query(
+        "SELECT COUNT(*)::int n FROM pg_tables WHERE schemaname='listener' AND rowsecurity",
+      )
+    ).rows[0].n,
+    7,
+  )
+  await db.exec("SET ROLE anon")
+  await assert.rejects(
+    db.query("SELECT * FROM listener.pilots"),
+    /permission denied/,
+  )
+  await db.exec("RESET ROLE")
+  const rows = (
+    await db.query("SELECT id,host FROM listener.windows ORDER BY id")
+  ).rows
   assert.deepEqual(
     rows,
     references.map(({ id, host }) => ({ id, host })),
@@ -126,7 +145,7 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   assert.equal(state.leaderboard[0].points, 25)
   assert.equal((await b("evidence/262")).submissions.length, 2)
   assert.equal((await a("claim", { probe: "test", next: true })).id, 0)
-  await db.query("UPDATE reservations SET expires=0")
+  await db.query("UPDATE listener.reservations SET expires=0")
   assert.ok(
     (await a("submit", { id: 0, result: references[0].measurement })).error,
   )

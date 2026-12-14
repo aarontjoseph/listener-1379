@@ -1,4 +1,5 @@
 import { DriftPlot } from "./DriftPlot"
+import { Laboratory } from "./Laboratory"
 import { standings } from "./standings"
 import {
   archive,
@@ -397,6 +398,7 @@ function Review({
   )
 }
 export const pages = [
+  "Research lab",
   "Briefing",
   "Missions",
   "Hangar",
@@ -673,8 +675,12 @@ export function Expedition({
                   ))}
               </>
             )}
+            {page === "Research lab" && <Laboratory />}
             {page === "Missions" && (
               <>
+                <button onClick={() => nav("Research lab")}>
+                  Research lab · Explore seven methods →
+                </button>
                 <div className="split">
                   <div>
                     <small>BREAKTHROUGH LISTEN &nbsp; / &nbsp; GBT</small>
@@ -1120,7 +1126,14 @@ export function Expedition({
                   Find research <ArrowRight />
                 </button>
                 <p>
-                  <a href="https://github.com/aarontjoseph/listener-1379" target="_blank" rel="noreferrer">Contribute on GitHub</a> ·{" "}
+                  <a
+                    href="https://github.com/aarontjoseph/listener-1379"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Contribute on GitHub
+                  </a>{" "}
+                  ·{" "}
                   <a href="/listener-source.tar.gz" download>
                     Download source code · AGPL v3
                   </a>

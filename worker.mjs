@@ -7,6 +7,9 @@ import { setTimeout as delay } from "node:timers/promises"
 export async function work({
   origin = "http://127.0.0.1:5190",
   limit = 1,
+  slots = 1,
+  team,
+  continuous = false,
   host,
   verify = false,
   sessionFile,
@@ -25,6 +28,12 @@ export async function work({
     throw Error("Use an HTTPS origin or HTTP loopback.")
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
     throw Error("Set WINDOWS to 1–400.")
+  if (!Number.isInteger(slots) || slots < 1 || slots > 3)
+    throw Error("Set PROBES to 1–3.")
+  if (continuous && !sessionFile)
+    throw Error("Continuous work requires a persistent session.")
+  if (team && !/^[a-zA-Z0-9_-]{3,20}$/.test(team))
+    throw Error("Invalid team code.")
   if (host && !["HIP 35136", ...targets].includes(host))
     throw Error("Unknown radio target.")
   let cookie = ""
@@ -73,8 +82,9 @@ export async function work({
     return res.json()
   }
   const pilot = await request("pilot", {})
+  if (team) await request("team", { team })
   let completed = 0
-  while (completed < limit) {
+  async function windowTask() {
     signal?.throwIfAborted()
     const { id } = await request("claim", {
       next: true,
@@ -82,7 +92,7 @@ export async function work({
       verify,
       probe: "Listener CPU",
     })
-    if (id === null) break
+    if (id === null) return false
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
     try {
@@ -97,7 +107,19 @@ export async function work({
       await request("stop", { id }, true).catch(() => {})
       throw error
     }
-    if (completed < limit) await delay(1000, undefined, { signal })
+    return true
+  }
+  while (completed < limit) {
+    signal?.throwIfAborted()
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: Math.min(slots, limit - completed) }, windowTask),
+    )
+    const error = outcomes.find((item) => item.status === "rejected")
+    if (error) throw error.reason
+    const idle = outcomes.every((item) => !item.value)
+    if (idle && !continuous) break
+    if (completed < limit)
+      await delay(idle ? 60000 : 1000, undefined, { signal })
   }
   return completed
 }
@@ -113,6 +135,9 @@ if (
     const completed = await work({
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
+      slots: Number(process.env.PROBES ?? 1),
+      continuous: process.env.WAIT_FOR_WORK === "1",
+      team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       verify: process.env.VERIFY === "1",
       sessionFile: process.env.WORKER_SESSION || "listener-worker.session",

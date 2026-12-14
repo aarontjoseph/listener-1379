@@ -23,7 +23,11 @@ export const archive: string, targets: string[], total: number
 export function hostFor(id: number): string
 export function windowLabel(id: number): string
 export function rangeFor(id: number): number
-export function compare(scans: Scan[], id: number): Comparison
+export function compare(
+  scans: Scan[],
+  id: number,
+  retained?: number[][],
+): Comparison
 export function describe(id: number, result: Comparison): string
 type Hit = { hz: number; drift: number; snr: number }
 export function tracks(

@@ -4,7 +4,7 @@
 
 Help analyze archived telescope data. Select a blue star to run a radio analysis, check another pilot’s measurement under Network → Investigations, or inspect two known transiting planets in Stellar dimming. Browser analysis works without a model, subscription or account registration. Do not interpret threshold crossings as detections of life.
 
-[Approved direction](DECISIONS.md) · [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md)
+[Research lab](METHODS.md) · [Approved direction](DECISIONS.md) · [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md)
 
 Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, fonts and dependencies retain their own terms and attribution. Network offers a download of the build's corresponding source, including the build scripts. The archive uses a fixed allowlist in bundle.mjs. Add source files to that list and the Docker build context before release. Rebuild after any backend or documentation change.
 
@@ -38,7 +38,8 @@ Use Network → Account to create or join a public group with a shared code. Gro
 
 Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.
 
-- WINDOWS sets a bounded run of 1 to 400 windows. The worker stops early if the queue is empty. It holds a single lease and waits one second between windows.
+- WINDOWS sets a bounded run of 1 to 400 windows. PROBES sets 1–3 concurrent assignments under the same pilot, with a one-second pause between batches. TEAM_CODE assigns future work to a public group. Use a separate private session path for each independent volunteer machine. Do not multiply identities to claim verification credit.
+- WAIT_FOR_WORK=1 polls an empty queue every 60 seconds until the window limit or Ctrl+C. It requires a persistent session. Otherwise the worker stops early when no windows are available.
 - TARGET_STAR restricts work to one exact radio hostname. VERIFY=1 requests only other pilots' flagged windows, prioritizing those with fewer checks. Never use additional identities to verify your own work.
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
 
@@ -103,6 +104,10 @@ Run `npm run build:beta` for the static observations, source archive and private
 For the alternate PostgreSQL service, apply postgres.sql once to a new, isolated database and configure LISTENER_POSTGRES_URL as a private function environment variable. Use a different database for each preview and production. Do not switch a live campaign without migrating its data. The local PostgreSQL tests use PGlite. No managed database is required for the default beta.
 
 The local Node preview uses SQLite WAL (listener.sqlite). HOST, PORT and LISTENER_DB are configurable. Keep the listener private. Back up SQLite via its online backup API. ChatGPT plan sign-in requires the local IPv4 loopback installation. Pilot names, observations and sessions are independent between local and hosted servers. Set LISTENER_ORIGIN to the beta HTTPS URL in the CPU worker to contribute to the public leaderboard.
+
+### Supabase option
+
+Supabase hosts PostgreSQL. The optional database adapter uses a private schema named listener with row-level security enabled, revoking public, anon, authenticated and service_role access. Use the migration owner from the server only, keep the schema out of the Data API, and use a verified TLS connection. Do not put a password, pooler URL or service key in a browser variable. See the [Supabase connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) and [Data API guidance](https://supabase.com/docs/guides/database/hardening-data-api). Pilot accounts use the app’s hashed sign-in flow independently of the database host.
 
 ## Data
 

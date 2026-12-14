@@ -1003,6 +1003,9 @@ export function Survey({
                     </button>
                   ))}
               </div>
+              <button className="radioGo" onClick={() => show("Research lab")}>
+                Open research lab →
+              </button>
               <p>
                 <span className="completeKey">Teal · Researched</span> · Dotted
                 line · Active
