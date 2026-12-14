@@ -1,9 +1,9 @@
-import { total, targets, hostFor, describe } from "./cadence.mjs"
+import { targets, hostFor, describe } from "./cadence.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
 import planets from "./planets.json"
@@ -11,7 +11,7 @@ import { paths } from "./routes"
 import { api, useResearch } from "./expedition"
 
 import "./survey.css"
-import { verificationWindows } from "./standings"
+import { campaignCoverage } from "./standings"
 type AutoMode = "Planets" | "Radio" | "Verify" | "Priority"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
@@ -155,6 +155,7 @@ import {
   type Approval,
 } from "./allocation"
 type Report = {
+  previous?: Omit<Report, "previous">[]
   transit?: Transit
   windowId?: number
   summary: string
@@ -163,6 +164,23 @@ type Report = {
   tokens?: number
 }
 type Records = Record<string, Report>
+function downloadLog(records: Records) {
+  const data = JSON.stringify(
+    {
+      schema: "listener-private-log-1",
+      network: localOnly ? "local" : "public",
+      exportedAt: new Date().toISOString(),
+      systems: records,
+    },
+    null,
+    2,
+  )
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }))
+  a.download = "listener-private-log.json"
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
 type Config = { provider: string; key: string; model: string }
 import { loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
@@ -261,6 +279,7 @@ export function useSurvey(
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const autoTasks = useRef(new Map<Star, AutoMode>())
+  const manualChecks = useRef(new Set<Star>())
   const autoConsent = useRef(false)
   const activeAuto = useRef(false)
   const misses = useRef(0)
@@ -279,10 +298,33 @@ export function useSurvey(
     (s) => !records[s.hostname] && !queue.includes(s),
   )
   const register = (s: Star, r: Report) => {
+    const last = current.current[s.hostname]
+    if (r.windowId !== undefined && last?.windowId !== undefined) {
+      const { previous = [], ...latest } = last
+      // Updating a window with its AI review replaces only that entry.
+      r = {
+        ...r,
+        previous:
+          last.windowId === r.windowId
+            ? previous
+            : [
+                latest,
+                ...previous.filter((old) => old.windowId !== r.windowId),
+              ],
+      }
+    }
     const next = { ...current.current, [s.hostname]: r }
     current.current = next
     set(next)
-    localStorage.setItem(workspaceKey("survey1"), JSON.stringify(next))
+    try {
+      localStorage.setItem(workspaceKey("survey1"), JSON.stringify(next))
+    } catch {
+      if (activeAuto.current) stopAuto("Paused because storage is unavailable")
+      stopAI()
+      warn(
+        "Could not save to this browser. Download your private log before closing this tab.",
+      )
+    }
   }
   function stopAI() {
     budget.current = null
@@ -373,15 +415,20 @@ export function useSurvey(
           })
           await joining.current
         }
-        const verify = autoTasks.current.get(s) === "Verify"
+        const verify =
+          autoTasks.current.get(s) === "Verify" || manualChecks.current.has(s)
         const { id } = await api("claim", {
           host: s.hostname,
           probe,
-          ...(automatic ? { next: true, verify } : {}),
+          ...(automatic || verify ? { next: true, verify } : {}),
         })
         if (id === null) {
           if (!(await network.refresh()))
             throw Error("Could not refresh assignments.")
+          if (!automatic)
+            throw Error(
+              "Another pilot took the last check. Coverage refreshed.",
+            )
           if (++misses.current > 3)
             throw Error("Assignments are changing quickly. Try again shortly.")
           // Another pilot took the last slot. Refill from the updated map.
@@ -495,16 +542,27 @@ export function useSurvey(
       warn(s.hostname + " · " + String(e))
     } finally {
       autoTasks.current.delete(s)
+      manualChecks.current.delete(s)
       waiting.current = waiting.current.filter((t) => t !== s)
       paths.flights.delete(s.hostname)
       running.current.delete(s)
       dispatch()
     }
   }
-  function add(targets: Star[]) {
+  function add(targets: Star[], verify = false) {
     warn("")
     for (const t of targets) {
       if (waiting.current.includes(t)) continue
+      if (radio(t)) {
+        if (!network.ready || network.offline) {
+          warn("Waiting for radio assignments. Try again once connected.")
+          continue
+        }
+        if (verify) {
+          if (!coverage.get(t.hostname)?.eligible) continue
+          manualChecks.current.add(t)
+        } else if (!openHosts.has(t.hostname)) continue
+      }
       if (
         !radio(t) &&
         current.current[t.hostname] &&
@@ -520,13 +578,12 @@ export function useSurvey(
     choose(s)
     add([s])
   }
-  const openWindows = new Set(
-    [...network.network.runs, ...network.network.active].map((r) => r.id),
+  const { rows: coverage, checks: verificationIds } = useMemo(
+    () => campaignCoverage(network.network),
+    [network.network],
   )
   const openHosts = new Set(
-    Array.from({ length: total }, (_, id) => id)
-      .filter((id) => !openWindows.has(id))
-      .map(hostFor),
+    [...coverage].filter(([, row]) => row.free).map(([host]) => host),
   )
   const radioChoices = stars
     .filter((t) => openHosts.has(t.hostname) && !queue.includes(t))
@@ -535,7 +592,10 @@ export function useSurvey(
         Number(!!records[a.hostname]) - Number(!!records[b.hostname]) ||
         a.sy_dist - b.sy_dist,
     )
-  const verificationIds = verificationWindows(network.network)
+  useEffect(() => {
+    paths.coverage = network.ready && !network.offline ? coverage : new Map()
+    paths.revision++
+  }, [coverage, network.ready, network.offline])
   const seen = useRef<Set<number> | null>(null)
   const [alerts, setAlerts] = useState<number[]>([])
   useEffect(() => {
@@ -598,6 +658,7 @@ export function useSurvey(
   }, [records, queue, network.network])
   return {
     records,
+    coverage,
     network: network.network,
     ready: network.ready,
     offline: network.offline,
@@ -646,6 +707,8 @@ export function useSurvey(
     stopAI,
     clear: () => {
       if (activeAuto.current) stopAuto()
+      for (const t of manualChecks.current)
+        if (!running.current.has(t)) manualChecks.current.delete(t)
       waiting.current = waiting.current.filter((t) => running.current.has(t))
       sync()
       stopAI()
@@ -667,12 +730,16 @@ export function Survey({
   visit: () => void
 }) {
   const [mode, open] = useState(
-      location.search.includes("discovery=") ? "AI" : "",
+      location.search.includes("discovery=") ||
+        new URLSearchParams(location.search).get("setup") === "ai"
+        ? "AI"
+        : "",
     ),
     [expanded, toggle] = useState(false)
   const count = Object.keys(a.records).length
   const report = s && a.records[s.hostname],
     c = a.config
+  const coverage = s && a.coverage.get(s.hostname)
   const [models, setModels] = useState<string[]>([]),
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
@@ -920,15 +987,29 @@ export function Survey({
               </button>
             </>
           )}
-          {c.provider === "ChatGPT" && !loopback && (
+          {c.provider === "ChatGPT" &&
+          !loopback &&
+          location.hostname === "localhost" &&
+          location.protocol === "http:" ? (
             <p>
-              ChatGPT plan access requires Listener running on your computer.{" "}
-              <a href="/listener-source.tar.gz" download>
-                Download Listener
-              </a>{" "}
-              and follow the README. Select Network → Join public beta in the
-              local app to contribute radio results.
+              ChatGPT sign-in requires the local IPv4 address.{" "}
+              <a href={"http://127.0.0.1:" + location.port + "/?setup=ai"}>
+                Open local AI setup
+              </a>
+              . Browser settings and daily usage are separate on that address.
             </p>
+          ) : (
+            c.provider === "ChatGPT" &&
+            !loopback && (
+              <p>
+                ChatGPT plan access requires Listener running on your computer.{" "}
+                <a href="/listener-source.tar.gz" download>
+                  Download Listener
+                </a>{" "}
+                and follow the README. Select Network → Join public beta in the
+                local app to contribute radio results.
+              </p>
+            )
           )}
           {c.provider === "ChatGPT" &&
             loopback &&
@@ -1066,13 +1147,61 @@ export function Survey({
                 </button>
               </div>
               <LifeSearch target={s} />
+              {coverage &&
+                (!a.ready || a.offline ? (
+                  <p>Radio coverage unavailable.</p>
+                ) : (
+                  <section className="windowCoverage">
+                    <strong>
+                      {coverage.measured} / {coverage.windows} radio windows
+                      analyzed
+                    </strong>
+                    <progress
+                      aria-label="Radio windows analyzed"
+                      value={coverage.measured}
+                      max={coverage.windows}
+                    />
+                    <p>
+                      {coverage.free} unassigned · {coverage.active} active ·{" "}
+                      {coverage.flagged} flagged · {coverage.repeated} repeated
+                    </p>
+                    {coverage.flagged > 0 && (
+                      <p>
+                        Repeats check the same data. Interference remains
+                        possible.
+                      </p>
+                    )}
+                    <div className="bar">
+                      {coverage.eligible > 0 && (
+                        <button
+                          disabled={a.queue.includes(s)}
+                          onClick={() => a.add([s], true)}
+                        >
+                          Verify one · {coverage.eligible} open
+                        </button>
+                      )}
+                      {coverage.evidence !== undefined &&
+                        coverage.evidence !== report?.windowId && (
+                          <button
+                            onClick={() => show("Inspect/" + coverage.evidence)}
+                          >
+                            {coverage.flagged
+                              ? "Flagged evidence"
+                              : "View evidence"}
+                          </button>
+                        )}
+                    </div>
+                  </section>
+                ))}
               {report?.transit && <Eclipse report={report.transit} />}
               {radio(s) && (
                 <p>
                   {report?.summary ||
                     (a.queue.includes(s)
                       ? "Queued for research…"
-                      : "Select to research")}
+                      : available.has(s.hostname)
+                        ? "Select Next band to research."
+                        : "")}
                 </p>
               )}
               {report?.ai && (
@@ -1081,6 +1210,25 @@ export function Survey({
                     {report.model} · {report.tokens ?? "Unknown"} tokens
                   </summary>
                   <p>{report.ai}</p>
+                </details>
+              )}
+              {!!report?.previous?.length && (
+                <details>
+                  <summary>Previous windows · {report.previous.length}</summary>
+                  {report.previous.map((entry) => (
+                    <div key={entry.windowId}>
+                      <p>{entry.summary}</p>
+                      {entry.ai && (
+                        <p>
+                          {entry.model} · {entry.tokens ?? "Unknown"} tokens ·{" "}
+                          {entry.ai}
+                        </p>
+                      )}
+                      <button onClick={() => show("Inspect/" + entry.windowId)}>
+                        Evidence · #{entry.windowId! + 1}
+                      </button>
+                    </div>
+                  ))}
                 </details>
               )}
               <div className="bar">
@@ -1099,14 +1247,17 @@ export function Survey({
                   <button
                     disabled={
                       a.queue.includes(s) ||
-                      (radio(s) && !available.has(s.hostname))
+                      (radio(s) &&
+                        (!available.has(s.hostname) || !a.ready || !!a.offline))
                     }
                     onClick={() => launch([s])}
                   >
                     {radio(s)
                       ? available.has(s.hostname)
                         ? "Next band"
-                        : "Complete"
+                        : coverage?.measured === coverage?.windows
+                          ? "All bands checked"
+                          : "All bands busy"
                       : "Research"}
                   </button>
                 )}
@@ -1131,6 +1282,17 @@ export function Survey({
             </p>
           )}
           {mode === "Log" && !list.length && <p>Select a star to begin.</p>}
+          {mode === "Log" && list.length > 0 && (
+            <>
+              <p>
+                Your download includes saved measurements and private AI
+                reviews.
+              </p>
+              <button onClick={() => downloadLog(a.records)}>
+                Download private log
+              </button>
+            </>
+          )}
           {list.map((t) => (
             <button
               className="target"

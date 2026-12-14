@@ -81,6 +81,7 @@ export const map = {
   system: false,
   labels: true,
   coverage: false,
+  radioCoverage: true,
   tour: false,
   quality: "Auto",
   zoom: 1,
@@ -167,6 +168,8 @@ export async function mount(
       h,
       map.labels,
       map.coverage,
+      map.radioCoverage,
+      paths.revision,
       map.star?.hostname,
       map.quality,
       !!gpu,
@@ -174,7 +177,7 @@ export async function mount(
       map.visited.length,
       paths.top.join(),
       ...paths.flights.keys(),
-      paths.done.length,
+      paths.done.join(),
       paths.queued.join(),
     ].join()
     const sc = Math.min(w * 0.66, h * 0.68) * zoom
@@ -297,6 +300,31 @@ export async function mount(
         rects.push([x, y])
         next.add(i)
       }
+      const coverage = map.radioCoverage && paths.coverage.get(s.hostname)
+      if (coverage) {
+        const detail =
+          coverage.measured +
+          "/" +
+          coverage.windows +
+          " windows analyzed · " +
+          coverage.active +
+          " active · " +
+          coverage.eligible +
+          " available to verify"
+        if (b.dataset.coverage !== detail) {
+          b.dataset.coverage = detail
+          b.title = name(s) + " · " + detail
+          b.setAttribute("aria-description", detail)
+          b.style.setProperty(
+            "--measured",
+            (100 * coverage.measured) / coverage.windows + "%",
+          )
+        }
+      } else if (b.dataset.coverage) {
+        delete b.dataset.coverage
+        b.title = "Research " + name(s)
+        b.removeAttribute("aria-description")
+      }
       const cls =
         (on ? "selected " : label ? "label " : "") +
         (map.coverage && done ? "visited " : "") +
@@ -308,6 +336,9 @@ export async function mount(
               ? "promising "
               : "") +
         (i === 0 || targets.includes(s.hostname) ? "radioNode " : "") +
+        (coverage && coverage.measured ? "measured " : "") +
+        (coverage && coverage.eligible ? "checkable " : "") +
+        (coverage && coverage.active ? "occupied " : "") +
         (on && x > w - (mobile ? 150 : 465) ? "edge" : "")
       if (b.className !== cls) b.className = cls
 

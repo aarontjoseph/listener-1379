@@ -89,6 +89,12 @@ The importer verifies the prefix SHA-256, only reads complete archive entries an
 
 Keep window IDs stable. The SQLite server rejects an unexpected hit archive digest. Do not reorder campaigns or change scoring thresholds without versioning and migrating the dataset.
 
+### Radio coverage on the map
+
+Map layers → Radio window coverage shows the fraction of archived windows analyzed at each radio target. An amber glow marks active windows. Violet dots mark targets with checks available to your pilot. Select a target to start a free primary window if one remains. Choose **Verify one** to request one repeat on that star. You can inspect evidence even when no work remains. Coverage counts each window once, regardless of the number of pilots who repeat it. A full ring covers this campaign's data only.
+
+The star panel keeps earlier radio windows and their AI reviews under **Previous windows**. Open **Log → Download private log** to save a JSON copy for the current network. Each system's latest measurement is followed by earlier distinct windows, newest first. Window IDs start at zero internally. The UI shows ID plus one. The log may contain private AI text. It is separate from public evidence downloads. Earlier versions kept only the last window per system, so older overwritten reviews cannot be recovered.
+
 ## ChatGPT plan access
 
 To contribute from the local app, open Network → Join public beta before enabling reviews. This reloads the tab. Sign in with a public pilot account or let the first radio task create a guest. Use Auto scan → Radio or Verify for shared work. Planet screens remain on this computer. Switch back through Public beta → Return to local. No prior results or ship settings are imported. The local app remembers the network in session storage for this tab, including through sign-in redirects. The public pilot cookie is shared by local tabs and separate from the website login.

@@ -63,6 +63,8 @@ function App() {
   const art = useMemo(() => sun(s?.st_teff || 3500), [s])
   const selected = s && saved.includes(s.hostname)
   const actions = useSurvey(research, choose)
+  const selectStar = useRef(actions.select)
+  selectStar.current = actions.select
   function choose(t: Star | null) {
     pick(t)
     map.star = t
@@ -99,10 +101,15 @@ function App() {
     map.zoom = 1
   }
   useEffect(() => {
-    mount(field.current!, actions.select, render, () => {
-      choose(null)
-      reset()
-    })
+    mount(
+      field.current!,
+      (star) => selectStar.current(star),
+      render,
+      () => {
+        choose(null)
+        reset()
+      },
+    )
     document.onfullscreenchange = () => expand(!!document.fullscreenElement)
   }, [])
   useEffect(() => {
@@ -473,9 +480,10 @@ function App() {
               </>
             ) : panel === "Layers" ? (
               <>
-                {(["labels", "coverage"] as const).map((k) => (
+                {(["labels", "coverage", "radioCoverage"] as const).map((k) => (
                   <button
                     key={k}
+                    aria-pressed={map[k]}
                     onClick={() => {
                       map[k] = !map[k]
                       update((x) => x + 1)
@@ -483,14 +491,22 @@ function App() {
                   >
                     {k === "labels"
                       ? "System names"
-                      : "Highlight visited systems"}
+                      : k === "coverage"
+                        ? "Highlight visited systems"
+                        : "Radio window coverage"}
                     {map[k] && <Check />}
                   </button>
                 ))}
                 <p>
                   {map.visited.length} of {stars.length} systems visited on this
-                  device. Teal rings indicate visits. Dotted routes trace your
-                  local results.
+                  device. Teal stars show your research. Dotted routes appear
+                  only during a scan.
+                </p>
+                <p>
+                  Blue rings mark radio targets. Teal arcs show the fraction of
+                  archived windows analyzed by this network. Amber marks active
+                  work. Violet marks windows you can verify. Select a target for
+                  counts and evidence.
                 </p>
               </>
             ) : (

@@ -1,4 +1,7 @@
+import type { Coverage } from "./standings"
 export const paths = {
+  coverage: new Map<string, Coverage>(),
+  revision: 0,
   flights: new Map<
     string,
     { started: number; paint: string; engine: string }

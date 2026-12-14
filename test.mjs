@@ -1,3 +1,38 @@
+test("sky coverage counts distinct windows and separates active repeats from new work", async () => {
+  const { campaignCoverage } = await import("./standings.ts")
+  const run = (id, player, hits = 1) => ({
+    id,
+    player,
+    result: { hits },
+    at: id,
+  })
+  const { rows, checks } = campaignCoverage({
+    player: "pilot",
+    runs: [run(256, "pilot", 0), run(262, "A"), run(262, "B"), run(0, "pilot")],
+    active: [
+      { id: 262, player: "C" },
+      { id: 257, player: "D" },
+      { id: 257, player: "E" },
+    ],
+  })
+  assert.deepEqual(rows.get("51 Peg"), {
+    windows: 9,
+    measured: 2,
+    active: 2,
+    free: 6,
+    eligible: 1,
+    flagged: 1,
+    repeated: 1,
+    evidence: 262,
+  })
+  assert.deepEqual(checks, [262])
+  assert.equal(rows.get("HIP 35136").free, 255)
+  assert.equal(rows.get("HIP 35136").evidence, 0)
+  assert.equal(rows.get("HIP 35136").eligible, 0)
+  assert.equal(rows.get("Gl 49").measured, 0)
+  assert.equal(rows.size, 17)
+})
+
 test("verification fleet ignores own work, non-hits, busy windows and full checks", async () => {
   const { verificationWindows } = await import("./standings.ts")
   const run = (id, player = "other", hits = 1) => ({

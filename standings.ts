@@ -1,9 +1,63 @@
-// Only server-validated threshold crossings are eligible for another pilot's check.
-export function verificationWindows(network: {
+import { hostFor, total } from "./cadence.mjs"
+
+type Snapshot = {
   player: string
   runs: { id: number; player: string; result: { hits: number }; at: number }[]
   active: { id: number; player: string }[]
-}) {
+}
+export type Coverage = {
+  windows: number
+  measured: number
+  active: number
+  free: number
+  flagged: number
+  repeated: number
+  eligible: number
+  evidence?: number
+}
+// Leased repeats consume verification slots but never increase sky coverage.
+export function campaignCoverage(network: Snapshot) {
+  const rows = new Map<string, Coverage>()
+  const checks = verificationWindows(network)
+  const eligible = new Set(checks)
+  const live = new Set(network.active.map((r) => r.id))
+  const measured = new Map<number, Set<string>>()
+  const flagged = new Set<number>()
+  for (const run of network.runs) {
+    const pilots = measured.get(run.id) ?? new Set<string>()
+    pilots.add(run.player)
+    measured.set(run.id, pilots)
+    if (run.result.hits) flagged.add(run.id)
+  }
+  for (let id = 0; id < total; id++) {
+    const host = hostFor(id)
+    const row: Coverage = rows.get(host) ?? {
+      windows: 0,
+      measured: 0,
+      active: 0,
+      free: 0,
+      flagged: 0,
+      repeated: 0,
+      eligible: 0,
+    }
+    row.windows++
+    if (live.has(id)) row.active++
+    if (measured.has(id)) {
+      row.measured++
+      if (flagged.has(id)) {
+        if (!row.flagged) row.evidence = id
+        row.flagged++
+        if (measured.get(id)!.size > 1) row.repeated++
+      }
+      row.evidence ??= id
+    } else if (!live.has(id)) row.free++
+    if (eligible.has(id)) row.eligible++
+    rows.set(host, row)
+  }
+  return { rows, checks }
+}
+// Only server-validated threshold crossings are eligible for another pilot's check.
+export function verificationWindows(network: Snapshot) {
   const slots = new Map<
     number,
     { id: number; count: number; own: boolean; at: number }
