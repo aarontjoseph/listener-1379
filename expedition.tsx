@@ -1,4 +1,5 @@
 import { DriftPlot } from "./DriftPlot"
+import { fetchWindow, replay, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
 import { standings } from "./standings"
 import {
@@ -158,9 +159,90 @@ function Waterfall({ data }: { data: Float32Array }) {
   )
 }
 export async function samples(id: number) {
-  const res = await fetch("/api/data/" + id)
-  if (!res.ok) throw Error("Failed to load observation")
-  return new Float32Array(await res.arrayBuffer())
+  return new Float32Array(await fetchWindow(id))
+}
+async function pointings(id: number): Promise<Scan[]> {
+  return JSON.parse(new TextDecoder().decode(await fetchWindow(id)))
+}
+function EvidenceCheck({ id, network }: { id: number; network: Network }) {
+  const [checking, setChecking] = useState(false)
+  const [hash, setHash] = useState("")
+  const [error, fail] = useState("")
+  const submissions = network.runs
+    .filter((r) => r.id === id)
+    .sort((a, b) => a.at - b.at)
+  const reviews = network.reviews.filter((v) => v.id === id)
+  const repeats = Math.max(
+    0,
+    new Set(submissions.map((r) => r.player)).size - 1,
+  )
+  async function check() {
+    setChecking(true)
+    fail("")
+    setHash("")
+    try {
+      const [record, response] = await Promise.all([
+        api("evidence/" + id),
+        fetch(observationPath(id), {
+          cache: "no-store",
+          signal: AbortSignal.timeout(60000),
+        }),
+      ])
+      if (!response.ok) throw Error("Could not retrieve the original input.")
+      const verified = await replay(record, await response.arrayBuffer(), id)
+      setHash(verified.windowSha256)
+    } catch (e) {
+      fail(String(e))
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <section className="evidenceCheck">
+      <strong>
+        Window #{id + 1} ·{" "}
+        {repeats
+          ? "Repeated by " +
+            repeats +
+            " other " +
+            (repeats === 1 ? "account" : "accounts")
+          : submissions[0]?.result.hits
+            ? "Awaiting a repeat"
+            : "Below threshold"}
+      </strong>
+      {submissions.map((r) => (
+        <div className="record" key={r.player}>
+          <span>
+            {r.player} · {r.points === 25 ? "Repeat" : "First pass"}
+          </span>
+          <time dateTime={new Date(r.at).toISOString()}>
+            {new Date(r.at).toLocaleString()}
+          </time>
+        </div>
+      ))}
+      {reviews.map((v) => (
+        <p key={v.player}>
+          Self-reported · {v.player} · {v.provider} / {v.model} · {v.followup}
+        </p>
+      ))}
+      <p>
+        Recalculate from the archived input on this device. This checks the
+        published measurement, awards no points and uses no AI.
+      </p>
+      <button disabled={checking} onClick={check}>
+        {checking ? "Checking…" : "Replay measurement"}
+      </button>
+      {hash && (
+        <p role="status">
+          Input, provenance and measurement match. The signal origin remains
+          unverified.
+          <br />
+          Window SHA-256 · <code>{hash}</code>
+        </p>
+      )}
+      {error && <p role="alert">Replay failed. {error}</p>}
+    </section>
+  )
 }
 function Review({
   result,
@@ -459,12 +541,25 @@ export function Expedition({
   } | null>(null)
   const jobs = Array.from({ length: total }, (_, id) => ({
     id,
-    runs: n.runs.filter((r) => r.id === id),
-    active: n.active.filter((r) => r.id === id),
+    runs: [] as Run[],
+    active: [] as Network["active"],
   }))
+  for (const run of n.runs) jobs[run.id]?.runs.push(run)
+  for (const lease of n.active) jobs[lease.id]?.active.push(lease)
   const flagged = jobs.filter((j) => j.runs[0]?.result.hits),
     done = jobs.filter((j) => j.runs.length)
   const [campaign, switchCampaign] = useState("HIP 35136")
+  const [stage, setStage] = useState("All")
+  const queues = {
+    All: flagged,
+    "Needs first repeat": flagged.filter((j) => j.runs.length === 1),
+    Repeated: flagged.filter((j) => j.runs.length > 1),
+    "Open to me": flagged.filter(
+      (j) =>
+        j.runs.length + j.active.length < 4 &&
+        ![...j.runs, ...j.active].some((r) => r.player === n.player),
+    ),
+  }
   const group = jobs.filter((j) => hostFor(j.id) === campaign)
   const free = group.filter((j) => !j.runs.length && !j.active.length)
   const job =
@@ -523,7 +618,7 @@ export function Expedition({
     try {
       await refresh()
       if (id >= count) {
-        const scans = await api("cadence/" + id),
+        const scans = await pointings(id),
           result = compare(scans, id)
         const response = await api("submit", { id, result })
         display({ id, result, scans })
@@ -556,7 +651,7 @@ export function Expedition({
         display({
           id: run.id,
           result: run.result,
-          scans: await api("cadence/" + run.id),
+          scans: await pointings(run.id),
         })
         nav("Cadence")
         return
@@ -897,6 +992,11 @@ export function Expedition({
                     Download evidence and provenance
                   </a>
                 </p>
+                <EvidenceCheck
+                  key={comparison.id}
+                  id={comparison.id}
+                  network={n}
+                />
                 <Review
                   id={comparison.id}
                   result={comparison.result}
@@ -985,14 +1085,11 @@ export function Expedition({
                     )}
                     refresh={refresh}
                   />
-                  {n.reviews
-                    .filter((v) => v.id === evidence.id)
-                    .map((v) => (
-                      <p key={v.player}>
-                        Self-reported · {v.player} · {v.provider} / {v.model} ·{" "}
-                        {v.followup}
-                      </p>
-                    ))}
+                  <EvidenceCheck
+                    key={evidence.id}
+                    id={evidence.id}
+                    network={n}
+                  />
                   <button
                     className="primary"
                     onClick={() => {
@@ -1110,8 +1207,22 @@ export function Expedition({
                       repeats the same data. Terrestrial interference remains
                       possible.
                     </p>
-                    {!flagged.length && <p>No windows flagged yet.</p>}
-                    {flagged.map((j) => (
+                    <div className="tabs">
+                      {Object.entries(queues).map(([name, items]) => (
+                        <button
+                          key={name}
+                          className={stage === name ? "active" : ""}
+                          aria-pressed={stage === name}
+                          onClick={() => setStage(name)}
+                        >
+                          {name} · {items.length}
+                        </button>
+                      ))}
+                    </div>
+                    {!queues[stage as keyof typeof queues].length && (
+                      <p>No windows in this view.</p>
+                    )}
+                    {queues[stage as keyof typeof queues].map((j) => (
                       <div className="record" key={j.id}>
                         <button onClick={() => inspect(j.runs[0])}>
                           {hostFor(j.id)} · #{j.id + 1} ·{" "}
@@ -1132,10 +1243,7 @@ export function Expedition({
                             nav("Missions")
                           }}
                         >
-                          {j.runs.length === 4
-                            ? "Repeated"
-                            : j.runs.length - 1 + "/3 checks"}{" "}
-                          →
+                          {j.runs.length - 1}/3 checks →
                         </button>
                       </div>
                     ))}

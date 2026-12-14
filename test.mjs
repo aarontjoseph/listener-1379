@@ -66,6 +66,7 @@ test("verification fleet ignores own work, non-hits, busy windows and full check
 import test from "node:test"
 import { Readable } from "node:stream"
 import { community } from "./community.mjs"
+import { replay } from "./replay.mjs"
 
 test("local beta relay keeps discovery, credentials and private fields separate", async () => {
   const host = "127.0.0.1:5190",
@@ -354,6 +355,33 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal(registry.provenance.pointings.length, 6)
   assert.equal(registry.window, 263)
   assert.equal(registry.provenance.pointings[0].hits, undefined)
+  const cadenceBytes = await (await fetch(base + "cadence/262")).arrayBuffer()
+  assert.equal((await replay(registry, cadenceBytes)).hits, 2)
+  const powerRecord = await b("evidence/2")
+  const samples = slice(2).buffer
+  assert.equal((await replay(powerRecord, samples)).window, 3)
+  await assert.rejects(replay(powerRecord, cadenceBytes), /checksum/)
+  await assert.rejects(replay(registry, cadenceBytes, 263), /checksum/)
+  await assert.rejects(
+    replay({ ...registry, host: "Gl 49" }, cadenceBytes),
+    /metadata/,
+  )
+  await assert.rejects(
+    replay(
+      {
+        ...registry,
+        provenance: { ...registry.provenance, data: "https://example.org/" },
+      },
+      cadenceBytes,
+    ),
+    /metadata/,
+  )
+  await assert.rejects(
+    replay({ ...registry, measurement: { ...result, hits: 0 } }, cadenceBytes),
+    /measurement/,
+  )
+  new Uint8Array(samples)[42] ^= 1
+  await assert.rejects(replay(powerRecord, samples), /checksum/)
   assert.equal((await b("evidence/2")).submissions.length, 2)
   await fleet("stop", { id: 263 })
   const agents = Array.from({ length: 32 }, client)
@@ -453,6 +481,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
       assert.equal(body.store, false)
       assert.equal(body.stream, true)
       assert.equal("max_output_tokens" in body, false)
+      if (body.input[0].content === "revoked")
+        return new Response(null, { status: 401 })
       return new Response(
         'data: {"type":"response.output_text.delta","delta":"review"}\n\ndata: {"type":"response.completed","response":{"usage":{"total_tokens":51}}}\n\n',
       )
@@ -518,10 +548,37 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     await call("/api/chat/review", { model: "model-test", input: "test" }),
     { ai: "review", tokens: 51 },
   )
+  const oldSession = cookies.discovery
+  assert.match(
+    (await call("/api/chat/review", { model: "model-test", input: "revoked" }))
+      .error,
+    /Reconnect/,
+  )
+  assert.equal(cookies.discovery, "discovery=")
+  cookies.discovery = oldSession
+  assert.equal((await call("/api/chat/status")).connected, false)
   await call("/api/chat/disconnect")
   assert.equal((await call("/api/chat/status")).connected, false)
   auth = new URL((await call("/api/chat/start")).url).searchParams
   assert.equal(auth.get("client_id"), "oaiapp_test")
+  assert.match(
+    await call("/auth/callback?state=" + auth.get("state") + "&code=test"),
+    /connected/,
+  )
+  const beforeSwitch = cookies.discovery
+  auth = new URL((await call("/api/chat/start", { newAccount: true })).url)
+    .searchParams
+  assert.equal(auth.get("client_id"), "dynamic_agent_client")
+  assert.equal(cookies.discovery, "discovery=")
+  assert.match(
+    await call(
+      "/auth/callback?state=" + auth.get("state") + "&error=access_denied",
+    ),
+    /denied/,
+  )
+  cookies.discovery = beforeSwitch
+  assert.equal((await call("/api/chat/status")).connected, false)
+  auth = new URL((await call("/api/chat/start")).url).searchParams
   denied = true
   assert.match(
     await call("/auth/callback?state=" + auth.get("state") + "&code=test"),
@@ -562,6 +619,22 @@ test("display both retained hits with inconsistent drift signs", () => {
   const hits = tracks(section(cadences, 262), 262)
   assert.equal(hits.length, 2)
   assert.ok(hits.every((h) => h.inconsistent))
+  assert.ok(hits.every((h) => h.residuals.reversed < h.residuals.listed))
+  assert.equal(hits[0].residuals.listed.toFixed(2), "108.56")
+})
+test("drift diagnostic handles clean, ambiguous and missing repeat tracks", () => {
+  const scans = Array.from({ length: 6 }, (_, i) => ({
+    mjd: 60000 + i / 864,
+    hits: i % 2 ? [] : [[1050 + i / 1e4, 1, 20]],
+  }))
+  const first = () => tracks(scans, 256)[0]
+  assert.ok(first().residuals.listed < 0.001)
+  assert.ok(first().residuals.reversed > first().residuals.stationary)
+  assert.equal(first().residuals.ambiguous, false)
+  scans[2].hits.push([1050.00025, 1, 12])
+  assert.equal(first().residuals.ambiguous, true)
+  scans[4].hits = []
+  assert.equal(first().residuals, null)
 })
 test("dotted paths appear only for the active target", async (t) => {
   const { drawNetwork, paths, arcPose } = await import("./routes.ts")

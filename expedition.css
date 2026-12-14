@@ -104,6 +104,16 @@ nav {
 .console .notice {
   color: #81e7cb;
 }
+.console .evidenceCheck {
+  border: 1px solid #8fdfff38;
+  border-radius: 8px;
+  padding: 16px;
+  margin: 16px 0;
+  background: #10243280;
+  overflow-wrap: anywhere;
+}
+.evidenceCheck [role="status"] { color: #81e7cb; }
+.evidenceCheck [role="alert"] { color: #ffbe93; }
 .split {
   display: grid;
   grid-template-columns: 1.1fr 1fr;

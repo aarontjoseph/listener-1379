@@ -10,6 +10,7 @@ hosted.mjs prepare-beta.mjs beta.test.mjs community.mjs workspace.ts
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
 bundle.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
 science.mjs science.d.mts cadence.mjs cadence.d.mts
+replay.mjs replay.d.mts verify-evidence.mjs window-hashes.json
 index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx art.ts map.ts
 probe.ts radio.worker.ts routes.ts standings.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx
 expedition.css style.css survey.css

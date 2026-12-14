@@ -1,4 +1,5 @@
-import { analyze, count, width, rows } from "./science.mjs"
+import { analyze, count } from "./science.mjs"
+import { verifyBytes } from "./replay.mjs"
 import { compare, total, targets } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
@@ -74,10 +75,12 @@ export async function work({
       }
       if (!cookie) throw Error("No worker session.")
     }
-    if (action.startsWith("data/")) {
-      const sample = new Float32Array(await res.arrayBuffer())
-      if (sample.length !== width * rows) throw Error("Incomplete observation.")
-      return sample
+    if (action.startsWith("data/") || action.startsWith("cadence/")) {
+      const bytes = await res.arrayBuffer()
+      await verifyBytes(Number(action.split("/")[1]), bytes)
+      return action.startsWith("data/")
+        ? new Float32Array(bytes)
+        : JSON.parse(new TextDecoder().decode(bytes))
     }
     return res.json()
   }

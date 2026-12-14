@@ -95,6 +95,19 @@ Map layers → Radio window coverage shows the fraction of archived windows anal
 
 The star panel keeps earlier radio windows and their AI reviews under **Previous windows**. Open **Log → Download private log** to save a JSON copy for the current network. Each system's latest measurement is followed by earlier distinct windows, newest first. Window IDs start at zero internally. The UI shows ID plus one. The log may contain private AI text. It is separate from public evidence downloads. Earlier versions kept only the last window per system, so older overwritten reviews cannot be recovered.
 
+### Reproduce a measurement
+
+Open Network → Investigations to find flagged windows awaiting their first repeat, windows already repeated, or checks available to your account. Open a window and select **Replay measurement**. Listener downloads the input again, checks its SHA-256 fingerprint against the release manifest, verifies the telescope, target, frequency range and input provenance, then recalculates every measurement field. The check uses no model, sends no result and awards no points.
+
+For an offline check, use a trusted copy of this release and Node 24. Save the evidence JSON and the corresponding unmodified samples or hit lists from the same window. Run one of the following commands from the project directory, substituting your actual filenames.
+
+```sh
+node verify-evidence.mjs evidence-3.json hip-2.f32
+node verify-evidence.mjs evidence-263.json window-262.json
+```
+
+Evidence filenames use the displayed window number. Raw filenames use the zero-based ID. Exit code 0 means the campaign input, provenance and measurement matched. A mismatch exits with 1. The offline tool never fetches links in evidence files. JSON reformatting changes the observation fingerprint. The manifest in window-hashes.json covers the exact served bytes for each archived window. The beta build checks all 400 entries against the pinned datasets. Replays use the same algorithm and observations. They cannot authenticate contributors, confirm the origin of a signal or replace an independent observation.
+
 ## ChatGPT plan access
 
 To contribute from the local app, open Network → Join public beta before enabling reviews. This reloads the tab. Sign in with a public pilot account or let the first radio task create a guest. Use Auto scan → Radio or Verify for shared work. Planet screens remain on this computer. Switch back through Public beta → Return to local. No prior results or ship settings are imported. The local app remembers the network in session storage for this tab, including through sign-in redirects. The public pilot cookie is shared by local tabs and separate from the website login.

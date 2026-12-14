@@ -1,0 +1,96 @@
+import hashes from "./window-hashes.json" with { type: "json" }
+import { analyze, band, count, source, sha } from "./science.mjs"
+import { archive, compare, hostFor, total, windowLabel } from "./cadence.mjs"
+
+export function observationPath(id) {
+  if (!Number.isInteger(id) || id < 0 || id >= total)
+    throw Error("Unknown window.")
+  return "/api/" + (id < count ? "data/" : "cadence/") + id
+}
+
+export async function verifyBytes(id, bytes) {
+  observationPath(id)
+  if (!globalThis.crypto?.subtle)
+    throw Error("Checking observations requires HTTPS or localhost.")
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+  const hash = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join(
+    "",
+  )
+  if (hash !== hashes[id])
+    throw Error(
+      "Observation checksum mismatch. Update Listener or download the window again.",
+    )
+  return hash
+}
+
+export async function fetchWindow(id) {
+  const response = await fetch(observationPath(id), {
+    signal: AbortSignal.timeout(60000),
+  })
+  if (!response.ok) throw Error("Could not download the observation.")
+  const bytes = await response.arrayBuffer()
+  await verifyBytes(id, bytes)
+  return bytes
+}
+
+function same(a, b) {
+  if (a === b) return true
+  if (
+    !a ||
+    !b ||
+    typeof a !== "object" ||
+    typeof b !== "object" ||
+    Array.isArray(a) !== Array.isArray(b)
+  )
+    return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]))
+  )
+}
+
+// Only campaign metadata and numerical measurements can be checked offline.
+export async function replay(record, bytes, expectedId = record?.id) {
+  const path = observationPath(expectedId)
+  const id = expectedId
+  const hash = await verifyBytes(id, bytes)
+  const power = id < count
+  const scans = power ? null : JSON.parse(new TextDecoder().decode(bytes))
+  const provenance = power
+    ? {
+        source,
+        sha256: sha,
+        data: path,
+        mjd: 57563.808587962965,
+        format: "little-endian float32, 273 rows by 256 channels",
+      }
+    : {
+        source: archive,
+        data: path,
+        format: "turboSETI hit lists, MHz, Hz/s, S/N",
+        pointings: scans.map(({ hits, ...meta }) => meta),
+      }
+  if (
+    record?.schema !== "listener-evidence-1" ||
+    record.id !== id ||
+    record.window !== id + 1 ||
+    record.host !== hostFor(id) ||
+    record.telescope !== "Green Bank Telescope" ||
+    record.band !== (power ? band(id) : windowLabel(id)) ||
+    !same(provenance, record.provenance)
+  )
+    throw Error("Evidence metadata does not match the campaign.")
+  const result = power
+    ? analyze(new Float32Array(bytes), id)
+    : compare(scans, id)
+  if (!same(result, record.measurement))
+    throw Error("Published measurement does not match the replay.")
+  return {
+    window: id + 1,
+    host: hostFor(id),
+    method: result.method,
+    hits: result.hits,
+    windowSha256: hash,
+  }
+}

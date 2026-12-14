@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { slice } from "./data.mjs"
+import { verifyBytes } from "./replay.mjs"
 import { analyze, count, band, source, sha } from "./science.mjs"
 import {
   archive,
@@ -24,6 +25,7 @@ for (let id = 0; id < total; id++) {
   const host = hostFor(id)
   if (id < count) {
     const data = slice(id)
+    await verifyBytes(id, data.buffer)
     writeFileSync("dist/api/data/" + id, Buffer.from(data.buffer))
     references.push({
       id,
@@ -40,6 +42,7 @@ for (let id = 0; id < total; id++) {
     })
   } else {
     const scans = section(list, id)
+    await verifyBytes(id, Buffer.from(JSON.stringify(scans)))
     writeFileSync("dist/api/cadence/" + id, JSON.stringify(scans))
     references.push({
       id,

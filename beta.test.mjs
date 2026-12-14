@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs"
 import references from "./.generated/references.json" with { type: "json" }
 import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
+import { replay } from "./replay.mjs"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 
@@ -108,6 +109,11 @@ test("atomic shared store retries collisions and never returns pilot credentials
   assert.equal(data.active.length, 0)
   assert.doesNotMatch(JSON.stringify(data), /password|hash|token|salt|secret/)
   assert.equal((await a("evidence/262")).submissions.length, 2)
+  const bytes = Uint8Array.from(readFileSync("dist/api/cadence/262")).buffer
+  assert.equal(
+    (await replay(await a("evidence/262"), bytes)).method,
+    "cadence-1",
+  )
   const jobs = await Promise.all(
     [1, 2, 3].map(() => a("claim", { probe: "V", host: "51 Peg" })),
   )

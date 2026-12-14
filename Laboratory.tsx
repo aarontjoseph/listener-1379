@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { fetchWindow } from "./replay.mjs"
 import {
   color,
   trajectory,
@@ -265,9 +266,9 @@ function Search({ mode }: { mode: string }) {
     const hits: { host: string; frequency: number }[] = []
     for (const [i, host] of targets.entries()) {
       const id = 258 + i * 9
-      const response = await fetch("/api/cadence/" + id)
-      if (!response.ok) throw Error()
-      const scans: Scan[] = await response.json(),
+      const scans: Scan[] = JSON.parse(
+          new TextDecoder().decode(await fetchWindow(id)),
+        ),
         retained: number[][] = []
       compare(scans, id, retained)
       for (const [frequency] of retained) hits.push({ host, frequency })
@@ -324,9 +325,7 @@ function Search({ mode }: { mode: string }) {
             className="primary"
             onClick={() =>
               run(async () => {
-                const r = await fetch("/api/data/" + target)
-                if (!r.ok) throw Error()
-                const data = new Float32Array(await r.arrayBuffer()),
+                const data = new Float32Array(await fetchWindow(target)),
                   reference = timeSeries(data)
                 const output = gpu
                   ? await gpuSeries(data).catch(() => null)

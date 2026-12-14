@@ -102,6 +102,49 @@ export function DriftPlot({
           ? "Caution — a later target hit shifts opposite the predicted direction. Check the drift convention and nearby interference."
           : "These offsets alone cannot establish the origin."}
       </p>
+      {line.residuals && (
+        <details>
+          <summary>Compare drift predictions</summary>
+          <p>
+            Frequency offsets from the first hit in Hz. Each later target uses
+            the nearest eligible hit to the listed prediction.
+          </p>
+          {[2, 4].map((i) => {
+            const row = line.offsets[i]
+            return (
+              <div className="record" key={i}>
+                <strong>Target {1 + i / 2}</strong>
+                <span>
+                  {row.expected.toFixed(1)} predicted ·{" "}
+                  {row.nearest!.hz.toFixed(1)} observed
+                </span>
+                <span>{row.matches} eligible</span>
+              </div>
+            )
+          })}
+          <p>
+            Root mean square error on those two hits, in Hz. Smaller numbers
+            indicate a closer fit.
+          </p>
+          {[
+            ["Listed drift", line.residuals.listed],
+            ["Stationary", line.residuals.stationary],
+            ["Reversed drift", line.residuals.reversed],
+          ].map(([name, value]) => (
+            <div className="record" key={name}>
+              <span>{name}</span>
+              <strong>{Number(value).toFixed(2)} Hz</strong>
+            </div>
+          ))}
+          <p>
+            {line.residuals.ambiguous &&
+              "Multiple hits fit at least one target. "}
+            The selection favors the listed drift. Two offsets cannot settle the
+            sign convention or identify the source. This diagnostic leaves the
+            published measurement unchanged.
+          </p>
+        </details>
+      )}
     </div>
   )
 }

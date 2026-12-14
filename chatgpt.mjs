@@ -192,7 +192,13 @@ export function connection(db, request = fetch, jwks = keys) {
       }
       const state = nonce()
       pending.set(state, flow)
-      res.setHeader("Set-Cookie", stamp("authorize", flow.bind, 600))
+      // A cancelled or denied account switch must never fall back to billing
+      // the previously connected participant.
+      sessions.delete(session)
+      res.setHeader("Set-Cookie", [
+        stamp("discovery", "", 0),
+        stamp("authorize", flow.bind, 600),
+      ])
       const params = new URLSearchParams({
         client_id: saved?.client || "dynamic_agent_client",
         ...(!saved ? { agent_name_hint: "Listener 1379" } : {}),
@@ -240,7 +246,10 @@ export function connection(db, request = fetch, jwks = keys) {
             redirect: "error",
           })
           if (!catalog.ok) {
-            if (catalog.status === 401) sessions.delete(session)
+            if (catalog.status === 401) {
+              sessions.delete(session)
+              res.setHeader("Set-Cookie", stamp("discovery", "", 0))
+            }
             return send(
               {
                 error:
@@ -292,6 +301,14 @@ export function connection(db, request = fetch, jwks = keys) {
           stream: true,
         }),
       })
+      if (response.status === 401) {
+        sessions.delete(session)
+        res.setHeader("Set-Cookie", stamp("discovery", "", 0))
+        return send(
+          { error: "ChatGPT session expired. Reconnect from AI setup." },
+          401,
+        )
+      }
       if (!response.ok)
         return send(
           {

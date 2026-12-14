@@ -118,7 +118,10 @@ export function tracks(scans, id) {
       const expected = drift * (scan.mjd - scans[0].mjd) * 86400
       const neighbors = scan.hits
         .map(([f, d, s]) => ({ hz: (f - freq) * 1e6, drift: d, snr: s }))
-        .filter((hit) => Math.abs(hit.hz - expected) < 2000)
+        .filter(
+          (hit) =>
+            Math.abs(hit.hz) <= 2000 || Math.abs(hit.hz - expected) <= 2000,
+        )
       const nearest = neighbors
         .filter(
           (hit) =>
@@ -127,7 +130,16 @@ export function tracks(scans, id) {
         .sort(
           (a, b) => Math.abs(a.hz - expected) - Math.abs(b.hz - expected),
         )[0]
-      return { expected, nearest, neighbors }
+      const alternatives =
+        i % 2
+          ? []
+          : neighbors.filter(
+              (hit) =>
+                Math.abs(hit.hz - expected) <= 200 &&
+                Math.abs(hit.drift - drift) <= 0.15 &&
+                hit.snr >= 10,
+            )
+      return { expected, nearest, neighbors, matches: alternatives.length }
     })
     const inconsistent = offsets
       .filter((_, i) => i === 2 || i === 4)
@@ -137,6 +149,24 @@ export function tracks(scans, id) {
           row.nearest.hz * row.expected < 0 &&
           Math.abs(row.nearest.hz) > 3,
       )
-    return { freq, drift, snr, offsets, inconsistent }
+    // Hold the chosen associations fixed across all three diagnostic predictions.
+    const later = [offsets[2], offsets[4]]
+    const rms = (scale) =>
+      Math.sqrt(
+        later.reduce(
+          (sum, row) => sum + (row.nearest.hz - scale * row.expected) ** 2,
+          0,
+        ) / later.length,
+      )
+    const residuals =
+      result.hits && later.every((r) => r.matches)
+        ? {
+            listed: rms(1),
+            reversed: rms(-1),
+            stationary: rms(0),
+            ambiguous: later.some((row) => row.matches > 1),
+          }
+        : null
+    return { freq, drift, snr, offsets, inconsistent, residuals }
   })
 }

@@ -38,7 +38,14 @@ export function tracks(
   drift: number
   snr: number
   inconsistent: boolean
+  residuals: {
+    listed: number
+    reversed: number
+    stationary: number
+    ambiguous: boolean
+  } | null
   offsets: Array<{
+    matches: number
     expected: number
     nearest: Hit | undefined
     neighbors: Hit[]
