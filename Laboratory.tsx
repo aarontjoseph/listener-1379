@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Interference, loadBand } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
 import type { Band } from "./interference.mjs"
@@ -7,6 +7,7 @@ import {
   color,
   trajectory,
   spectrum,
+  spectralChecks,
   timeSeries,
   pulse,
   coincidences,
@@ -30,18 +31,22 @@ const methods = [
 function Chart({
   points,
   highlights = [],
+  reference = [],
+  errors,
   label,
 }: {
   points: number[][]
   highlights?: number[]
+  reference?: number[]
+  errors?: number[]
   label: string
 }) {
   const xs = points.map((p) => p[0]),
     ys = points.map((p) => p[1])
   const x = Math.min(...xs),
-    y = Math.min(...ys),
+    y = Math.min(...ys.map((v, i) => v - (errors?.[i] ?? 0))),
     dx = Math.max(...xs) - x || 1,
-    dy = Math.max(...ys) - y || 1
+    dy = Math.max(...ys.map((v, i) => v + (errors?.[i] ?? 0))) - y || 1
   return (
     <figure style={{ margin: "16px 0" }}>
       <svg
@@ -58,13 +63,34 @@ function Chart({
         {[20, 55, 90, 125].map((n) => (
           <line key={n} x1="20" y1={n} x2="660" y2={n} stroke="#203040" />
         ))}
+        {errors &&
+          points.map(([a, b], i) => {
+            const cx = 20 + (640 * (a - x)) / dx
+            return (
+              <line
+                key={i}
+                x1={cx}
+                x2={cx}
+                y1={128 - (110 * (b - y - errors[i])) / dy}
+                y2={128 - (110 * (b - y + errors[i])) / dy}
+                stroke="#8098b0"
+                opacity={0.65}
+              />
+            )
+          })}
         {points.map(([a, b], i) => (
           <circle
             key={i}
             cx={20 + (640 * (a - x)) / dx}
             cy={128 - (110 * (b - y)) / dy}
             r={highlights.includes(i) ? 4 : 2.3}
-            fill={highlights.includes(i) ? "#ffb650" : "#69dbcf"}
+            fill={
+              highlights.includes(i)
+                ? "#ffb650"
+                : reference.includes(i)
+                  ? "#c99cff"
+                  : "#69dbcf"
+            }
           >
             <title>
               {a.toFixed(4)} · {b.toPrecision(5)}
@@ -84,32 +110,105 @@ function Chart({
 }
 function Atmosphere() {
   const result = spectrum(spectrumData)
+  const checks = useMemo(() => spectralChecks(spectrumData), [])
+  const [selected, select] = useState(1)
+  const active = checks[selected]
+  const indices = (bands: number[]) =>
+    spectrumData.flatMap(({ centralwavelng: w }, i) =>
+      bands.some(
+        (n) => w >= active.bands[n].lowUm && w < active.bands[n].highUm,
+      )
+        ? [i]
+        : [],
+    )
+  function download() {
+    const report = {
+      method: "wasp39-contrast-1",
+      planet: "WASP-39 b",
+      instrument: "JWST NIRSpec G395H",
+      source: "https://arxiv.org/abs/2211.10488",
+      inputUnits:
+        "Wavelength and bandwidth in micrometers. Depth and upper uncertainty in percent.",
+      assumptions:
+        "Independent symmetric errors from upper uncertainties. No covariance or instrument systematics. Widths share samples. No biological inference.",
+      medianContrastPpm: result.difference,
+      checks,
+      samples: spectrumData,
+    }
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+    )
+    link.download = "wasp39-contrast-1.json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   return (
     <>
       <small>JWST / NIRSPEC G395H</small>
       <h1>WASP-39 b</h1>
       <p>
         When this gas giant crosses its star, its atmosphere blocks different
-        amounts of light at different wavelengths. The highlighted region
-        includes a known carbon dioxide feature.
+        amounts of light at different wavelengths. Amber marks a known carbon
+        dioxide feature. Violet marks the reference bands. Change their width to
+        see how the measured contrast changes.
       </p>
+      <div className="tabs" role="group" aria-label="Spectral band width">
+        {checks.map((row, i) => (
+          <button
+            key={row.widthNm}
+            aria-pressed={selected === i}
+            className={selected === i ? "active" : ""}
+            onClick={() => select(i)}
+          >
+            {row.widthNm} nm
+          </button>
+        ))}
+      </div>
       <Chart
         points={spectrumData.map((p) => [
           p.centralwavelng,
           p.plntransdep * 10000,
         ])}
-        highlights={spectrumData.flatMap((p, i) =>
-          p.centralwavelng >= 4.25 && p.centralwavelng < 4.35 ? [i] : [],
-        )}
+        highlights={indices([1])}
+        reference={indices([0, 2])}
+        errors={spectrumData.map((p) => p.plntransdeperr1 * 10000)}
         label="Wavelength (µm) vs transit depth (parts per million)"
       />
-      <h2>+{result.difference.toFixed(0)} ppm near 4.3 µm</h2>
+      <h2 role="status">
+        Weighted contrast · {active.contrastPpm.toFixed(0)} ±{" "}
+        {active.errorPpm.toFixed(0)} ppm
+      </h2>
       <p>
-        The median depth at 4.25–4.35 µm exceeds the average of the 4.05–4.15
-        and 4.50–4.60 µm medians. This descriptive comparison ignores covariance
-        and wavelength-dependent systematics. Carbon dioxide occurs without
-        biology. The spectrum alone cannot establish life.
+        Removing each of the {active.omissions.length} samples in turn gives{" "}
+        {active.minPpm.toFixed(0)}–{active.maxPpm.toFixed(0)} ppm. The widths
+        share data.
       </p>
+      <p>
+        Error bars use the reported upper uncertainties as symmetric,
+        independent errors. Correlated noise and instrument effects could change
+        the estimate. Carbon dioxide alone cannot establish life.
+      </p>
+      <details>
+        <summary>Check the calculation</summary>
+        {active.bands.map((b) => (
+          <div key={b.lowUm} className="record">
+            {b.lowUm.toFixed(2)}–{b.highUm.toFixed(2)} µm · {b.count} samples
+            <span>
+              {b.depthPpm.toFixed(1)} ± {b.errorPpm.toFixed(1)} ppm
+            </span>
+          </div>
+        ))}
+        <p>
+          Each sample is weighted by inverse variance. We subtract a straight
+          line between the two reference bands from the feature depth. The
+          original 100 nm comparison using medians gives{" "}
+          {result.difference.toFixed(2)} ppm.
+        </p>
+      </details>
+      <div className="record">
+        <button onClick={download}>Download spectrum and checks</button>
+      </div>
       <a
         href="https://arxiv.org/abs/2211.10488"
         target="_blank"

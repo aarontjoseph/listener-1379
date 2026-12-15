@@ -20,6 +20,16 @@ For 51 Peg, displayed window 263, the first retained hit gives 108.56 Hz for the
 
 ## Atmosphere
 
+The `wasp39-contrast-1` check uses the same 120 archived samples described below. Center the three bands at 4.10, 4.30 and 4.55 µm, including their lower edges and excluding their upper edges. Repeat for full widths of 60, 100 and 140 nm. Convert each depth and its upper uncertainty to ppm. Compute inverse-variance weighted mean depth and wavelength per band. Use the reciprocal square root of total weight for each band's error. Interpolate the reference depths at the weighted central wavelength and subtract this baseline from the central depth. For interpolation fraction t, combine the three errors in quadrature with coefficients (1 − t), 1 and t.
+
+| Width | Samples used | Contrast and formal error | Range after omitting one sample |
+| --- | ---: | ---: | ---: |
+| 60 nm | 27 | 913 ± 86 ppm | 880–938 ppm |
+| 100 nm | 45 | 965 ± 66 ppm | 932–1,009 ppm |
+| 140 nm | 63 | 957 ± 56 ppm | 931–986 ppm |
+
+Recalculate both wavelengths and depths after each omission. The ranges measure sensitivity to individual samples. Each width uses overlapping data. The formal errors treat the supplied upper uncertainties as symmetric and independent, ignoring instrumental systematics and wavelength covariance. The JSON export includes every omission, band summary and source sample. This exercise checks a known feature and assigns no biological significance.
+
 [WASP-39 b transmission spectrum query](https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+centralwavelng,bandwidth,plntransdep,plntransdeperr1,plnratror,facility,instrument,plntranreflink+from+transitspec+where+plntname=%27WASP-39+b%27+and+centralwavelng+between+3.9+and+4.7+order+by+centralwavelng&format=json) from the NASA Exoplanet Archive, accessed 2026-12-14. Select the 120 rows with instrument "Near Infrared Spectrograph (NIRSpec) - G395H" from [Alderson et al.](https://arxiv.org/abs/2211.10488). Keep centralwavelng and bandwidth in micrometres, plntransdep and plntransdeperr1 in percent. wasp39.json stores these columns. Use the median transit depth in [4.25,4.35) µm minus the mean of the median depths in [4.05,4.15) and [4.50,4.60) µm. Convert percent to parts per million by multiplying by 10,000. The reference contrast is 921.85 ppm. This comparison does not propagate uncertainties, fit atmospheric models or provide a statistical significance. See [NASA’s account of the known CO₂ feature](https://science.nasa.gov/asset/webb/exoplanet-wasp-39-b-nirspec-transmission-spectrum/). A molecular feature alone cannot diagnose biology.
 
 ## Afterglow

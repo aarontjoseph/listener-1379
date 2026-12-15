@@ -500,6 +500,46 @@ test(
       },
     )
     await t.test(
+      "mobile Atmosphere checks three widths and exports public measurements only",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText(/Weighted contrast · 965 ± 66 ppm/).waitFor()
+        await p.getByText("60 nm", { exact: true }).click()
+        await p.getByText(/880–938 ppm/).waitFor()
+        await p.getByText("140 nm", { exact: true }).click()
+        await p.getByText(/Weighted contrast · 957 ± 56 ppm/).waitFor()
+        await p.getByText("Check the calculation", { exact: true }).click()
+        await p.getByText(/921.85 ppm/).waitFor()
+        assert.ok(
+          await p
+            .locator(".console")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+        )
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download spectrum and checks").click()
+        const file = await saved
+        const report = JSON.parse(readFileSync(await file.path(), "utf8"))
+        assert.equal(report.method, "wasp39-contrast-1")
+        assert.equal(report.samples.length, 120)
+        assert.deepEqual(
+          report.checks.map((c) => c.omissions.length),
+          [27, 45, 63],
+        )
+        assert.doesNotMatch(
+          JSON.stringify(report),
+          /pilot|tokens|session|password|review/i,
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "Eclipse checks fixed phases across three sectors and exports only photometry",
       async () => {
         const p = await page(390, 844)

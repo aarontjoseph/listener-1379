@@ -173,6 +173,7 @@ test("local beta relay keeps discovery, credentials and private fields separate"
 })
 import {
   spectrum,
+  spectralChecks,
   color,
   trajectory,
   pulse,
@@ -180,6 +181,46 @@ import {
   coincidences,
 } from "./methods.ts"
 import wasp from "./wasp39.json" with { type: "json" }
+test("WASP-39 contrast propagates band errors and tests every single-sample omission", () => {
+  const rows = spectralChecks(wasp)
+  assert.deepEqual(
+    rows.map((r) => [
+      r.widthNm,
+      r.omissions.length,
+      ...[r.contrastPpm, r.errorPpm, r.minPpm, r.maxPpm].map(Math.round),
+    ]),
+    [
+      [60, 27, 913, 86, 880, 938],
+      [100, 45, 965, 66, 932, 1009],
+      [140, 63, 957, 56, 931, 986],
+    ],
+  )
+  for (const r of rows)
+    assert.equal(
+      new Set(r.omissions.map((o) => o.omittedUm)).size,
+      r.omissions.length,
+    )
+  const ramp = wasp.map((p) => ({
+    ...p,
+    plntransdep: 1 + p.centralwavelng / 4,
+  }))
+  for (const r of spectralChecks(ramp))
+    assert.ok(r.omissions.every((o) => Math.abs(o.contrastPpm) < 1e-8))
+  const doubled = spectralChecks(
+    wasp.map((p) => ({ ...p, plntransdeperr1: 2 * p.plntransdeperr1 })),
+  )
+  for (const [i, r] of rows.entries()) {
+    assert.equal(doubled[i].contrastPpm, r.contrastPpm)
+    assert.equal(doubled[i].errorPpm, 2 * r.errorPpm)
+  }
+  assert.throws(() => spectralChecks(wasp.slice(0, 10)), /two samples/)
+  assert.throws(
+    () =>
+      spectralChecks([{ ...wasp[0], plntransdeperr1: 0 }, ...wasp.slice(1)]),
+    /uncertainty/,
+  )
+  assert.throws(() => spectralChecks([...wasp].reverse()), /wavelength/)
+})
 test("research lab benchmarks and negative controls", () => {
   assert.equal(wasp.length, 120)
   assert.equal(Math.round(spectrum(wasp).difference), 922)

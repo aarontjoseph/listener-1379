@@ -22,6 +22,81 @@ export function spectrum(data: Band[]) {
     center = band(4.25, 4.35)
   return { left, right, center, difference: center - (left + right) / 2 }
 }
+// Widths and centers are expressed in nm to keep the interval edges exact.
+export function spectralChecks(data: Band[]) {
+  if (
+    data.some(
+      (p, i) =>
+        !Number.isFinite(p.centralwavelng) ||
+        (i > 0 && p.centralwavelng <= data[i - 1].centralwavelng) ||
+        !Number.isFinite(p.plntransdep) ||
+        !Number.isFinite(p.plntransdeperr1) ||
+        p.plntransdeperr1 <= 0,
+    )
+  )
+    throw Error("Invalid wavelength, depth or uncertainty")
+  function weighted(points: Band[]) {
+    let weight = 0,
+      depth = 0,
+      wavelength = 0
+    for (const p of points) {
+      const w = 1 / (p.plntransdeperr1 * 10000) ** 2
+      weight += w
+      depth += w * p.plntransdep * 10000
+      wavelength += w * p.centralwavelng
+    }
+    return {
+      depthPpm: depth / weight,
+      wavelengthUm: wavelength / weight,
+      errorPpm: 1 / Math.sqrt(weight),
+    }
+  }
+  function contrast(groups: Band[][]) {
+    const [left, feature, right] = groups.map(weighted)
+    const t =
+      (feature.wavelengthUm - left.wavelengthUm) /
+      (right.wavelengthUm - left.wavelengthUm)
+    const baseline = (1 - t) * left.depthPpm + t * right.depthPpm
+    return {
+      contrastPpm: feature.depthPpm - baseline,
+      errorPpm: Math.hypot(
+        feature.errorPpm,
+        (1 - t) * left.errorPpm,
+        t * right.errorPpm,
+      ),
+    }
+  }
+  return [60, 100, 140].map((widthNm) => {
+    const bands = [4100, 4300, 4550].map((center) => {
+      const lowUm = (center - widthNm / 2) / 1000,
+        highUm = (center + widthNm / 2) / 1000
+      const points = data.filter(
+        (p) => p.centralwavelng >= lowUm && p.centralwavelng < highUm,
+      )
+      if (points.length < 2) throw Error("Need at least two samples per band")
+      return { lowUm, highUm, points }
+    })
+    const groups = bands.map((b) => b.points)
+    const omissions = groups.flat().map((p) => ({
+      omittedUm: p.centralwavelng,
+      contrastPpm: contrast(groups.map((g) => g.filter((q) => q !== p)))
+        .contrastPpm,
+    }))
+    const values = omissions.map((o) => o.contrastPpm)
+    return {
+      widthNm,
+      bands: bands.map(({ points, ...bounds }) => ({
+        ...bounds,
+        count: points.length,
+        ...weighted(points),
+      })),
+      ...contrast(groups),
+      omissions,
+      minPpm: Math.min(...values),
+      maxPpm: Math.max(...values),
+    }
+  })
+}
 export function color(w3: number, w4: number, u3: number, u4: number) {
   return {
     value: w3 - w4,
