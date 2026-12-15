@@ -51,6 +51,8 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     },
   })
   assert.match(output, /sign-in route passed/)
+  assert.match(output, /Two CPU probes validated separate radio windows/)
+  assert.equal(existsSync(join(root, "listener-worker.session")), false)
   assert.doesNotMatch(output, /authorize\?|state=|cookie|code_challenge/)
   assert.equal(existsSync(join(root, "hip.fil")), false)
   assert.equal(existsSync(join(root, "listener.sqlite")), false)

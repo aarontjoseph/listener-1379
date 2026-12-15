@@ -65,6 +65,13 @@ export function reserveSize(provider: string, prompt: string) {
     (provider === "ChatGPT" ? 2048 : 400)
   )
 }
+class LocalRejection extends Error {}
+export async function chatFailure(response: Response): Promise<never> {
+  const result = await response.json()
+  if (result.notSent === true && [400, 401, 409].includes(response.status))
+    throw new LocalRejection(result.error)
+  throw Error(result.error || "ChatGPT review unavailable.")
+}
 export async function withAllocation<T extends { tokens?: number }>(
   approval: Approval,
   prompt: string,
@@ -91,7 +98,15 @@ export async function withAllocation<T extends { tokens?: number }>(
       key,
       JSON.stringify({ ...record, held: record.held + reserve }),
     )
-    const result = await send()
+    let result: T
+    try {
+      result = await send()
+    } catch (error) {
+      // Only a definite loopback refusal before dispatch can undo this hold.
+      if (provider === "ChatGPT" && error instanceof LocalRejection)
+        localStorage.setItem(key, JSON.stringify(record))
+      throw error
+    }
     if (Number.isSafeInteger(result.tokens) && Number(result.tokens) > 0)
       localStorage.setItem(
         key,

@@ -78,6 +78,10 @@ Download `/campaigns.json` to map a window to a stable key, target, frequency ba
 
 ## Volunteer CPU worker
 
+The portable ZIP includes the CPU worker. Run `node listener.mjs --check` to validate two separate archived windows in parallel using a temporary in-memory server. This also tests the local sign-in cookie exchange. The check leaves no pilot session or persistent scores and never posts to the public beta.
+
+For ongoing local work, start `node listener.mjs` and run `node worker.mjs` from another terminal in the extracted Listener folder. The default is one local window. Keep the worker session file private. The worker pilot is separate from your browser pilot. Set a different `WORKER_SESSION` filename when changing networks.
+
 Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.
 
 - WINDOWS sets a bounded run of 1 to 400 windows. PROBES sets 1–3 concurrent assignments under the same pilot, with a one-second pause between batches. With multiple probes, each active window gets a Node worker thread for checksum verification and numerical analysis. Only the coordinator handles the pilot session. TEAM_CODE assigns future work to a public group. Use a separate private session path for each independent volunteer machine. Do not multiply identities to claim verification credit.
@@ -167,6 +171,8 @@ Open the loopback URL on this computer, select AI setup and Continue with ChatGP
 Sign-in has been tested locally with signed test credentials and a simulated browser denial. A real account must still approve a live session and run a review to confirm eligibility. The callback is http://127.0.0.1:5190/auth/callback by default. Only same-machine IPv4 loopback requests are supported. The SQLite database retains the installation ID, registration ID, issued client ID and hashed subject. The access token stays in server memory until disconnect, expiry or restart, for at most one hour. Refresh and ID tokens are discarded. Reconnect to renew. Disconnect ends local access. Manage any remaining authorization through ChatGPT settings. The local flow is disabled on remote deployments.
 
 ## Model reviews
+
+The local app checks that the browser returned its sign-in cookie before opening ChatGPT. If that check fails, allow cookies for 127.0.0.1 and retry from a single tab. AI setup shows the local session expiry time. When the session expires, sign in and enable reviews again. A review rejected locally before the request leaves your computer releases its token reserve. Interrupted requests and provider failures keep the reserve because usage may be unknown.
 
 In AI setup, **Review completed radio work** lets you revisit your validated radio windows that have no private AI review on this device. Choose a maximum count (one by default) and click **Review saved windows**. Flagged windows come first, then the newest. Listener rechecks the archive and reproduces the measurement before each request. It sends public target and measurement details and keeps your pilot name and private log text out of the prompt. Reviews preserve the original log entries and award no extra points.
 

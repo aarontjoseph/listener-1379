@@ -87,6 +87,58 @@ test(
       },
     )
     await t.test(
+      "blocked sign-in cookie stops navigation before authorization",
+      async () => {
+        const p = await page(1440, 900)
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        await p.route("**/api/chat/start", async (r) => {
+          const response = await r.fetch()
+          await r.fulfill({ json: await response.json() })
+        })
+        await p.route("**/api/chat/ready", async (r) => {
+          await p.context().clearCookies()
+          await r.continue()
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/Sign-in cookie missing/).waitFor()
+        assert.equal(new URL(p.url()).origin, origin)
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
+      "session expiry disarms reviews and offers reconnection",
+      async () => {
+        const p = await page(1440, 900)
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({
+            json: {
+              connected: true,
+              models: ["mock-model"],
+              connectionId: "short",
+              expiresAt: Date.now() + 2500,
+            },
+          }),
+        )
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/Local session until/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByText(/AI · .*tokens/).click()
+        await p.getByText(/session expired/).waitFor()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "AI defaults off, autonomous scans need separate consent and stop cleanly",
       async () => {
         const p = await page(1440, 900)

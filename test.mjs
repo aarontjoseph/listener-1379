@@ -921,6 +921,12 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     return output
   }
   auth = new URL((await call("/api/chat/start")).url).searchParams
+  const start = { state: auth.get("state") }
+  const binding = cookies.authorize
+  delete cookies.authorize
+  assert.match((await call("/api/chat/ready", start)).error, /cookie missing/)
+  cookies.authorize = binding
+  assert.deepEqual(await call("/api/chat/ready", start), { ready: true })
   assert.equal(auth.get("client_id"), "dynamic_agent_client")
   assert.match(await call("/auth/callback?state=bad&code=test"), /expired/)
   assert.equal(exchanges, 0)
@@ -929,6 +935,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     auth.get("state") +
     "&code=test&client_id=oaiapp_test"
   assert.match(await call(callback), /connected/)
+  assert.match((await call("/api/chat/ready", start)).error, /expired/)
+  assert.ok((await call("/api/chat/status")).expiresAt > Date.now())
   assert.match(await call(callback), /expired/)
   assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
   const { connectionId } = await call("/api/chat/status")
@@ -976,6 +984,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   )
   assert.equal(cookies.discovery, "discovery=")
   cookies.discovery = oldSession
+  assert.equal((await call("/api/chat/review", { connectionId })).notSent, true)
   assert.equal((await call("/api/chat/status")).connected, false)
   await call("/api/chat/disconnect")
   assert.equal((await call("/api/chat/status")).connected, false)
@@ -1260,6 +1269,7 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     preference,
     preferenceKey,
     withAllocation,
+    chatFailure,
     reserveSize,
   } = await import("./allocation.ts")
   const storage = new Map()
@@ -1312,6 +1322,18 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     }),
   )
   assert.equal(ledger(provider).held, reserve)
+  for (const status of [400, 401, 409]) {
+    await assert.rejects(
+      send(() =>
+        chatFailure(
+          Response.json({ error: "Local refusal", notSent: true }, { status }),
+        ),
+      ),
+      /Local refusal/,
+    )
+    assert.equal(ledger(provider).held, reserve)
+    assert.equal(ledger(provider).used, 400)
+  }
   await send(async () => ({}))
   assert.equal(ledger(provider).held, reserve * 2)
   await assert.rejects(send(review), /reserve/)

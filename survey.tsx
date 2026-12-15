@@ -154,6 +154,7 @@ import {
   dayKey,
   preference,
   withAllocation,
+  chatFailure,
   type Approval,
 } from "./allocation"
 type Report = {
@@ -197,6 +198,7 @@ type Config = {
   key: string
   model: string
   connectionId?: string
+  expiresAt?: number
 }
 import { loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
@@ -251,8 +253,8 @@ async function interpret(
             connectionId: config.connectionId,
           }),
         })
+        if (!response.ok) return chatFailure(response)
         const result = await response.json()
-        if (!response.ok) throw Error(result.error)
         return {
           ...report,
           ai: result.ai,
@@ -952,7 +954,11 @@ export function Survey({
     notify("")
     wait(true)
     try {
-      const { url } = await api("chat/start", { newAccount })
+      const { url, checkCookie } = await api("chat/start", { newAccount })
+      if (checkCookie)
+        await api("chat/ready", {
+          state: new URL(url).searchParams.get("state"),
+        })
       location.assign(url)
     } catch (e) {
       notify(String(e))
@@ -1019,6 +1025,7 @@ export function Survey({
             a.configure({
               ...defaults,
               connectionId: data.connectionId,
+              expiresAt: data.expiresAt,
               model: data.models.includes(c.model) ? c.model : data.models[0],
             })
           else a.configure(defaults)
@@ -1039,6 +1046,19 @@ export function Survey({
       }
     }
   }, [mode, c.provider, retry])
+  useEffect(() => {
+    if (c.provider !== "ChatGPT" || !c.expiresAt) return
+    const timer = setTimeout(
+      () => {
+        a.stopAI()
+        a.configure(defaults)
+        setModels([])
+        notify("ChatGPT session expired. Sign in again to enable reviews.")
+      },
+      Math.max(0, c.expiresAt - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [c.provider, c.connectionId, c.expiresAt])
   const available = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
@@ -1298,7 +1318,11 @@ export function Survey({
             loopback &&
             (models.length ? (
               <>
-                <p className="completeKey">ChatGPT connected · Local session</p>
+                <p className="completeKey">
+                  ChatGPT connected · Local session
+                  {c.expiresAt &&
+                    " until " + new Date(c.expiresAt).toLocaleTimeString()}
+                </p>
                 <button onClick={disconnect}>Disconnect ChatGPT</button>
               </>
             ) : (

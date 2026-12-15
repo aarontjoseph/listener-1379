@@ -214,7 +214,24 @@ export function connection(db, request = fetch, jwks = keys) {
         code_challenge_method: "S256",
         code_challenge: digest(flow.verifier),
       })
-      return send({ url: issuer + "/api/accounts/authorize?" + params })
+      return send({
+        url: issuer + "/api/accounts/authorize?" + params,
+        checkCookie: true,
+      })
+    }
+    if (path === "/api/chat/ready") {
+      const flow = pending.get(body.state)
+      if (!flow || flow.expires <= Date.now())
+        return send({ error: "Sign-in expired. Start again." }, 400)
+      if (flow.bind !== cookie("authorize"))
+        return send(
+          {
+            error:
+              "Sign-in cookie missing or replaced. Allow cookies for 127.0.0.1 and start again in one tab.",
+          },
+          400,
+        )
+      return send({ ready: true })
     }
     if (path === "/api/chat/disconnect") {
       sessions.delete(session)
@@ -228,7 +245,10 @@ export function connection(db, request = fetch, jwks = keys) {
       return send(
         path === "/api/chat/status"
           ? { connected: false }
-          : { error: "Sign in with ChatGPT again." },
+          : {
+              error: "ChatGPT session expired. Reconnect from AI setup.",
+              notSent: true,
+            },
         path === "/api/chat/status" ? 200 : 401,
       )
     const headers = {
@@ -278,6 +298,7 @@ export function connection(db, request = fetch, jwks = keys) {
         }
         return send({
           connected: true,
+          expiresAt: active.expires,
           connectionId: active.connectionId,
           models: active.models,
           labels: active.labels,
@@ -291,6 +312,7 @@ export function connection(db, request = fetch, jwks = keys) {
           {
             error:
               "ChatGPT connection changed. Reopen AI setup and enable reviews again.",
+            notSent: true,
           },
           409,
         )
@@ -301,7 +323,10 @@ export function connection(db, request = fetch, jwks = keys) {
         !body.input.length ||
         body.input.length > 6000
       )
-        return send({ error: "Check the model and review data." }, 400)
+        return send(
+          { error: "Check the model and review data.", notSent: true },
+          400,
+        )
       const response = await request(resource + "/responses", {
         method: "POST",
         headers,

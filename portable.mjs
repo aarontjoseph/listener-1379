@@ -10,6 +10,7 @@ function add(file, name = file) {
 }
 for (const file of `
 listener.mjs server.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs
+worker.mjs compute.mjs replay.mjs
 window-hashes.json cadences.json radio-stars.json LICENSE README.md METHODS.md
 dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html
 node_modules/jose/package.json node_modules/jose/LICENSE.md
@@ -55,6 +56,11 @@ Open http://127.0.0.1:5190/?setup=ai on this computer.
 To contribute radio results, use Network > Join public beta before enabling reviews.
 Only enable AI after checking your plan and daily token allowance.
 To check the installation without signing in, run node listener.mjs --check.
+This also verifies two radio windows in memory using parallel CPU workers.
+For local CPU research leave the local server running and open a second terminal
+in this directory. Run node worker.mjs to process one window. The worker uses
+a separate pilot. Keep listener-worker.session private. See README.md for
+bounded batches and explicit public participation.
 Keep listener.sqlite, its side files and your browser profile private.
 The first HIP 35136 power request retrieves a 72 MB telescope file.
 Source code is in dist/listener-source.tar.gz. See README.md for details.

@@ -38,7 +38,13 @@ import { stability } from "./science.mjs"
 import { useState, useEffect, useRef } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
-import { allocation, dayKey, preference, withAllocation } from "./allocation"
+import {
+  allocation,
+  dayKey,
+  preference,
+  withAllocation,
+  chatFailure,
+} from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
 import { X, ArrowRight, Radio, ShieldCheck } from "lucide-react"
 import "./expedition.css"
@@ -432,10 +438,7 @@ function Review({
               }),
             })
         if (!response.ok) {
-          if (chat && response.status === 409)
-            throw Error(
-              "ChatGPT connection changed. Reopen the evidence panel before reviewing.",
-            )
+          if (chat) return chatFailure(response)
           throw Error("Provider returned " + response.status)
         }
         const raw = await response.json()
