@@ -137,6 +137,29 @@ export function timeSeries(data: Float32Array) {
   }
   return means
 }
+// Retest only original crossings, recomputing the baseline and MAD each time.
+export function pulseOmissions(data: Float32Array) {
+  const means = timeSeries(data)
+  const hits = pulse(means).hits.map((sample) => ({
+    sample,
+    below: [] as number[],
+    flat: [] as number[],
+  }))
+  if (!hits.length) return hits
+  for (let block = 0; block < 8; block++) {
+    const reduced = means.map((mean, t) => {
+      let removed = 0
+      for (let c = 0; c < 32; c++) removed += data[t * 256 + block * 32 + c]
+      return (mean * 256 - removed) / 224
+    })
+    const check = pulse(reduced)
+    for (const row of hits) {
+      if (check.flat) row.flat.push(block + 1)
+      else if (!check.hits.includes(row.sample)) row.below.push(block + 1)
+    }
+  }
+  return hits
+}
 export function simultaneousPulses(series: { id: number; values: number[] }[]) {
   if (!series.length) throw Error("No windows selected")
   const bySample = new Map<number, number[]>()

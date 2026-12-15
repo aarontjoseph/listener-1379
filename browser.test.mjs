@@ -658,6 +658,9 @@ test(
         await p.getByText("Sample 75 · windows 209, 210, 211, 212").waitFor()
         await p.getByLabel("Inspect pulse window").selectOption("2")
         await p.getByText(/3 threshold crossings/).waitFor()
+        await p.getByText("Does one frequency block drive the peak?").click()
+        await p.getByText(/Sample 75 · 8 of 8 omissions/).waitFor()
+        await p.getByText(/Sample 53 · 5 of 8 omissions/).waitFor()
         const saved = p.waitForEvent("download")
         await download.click()
         const file = await saved
@@ -670,6 +673,8 @@ test(
           ),
         )
         assert.deepEqual(report.windows[2].hits, [53, 75, 254])
+        assert.equal(report.omissionMethod, "pulse-omission-1")
+        assert.deepEqual(report.windows[0].omissions[0].below, [2, 8])
         assert.doesNotMatch(
           JSON.stringify(report),
           /pilot|tokens|session|password|review/i,

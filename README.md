@@ -71,6 +71,17 @@ Collect the four `onset-1-*-of-4.json` files in one directory named `results`, t
 
 This is an unscored, offline calibration exercise for a trusted research group. It needs no pilot sessions, AI accounts or keys. It neither provisions machines nor sends results to the public network. Use the volunteer worker below for credited radio analysis.
 
+## Distribute Lighthouse pulse checks
+
+Use the portable ZIP or the source checkout with Node 24. In a private writable folder run the following commands, assigning the first two to different machines if available. Each machine needs the same verified HIP 35136 recording. The first run downloads about 72 MB if the file is absent.
+
+```sh
+node timing-cluster.mjs pulse-run 1 2 results
+node timing-cluster.mjs pulse-run 2 2 results
+```
+
+Collect just the two `pulse-omission-1-*-of-2.json` files in one results folder. Run `node timing-cluster.mjs pulse-merge 2 results` to verify the combined digest and find simultaneous crossings across machines. This local experiment awards no points. See [Lighthouse](METHODS.md#lighthouse) for the thresholds and limitations.
+
 ## Choose a radio campaign
 
 In the star cloud select Radio, Verify or Verify + radio, choose a campaign and start Auto scan. All radio data is the default. Radio requests new work, Verify repeats eligible flagged windows and Verify + radio starts with repeats. The filter applies to automatic work only. Selecting an individual star still targets that star. Automatic AI reviews require separate consent.

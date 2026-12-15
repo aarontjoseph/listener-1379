@@ -10,6 +10,7 @@ import {
   spectralChecks,
   timeSeries,
   simultaneousPulses,
+  pulseOmissions,
   gpuAgrees,
   pulse,
   coincidences,
@@ -345,7 +346,12 @@ function PulsePlot({ values }: { values: number[] }) {
     </>
   )
 }
-type PulseWindow = { id: number; values: number[]; gpuVerified: boolean }
+type PulseWindow = {
+  id: number
+  values: number[]
+  gpuVerified: boolean
+  omissions: ReturnType<typeof pulseOmissions>
+}
 function PulseSweep({ windows }: { windows: PulseWindow[] }) {
   const [index, setIndex] = useState(0)
   const result = useMemo(() => simultaneousPulses(windows), [windows])
@@ -353,6 +359,9 @@ function PulseSweep({ windows }: { windows: PulseWindow[] }) {
   function download() {
     const data = {
       method: "lighthouse-1",
+      omissionMethod: "pulse-omission-1",
+      omissionUnits:
+        "Blocks 1 to 8 each contain 32 consecutive channels in stored order. Below lists omissions losing the crossing. Flat lists unassessable omissions.",
       source,
       sourceSha256: sha,
       units:
@@ -368,6 +377,7 @@ function PulseSweep({ windows }: { windows: PulseWindow[] }) {
         sha256: identity(windows[i].id).windowSha256,
         gpuVerified: windows[i].gpuVerified,
         means: windows[i].values,
+        omissions: windows[i].omissions,
       })),
     }
     const a = document.createElement("a")
@@ -423,6 +433,34 @@ function PulseSweep({ windows }: { windows: PulseWindow[] }) {
         Window #{selected.id + 1} · {band(selected.id)}
       </p>
       <PulsePlot values={selected.values} />
+      {selected.omissions.length > 0 && (
+        <details>
+          <summary>Does one frequency block drive the peak?</summary>
+          <p>
+            We remove each of eight 32-channel blocks in turn and recompute the
+            threshold across all 273 samples. Block numbers follow the recording
+            order.
+          </p>
+          {selected.omissions.map(({ sample, below, flat }) => (
+            <p key={sample}>
+              Sample {sample} · {8 - below.length - flat.length} of 8 omissions
+              retained the crossing.
+              {below.length > 0 &&
+                " Below threshold without block " +
+                  below.join(", ") +
+                  " (one at a time)."}
+              {flat.length > 0 &&
+                " Insufficient variation without block " +
+                  flat.join(", ") +
+                  "."}
+            </p>
+          ))}
+          <p>
+            This measures sensitivity to channel selection. The tests reuse data
+            and cannot identify the source.
+          </p>
+        </details>
+      )}
       <button onClick={download}>Download pulse measurements</button>
     </>
   )
@@ -485,7 +523,7 @@ function Search({ mode }: { mode: string }) {
         ctl.signal.throwIfAborted()
         const gpuVerified = gpuAgrees(values, output)
         if (!gpuVerified) tryGpu = false
-        batch.push({ id, values, gpuVerified })
+        batch.push({ id, values, gpuVerified, omissions: pulseOmissions(data) })
       }
       setSweep(batch)
       report(

@@ -6,6 +6,7 @@
 !*.css
 !*.json
 onset-1-*-of-*.json
+pulse-omission-1-*-of-*.json
 !index.html
 !public/
 !public/**

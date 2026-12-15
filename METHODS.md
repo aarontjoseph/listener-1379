@@ -89,6 +89,10 @@ These 563,592 trials reuse overlapping samples from one recording. They measure 
 
 ## Lighthouse
 
+The `pulse-omission-1` check partitions each window into eight blocks of 32 consecutive channels, numbered 1–8 in stored order. Drop one block at a time across the entire recording. Recompute the 224-channel mean, median, scaled median absolute deviation and crossing list. For each original crossing record which omissions put it below threshold and which left zero variation. An omission with zero variation cannot count as a retained crossing.
+
+At sample 75, windows 210 and 211 retain the crossing under all eight omissions. Window 209 falls below threshold without block 2 or 8. Window 212 falls below without block 1, 6 or 8. Across the full recording, only samples 74 and 75 retain crossings in at least two windows under every individual omission. This is a sensitivity check selected after observing these data. The omissions overlap, and the test cannot establish statistical significance or source identity.
+
 The `lighthouse-1` comparison processes up to 16 consecutive frequency windows locally. It checks each input SHA-256 before computing row means. A shared sample is a zero-based integration index that crosses threshold in two or more distinct windows. Adjacent samples remain separate. The JSON export includes the source and window hashes, CPU means, scores, all flagged rows and GPU verification status. Stopping discards the incomplete batch.
 
 In a full pass over the 256 windows, 13 time samples cross threshold somewhere. Five have crossings in multiple windows. Samples 50, 74, 75, 271 and 272 appear in 2, 3, 4, 2 and 2 windows respectively. The selectable example deliberately includes sample 75 in windows 209–212. These measurements share a recording and can share correlated noise. They provide no independent confirmation of signal origin.

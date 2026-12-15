@@ -175,6 +175,7 @@ import {
   spectrum,
   spectralChecks,
   simultaneousPulses,
+  pulseOmissions,
   gpuAgrees,
   color,
   trajectory,
@@ -439,7 +440,12 @@ import { calibrate, simulate, summarize } from "./calibration.mjs"
 import { crossings } from "./science.mjs"
 import { intervals } from "./interval.mjs"
 import { timing, plantedBright } from "./calibration.mjs"
-import { assignments, runShard, merge } from "./timing-cluster.mjs"
+import {
+  assignments,
+  runShard,
+  merge,
+  pulseVersion,
+} from "./timing-cluster.mjs"
 import {
   mkdtempSync,
   readFileSync,
@@ -469,6 +475,45 @@ test("all start positions match direct float32 injection and full interval scans
   assert.equal(direct, "0".repeat(130) + "1".repeat(8))
   assert.equal(plantedBright(1, 1, 2, 25), 0)
   assert.equal(plantedBright(1, 1, 1, 25), 1)
+})
+test("pulse omission screen distinguishes a planted narrow peak and a broad pulse", () => {
+  const data = new Float32Array(256 * 273)
+  for (let i = 0; i < 273; i++)
+    data.fill(1 + (i % 3) * 0.01, i * 256, (i + 1) * 256)
+  data[20 * 256 + 65] = 100
+  data.fill(2, 90 * 256, 91 * 256)
+  const before = data.slice()
+  assert.deepEqual(pulseOmissions(data), [
+    { sample: 20, below: [3], flat: [] },
+    { sample: 90, below: [], flat: [] },
+  ])
+  assert.deepEqual(data, before)
+  assert.deepEqual(pulseOmissions(new Float32Array(273 * 256)), [])
+})
+test("distributed pulse checks restore cross-machine coincidences and reject altered files", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-pulse-"))
+  const files = []
+  t.after(() => {
+    for (const file of files) unlinkSync(file)
+    rmdirSync(dir)
+  })
+  for (const rank of [2, 3, 1])
+    files.push((await runShard(dir, rank, 3, pulseVersion)).file)
+  const result = merge(dir, 3, pulseVersion)
+  assert.deepEqual(result.summary.robustShared, [74, 75])
+  assert.deepEqual(
+    result.summary.shared.find((e) => e.sample === 75),
+    { sample: 75, windows: [209, 210, 211, 212], survivedAll: [210, 211] },
+  )
+  assert.throws(() => merge(dir, 3), /ENOENT/)
+  await assert.rejects(runShard(dir, 2, 3, pulseVersion), /EEXIST/)
+  const part = JSON.parse(readFileSync(files[0], "utf8"))
+  part.reports.find((r) => r.hits.length).hits = []
+  part.sha256 = createHash("sha256")
+    .update(JSON.stringify(part.reports))
+    .digest("hex")
+  writeFileSync(files[0], JSON.stringify(part))
+  assert.throws(() => merge(dir, 3, pulseVersion), /published reference/)
 })
 test("cluster partitions every window once and rejects missing, misplaced and changed outputs", async (t) => {
   for (const size of [1, 3, 8, 256]) {
