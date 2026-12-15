@@ -64,7 +64,30 @@ function project(data, version, now) {
     expires: active.reduce((end, r) => Math.min(end, r.expires), Infinity),
   }
 }
-async function readState(store, request, headers, key, cache) {
+// Join only before a read starts. A poll arriving after a completed write
+// must never attach to an earlier, still in-flight storage request.
+const readGroups = new WeakMap()
+const latestRead = new WeakMap()
+function snapshotForPoll(store, cache) {
+  if (!cache) return loadView(store)
+  let group = readGroups.get(cache)
+  if (!group) {
+    const pending = {
+      count: 0,
+      promise: wait(4).then(() => {
+        if (readGroups.get(cache) === pending) readGroups.delete(cache)
+        return loadView(store, cache)
+      }),
+    }
+    group = pending
+    readGroups.set(cache, group)
+  }
+  if (++group.count === 64) readGroups.delete(cache)
+  return group.promise
+}
+async function loadView(store, cache) {
+  const marker = {}
+  if (cache) latestRead.set(cache, marker)
   const options = { type: "json", consistency: "strong" }
   let view = cache?.view
   if (!view?.version || view.expires <= Date.now()) view = null
@@ -92,8 +115,13 @@ async function readState(store, request, headers, key, cache) {
       saved?.etag,
       Date.now(),
     )
-    if (cache) cache.view = view
+    if (cache && latestRead.get(cache) === marker) cache.view = view
   }
+  return view
+}
+async function readState(store, request, headers, key, cache) {
+  let view = await snapshotForPoll(store, cache)
+  if (view.expires <= Date.now()) view = await loadView(store, cache)
   const session = view.sessions.get(key)
   const account =
     session?.expires > Date.now()
@@ -106,7 +134,10 @@ async function readState(store, request, headers, key, cache) {
   const etag =
     '"' + digest(identity + view.digest + (incremental ? "-compact" : "")) + '"'
   headers.set("ETag", etag)
-  if (request.headers.get("if-none-match") === etag)
+  if (
+    request.headers.get("if-none-match") === etag &&
+    (!incremental || cursor === view.cursor)
+  )
     return new Response(null, { status: 304, headers })
   headers.set("Content-Type", "application/json")
   if (incremental) {

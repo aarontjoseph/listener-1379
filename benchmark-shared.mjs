@@ -1,6 +1,7 @@
 // In-process only. No network I/O, user accounts, paid calls or production writes.
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
+import { setTimeout as delay } from "node:timers/promises"
 import { shared } from "./shared.mjs"
 import refs from "./.generated/references.json" with { type: "json" }
 
@@ -64,6 +65,7 @@ const tags = []
 async function bench(label, count, view, repeat) {
   const start = performance.now()
   const before = transfers
+  const initialReads = reads
   const times = []
   let bytes = 0
   await Promise.all(
@@ -101,6 +103,7 @@ async function bench(label, count, view, repeat) {
   console.log({
     label,
     requests: count,
+    storeReads: reads - initialReads,
     bodyTransfers: transfers - before,
     responseBytes: bytes,
     elapsedMs: Math.round(ms),
@@ -119,13 +122,45 @@ await bench("first per pilot", participants, cache, false)
 await bench("unchanged, no projection reuse", 100, undefined, true)
 await bench("unchanged, conditional reads", participants, cache, true)
 assert.equal(transfers, 101)
-assert.equal(reads, 101 + 2 * participants)
+assert.equal(reads, 101 + 2 * Math.ceil(participants / concurrency))
 const prefix = await (await poll(0, "", cache, "start")).json()
 const full = await (await poll(0, "", cache)).text()
 const delta = await (await poll(0, "", cache, prefix.cursor)).text()
 const appended = await (
   await poll(0, "", cache, [...cache.view.prefixes.keys()].at(-2))
 ).text()
+if (process.argv.includes("--staggered")) {
+  // One visible-tab polling interval. Spread requests over four independent
+  // warm instances instead of issuing each group on the same event loop turn.
+  const instances = Array.from({ length: 4 }, () => ({}))
+  await Promise.all(
+    instances.map(async (view, i) => {
+      const res = await poll(i, "", view, "start")
+      assert.equal((await res.json()).cursor, prefix.cursor)
+    }),
+  )
+  const start = performance.now(),
+    before = reads,
+    initial = transfers
+  await Promise.all(
+    Array.from({ length: participants }, async (_, i) => {
+      await delay(
+        Math.max(0, (18000 * i) / participants - (performance.now() - start)),
+      )
+      const response = await poll(i, tags[i], instances[i % instances.length])
+      assert.equal(response.status, 304)
+    }),
+  )
+  assert.equal(transfers, initial)
+  console.log({
+    label: "unchanged, staggered over 18 seconds",
+    requests: participants,
+    instances: instances.length,
+    storeReads: reads - before,
+    bodyTransfers: transfers - initial,
+    elapsedMs: Math.round(performance.now() - start),
+  })
+}
 assert.equal(JSON.parse(appended).runs.length, 1)
 assert.equal(JSON.parse(delta).runs.length, 0)
 console.log({

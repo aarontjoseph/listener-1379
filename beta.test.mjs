@@ -188,6 +188,134 @@ test("conditional network reads isolate pilots, recheck session and lease expiry
   assert.equal((await poll(updated.headers.get("etag"))).status, 304)
 })
 
+test("poll batches isolate sessions, cursors and deployment stores, and recover after read failures", async () => {
+  const secret = "7".repeat(48)
+  const data = {
+    pilots: [{ name: "TestPilot", team: "Blue", hash: "do-not-serialize" }],
+    sessions: [
+      {
+        player: "TestPilot",
+        token: createHash("sha256").update(secret).digest("hex"),
+        expires: Date.now() + 60000,
+      },
+    ],
+    runs: [{ id: 0, player: "TestPilot", points: 10 }],
+    active: [],
+    reviews: [],
+  }
+  let reads = 0,
+    fail = false
+  const cache = {}
+  const store = {
+    async getWithMetadata(_, opts) {
+      reads++
+      assert.equal(opts.consistency, "strong")
+      if (fail) throw Error("Unavailable")
+      return {
+        etag: "1",
+        data: opts.etag === "1" ? null : structuredClone(data),
+      }
+    },
+  }
+  const poll = (headers = {}, snapshot = cache, source = store) =>
+    shared(
+      source,
+      new Request("https://listener.test/api/state", { headers }),
+      "state",
+      references,
+      "127.0.0.1",
+      snapshot,
+    )
+  const auth = { cookie: "__Host-listener=" + secret }
+  const [first, guest, other] = await Promise.all([
+    poll(auth),
+    poll({ "X-Listener-Runs": "start" }),
+    poll(
+      auth,
+      {},
+      {
+        async getWithMetadata() {
+          return {
+            etag: "1",
+            data: { ...data, pilots: [], sessions: [], runs: [] },
+          }
+        },
+      },
+    ),
+  ])
+  assert.equal(reads, 1)
+  const text = await first.text()
+  assert.equal(JSON.parse(text).team, "Blue")
+  assert.doesNotMatch(text, /do-not-serialize|sessions|token/)
+  const compact = await guest.json()
+  assert.equal(compact.player, "")
+  assert.equal(compact.leaderboard, undefined)
+  assert.equal((await other.json()).runs.length, 0)
+  const tag = guest.headers.get("etag")
+  const results = await Promise.all(
+    Array.from({ length: 65 }, (_, i) =>
+      poll({
+        "if-none-match": tag,
+        "x-listener-runs": i === 0 ? "start" : compact.cursor,
+        ...(i === 1 ? auth : {}),
+      }),
+    ),
+  )
+  assert.equal(reads, 3)
+  assert.deepEqual((await results[0].json()).runs, data.runs)
+  assert.equal((await results[1].json()).player, "TestPilot")
+  assert.ok(results.slice(2).every((r) => r.status === 304))
+  fail = true
+  const failed = await Promise.allSettled([poll(), poll(auth)])
+  assert.ok(failed.every((r) => r.status === "rejected"))
+  assert.equal(reads, 4)
+  fail = false
+  assert.equal((await poll()).status, 200)
+  assert.equal(reads, 5)
+})
+test("a later poll observes a new version while an older read is outstanding", async () => {
+  const cache = {}
+  const started = Promise.withResolvers(),
+    release = Promise.withResolvers()
+  let reads = 0
+  const store = {
+    async getWithMetadata() {
+      const version = String(++reads)
+      if (version === "1") {
+        started.resolve()
+        await release.promise
+      }
+      return {
+        etag: version,
+        data: {
+          runs: [],
+          pilots: [],
+          sessions: [],
+          reviews: [],
+          active: [{ id: Number(version), expires: Date.now() + 60000 }],
+        },
+      }
+    },
+  }
+  const poll = () =>
+    shared(
+      store,
+      new Request("https://listener.test/api/state"),
+      "state",
+      references,
+      "127.0.0.1",
+      cache,
+    )
+  const early = poll()
+  await started.promise
+  try {
+    assert.equal((await (await poll()).json()).active[0].id, 2)
+  } finally {
+    release.resolve()
+  }
+  assert.equal((await (await early).json()).active[0].id, 1)
+  assert.equal(cache.view.version, "2")
+})
 test("history cursors resume across cold starts and reset when a prior submission changes", async () => {
   const data = { pilots: [], sessions: [], reviews: [], active: [], runs: [] }
   let version = 0
