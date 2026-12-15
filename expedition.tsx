@@ -43,6 +43,7 @@ import {
   allocation,
   dayKey,
   preference,
+  reserveSize,
   withAllocation,
   chatFailure,
 } from "./allocation"
@@ -366,29 +367,62 @@ function Review({
   useEffect(() => () => controller.current?.abort(), [])
   const [models, setModels] = useState<string[]>([])
   const [connectionId, setConnectionId] = useState("")
+  const [retry, retryConnection] = useState(0)
+  const [checking, setChecking] = useState(false)
+  const [expiresAt, setExpiresAt] = useState<number>()
   const [labels, setLabels] = useState<Record<string, string>>({})
+  const input =
+    "host" in result
+      ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
+        JSON.stringify({ ...result, archiveChecks: radioContext(id) })
+      : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
+        JSON.stringify(result)
+  function clearConnection() {
+    setConnectionId("")
+    setModels([])
+    setExpiresAt(undefined)
+    modelSet("")
+  }
+  function clearReview() {
+    setReview(null)
+    reply("")
+    notify("")
+  }
   useEffect(() => {
     if (provider !== "ChatGPT") return
     let current = true
+    setChecking(true)
     api("chat/status", {})
       .then((status) => {
         if (current) {
           setConnectionId(status.connectionId || "")
+          setExpiresAt(status.expiresAt)
           setModels(status.models || [])
           setLabels(status.labels || {})
           modelSet(status.models?.[0] || "")
         }
       })
-      .catch((e) => reply(String(e)))
+      .catch((e) => {
+        if (current) reply(String(e))
+      })
+      .finally(() => {
+        if (current) setChecking(false)
+      })
     return () => {
       current = false
     }
-  }, [provider])
+  }, [provider, retry])
+  useEffect(() => {
+    if (!expiresAt || provider !== "ChatGPT") return
+    const timer = setTimeout(
+      clearConnection,
+      Math.max(0, expiresAt - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [expiresAt, provider])
   async function request() {
     wait(true)
-    reply("")
-    setReview(null)
-    notify("")
+    clearReview()
     const url =
       provider === "Ollama"
         ? "http://localhost:11434/v1"
@@ -398,12 +432,10 @@ function Review({
     controller.current = new AbortController()
     try {
       const chat = provider === "ChatGPT"
-      const input =
-        "host" in result
-          ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. " +
-            JSON.stringify({ ...result, archiveChecks: radioContext(id) })
-          : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with exactly one line: Control pointing, Instrument check, Repeat observation, No follow-up. " +
-            JSON.stringify(result)
+      if (chat && expiresAt && expiresAt <= Date.now()) {
+        clearConnection()
+        throw Error("Session expired. Connect ChatGPT again.")
+      }
       const signal = AbortSignal.any([
         controller.current.signal,
         AbortSignal.timeout(60000),
@@ -439,7 +471,11 @@ function Review({
               }),
             })
         if (!response.ok) {
-          if (chat) return chatFailure(response)
+          if (chat) {
+            if (response.status === 401 || response.status === 409)
+              clearConnection()
+            return chatFailure(response)
+          }
           throw Error("Provider returned " + response.status)
         }
         const raw = await response.json()
@@ -498,13 +534,14 @@ function Review({
         submission finishes or you close this view.
       </p>
       <select
+        aria-label="Evidence review provider"
+        disabled={busy}
         value={provider}
         onChange={(e) => {
           set(e.target.value)
-          setConnectionId("")
-          setModels([])
+          clearConnection()
+          clearReview()
           keySet("")
-          modelSet("")
         }}
       >
         {["ChatGPT", "Ollama", "OpenAI", "OpenRouter"]
@@ -515,21 +552,49 @@ function Review({
       </select>
       {provider === "ChatGPT" ? (
         models.length ? (
-          <select value={model} onChange={(e) => modelSet(e.target.value)}>
+          <select
+            aria-label="Evidence review model"
+            disabled={busy}
+            value={model}
+            onChange={(e) => {
+              clearReview()
+              modelSet(e.target.value)
+            }}
+          >
             {models.map((id) => (
               <option key={id} value={id}>
                 {labels[id] || id}
               </option>
             ))}
           </select>
+        ) : checking ? (
+          <p>Checking local session…</p>
         ) : (
-          <p>Connect ChatGPT in AI setup on the star cloud first.</p>
+          <>
+            <p>
+              Connect ChatGPT in AI setup on the star cloud. If you signed in
+              from another tab, check again here.
+            </p>
+            <button
+              disabled={busy}
+              onClick={() => {
+                clearReview()
+                retryConnection((n) => n + 1)
+              }}
+            >
+              Check ChatGPT connection
+            </button>
+          </>
         )
       ) : (
         <input
           placeholder="Model ID"
+          disabled={busy}
           value={model}
-          onChange={(e) => modelSet(e.target.value)}
+          onChange={(e) => {
+            clearReview()
+            modelSet(e.target.value)
+          }}
         />
       )}
       {provider !== "Ollama" && provider !== "ChatGPT" && (
@@ -537,6 +602,7 @@ function Review({
           autoComplete="off"
           type="password"
           placeholder="Provider API key"
+          disabled={busy}
           value={key}
           onChange={(e) => keySet(e.target.value)}
         />
@@ -544,31 +610,42 @@ function Review({
       <p>
         {provider === "ChatGPT"
           ? "One review uses your ChatGPT plan allowance or credits. Output length varies."
-          : "One request, about 200 input tokens and up to 400 output tokens."}{" "}
+          : "One request with up to 400 output tokens."}{" "}
         {provider === "ChatGPT"
           ? ""
           : provider === "Ollama"
             ? "Requires a running local model with browser access."
             : "Provider charges apply at your model’s rates."}
       </p>
+      <details>
+        <summary>Preview review prompt</summary>
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {input}
+        </pre>
+      </details>
       {provider !== "Ollama" && (
-        <AllocationPanel key={provider} provider={provider} locked={busy} />
+        <AllocationPanel
+          key={provider}
+          provider={provider}
+          locked={busy}
+          reserve={reserveSize(provider, input)}
+          onReview={
+            model && (provider === "ChatGPT" ? connectionId : key)
+              ? request
+              : undefined
+          }
+        />
       )}
       {busy ? (
         <button onClick={() => controller.current?.abort()}>
           Stop request
         </button>
       ) : (
-        <button
-          disabled={
-            !model ||
-            (provider === "ChatGPT" && !connectionId) ||
-            (provider !== "Ollama" && provider !== "ChatGPT" && !key)
-          }
-          onClick={request}
-        >
-          Send for review
-        </button>
+        provider === "Ollama" && (
+          <button disabled={!model} onClick={request}>
+            Send for review
+          </button>
+        )
       )}
       <p>{output}</p>
       {canShare && review && (
@@ -1111,6 +1188,7 @@ export function Expedition({
                   network={n}
                 />
                 <Review
+                  key={"cadence-" + comparison.id}
                   id={comparison.id}
                   result={comparison.result}
                   canShare={jobs[comparison.id].runs.some(

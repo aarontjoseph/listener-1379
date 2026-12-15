@@ -185,6 +185,8 @@ Sign-in has been tested locally with signed test credentials and a simulated bro
 
 ## Model reviews
 
+In a radio evidence view, expand **Request an AI review → Preview review prompt** to inspect the exact measurement and instructions before sending. For ChatGPT and key-based providers, Listener displays the token reserve calculated from that prompt and any shortfall against your daily share. This reserve is an estimate. **Check ChatGPT connection** can pick up a local sign-in from another tab without leaving the evidence view. After an account change you must send the request again yourself. Changing providers clears the prior suggestion from the panel.
+
 For retained radio hits, Listener shows **Control matches** in the star log and investigation view. Expand the comparison for counts at three frequency tolerances and the errors under three drift predictions. The release build checks these summaries against the archived data. If you enable model reviews, the same numbers accompany the radio measurement. No extra model call is needed. These checks add context without changing scores or candidate status.
 
 The local app checks that the browser returned its sign-in cookie before opening ChatGPT. If that check fails, allow cookies for 127.0.0.1 and retry from a single tab. AI setup shows the local session expiry time. When the session expires, sign in and enable reviews again. A review rejected locally before the request leaves your computer releases its token reserve. Interrupted requests and provider failures keep the reserve because usage may be unknown.

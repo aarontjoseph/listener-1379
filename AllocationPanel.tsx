@@ -11,9 +11,13 @@ import {
 export function AllocationPanel({
   provider,
   locked = false,
+  reserve,
+  onReview,
 }: {
   provider: string
   locked?: boolean
+  reserve?: number
+  onReview?: () => void
 }) {
   const [setting, change] = useState(() => preference(provider))
   const [, update] = useState(0)
@@ -34,7 +38,8 @@ export function AllocationPanel({
     change(next)
   }
   const { used, held, invalid } = ledger(provider, dayKey()),
-    cap = allocation(setting)
+    cap = allocation(setting),
+    left = Math.max(0, cap - used - held)
   if (invalid)
     return (
       <p role="alert">
@@ -71,9 +76,16 @@ export function AllocationPanel({
         />
       </label>
       <strong>
-        {Math.max(0, cap - used - held).toLocaleString()} of{" "}
-        {cap.toLocaleString()} tokens left
+        {left.toLocaleString()} of {cap.toLocaleString()} tokens left
       </strong>
+      {reserve !== undefined && !locked && (
+        <p role="status">
+          This review reserves {reserve.toLocaleString()} tokens.{" "}
+          {left < reserve
+            ? `Short by ${(reserve - left).toLocaleString()} tokens. No request can be sent.`
+            : "Reported usage replaces the reserve after completion."}
+        </p>
+      )}
       <p>
         {used.toLocaleString()} reported · {held.toLocaleString()} reserved
         <br />
@@ -89,6 +101,11 @@ export function AllocationPanel({
         Interrupted or unmetered requests keep their estimated reserve for
         today.
       </p>
+      {reserve !== undefined && !locked && (
+        <button onClick={onReview} disabled={!onReview || left < reserve}>
+          Send for review
+        </button>
+      )}
     </fieldset>
   )
 }

@@ -269,6 +269,61 @@ test(
           (await (await fetch(origin + "/api/state")).json()).runs.length,
           2,
         )
+        const initial = reviews.length
+        await p.route(
+          origin + "/api/chat/status",
+          (r) => r.fulfill({ json: { connected: false } }),
+          { times: 1 },
+        )
+        await p.getByText("Request an AI review", { exact: true }).click()
+        const provider = p.getByLabel("Evidence review provider")
+        await provider.selectOption("ChatGPT")
+        const retry = p.getByText("Check ChatGPT connection", { exact: true })
+        const send = p.getByText("Send for review", { exact: true })
+        await retry.waitFor()
+        assert.ok(await send.isDisabled())
+        await retry.click()
+        await p.getByLabel("Evidence review model").waitFor()
+        await p.getByText("Preview review prompt").click()
+        const prompt = await p
+          .locator("details pre")
+          .filter({ hasText: "turboSETI" })
+          .textContent()
+        assert.match(prompt, /"controlMatchesWithin600Hz":4/)
+        assert.doesNotMatch(prompt, /test-session|private|pilot|api key/i)
+        const reserve = Buffer.byteLength(prompt) + 128 + 2048
+        const budget = p.getByPlaceholder("Enter your total")
+        await budget.fill("100")
+        await p.getByText(/Short by .* No request can be sent/).waitFor()
+        assert.ok(await send.isDisabled())
+        assert.equal(reviews.length, initial)
+        await budget.fill("50000")
+        const estimate = await p.getByText(/This review reserves/).textContent()
+        assert.ok(estimate.replace(/[^0-9]/g, "").includes(String(reserve)))
+        await p.route(
+          origin + "/api/chat/review",
+          (r) =>
+            r.fulfill({
+              status: 409,
+              json: { notSent: true, error: "Connection changed" },
+            }),
+          { times: 1 },
+        )
+        await send.click()
+        await retry.waitFor()
+        assert.ok(await send.isDisabled())
+        await p.getByText(/0 reported · 0 reserved/).waitFor()
+        await retry.click()
+        await send.click()
+        await p.getByText(/Simulated review · 37 tokens/).waitFor()
+        assert.equal(reviews.length, initial + 1)
+        assert.equal(reviews.at(-1).input, prompt)
+        await p.getByText(/37 reported · 0 reserved/).waitFor()
+        await provider.selectOption("Ollama")
+        assert.equal(
+          await p.getByText(/Simulated review · 37 tokens/).count(),
+          0,
+        )
         assert.ok(
           await p
             .locator(".console")
