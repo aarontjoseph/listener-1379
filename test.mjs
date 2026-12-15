@@ -274,6 +274,83 @@ import { analyze, rows, width, count } from "./science.mjs"
 import { calibrate, simulate, summarize } from "./calibration.mjs"
 import { crossings } from "./science.mjs"
 import { intervals } from "./interval.mjs"
+import { timing, plantedBright } from "./calibration.mjs"
+import { assignments, runShard, merge } from "./timing-cluster.mjs"
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  rmdirSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+test("all start positions match direct float32 injection and full interval scans", () => {
+  const sample = slice(2)
+  const result = timing(sample, 2)
+  const trial = result.trials.find((t) => t.percent === 25 && t.channel === 539)
+  const medians = Array.from(
+    { length: rows },
+    (_, t) => sample.slice(t * width, (t + 1) * width).sort()[128],
+  )
+  let direct = ""
+  for (let start = 0; start <= 137; start++) {
+    const data = sample.slice()
+    for (let t = start; t < start + 136; t++)
+      data[t * width + 27] += medians[t] * 0.25
+    direct += intervals(data, 2).some((h) => h.channel === 539) ? "1" : "0"
+  }
+  assert.equal(direct, trial.trace)
+  assert.equal(direct, "0".repeat(130) + "1".repeat(8))
+  assert.equal(plantedBright(1, 1, 2, 25), 0)
+  assert.equal(plantedBright(1, 1, 1, 25), 1)
+})
+test("cluster partitions every window once and rejects missing, misplaced and changed outputs", async (t) => {
+  for (const size of [1, 3, 8, 256]) {
+    const ids = Array.from({ length: size }, (_, i) =>
+      assignments(i + 1, size),
+    ).flat()
+    assert.deepEqual(
+      ids.sort((a, b) => a - b),
+      Array.from({ length: 256 }, (_, i) => i),
+    )
+  }
+  assert.throws(() => assignments(0, 4))
+  assert.throws(() => assignments(3, 2))
+  assert.throws(() => assignments(1, 257))
+  const dir = mkdtempSync(join(tmpdir(), "listener-timing-"))
+  const files = []
+  t.after(() => {
+    for (const file of files) unlinkSync(file)
+    rmdirSync(dir)
+  })
+  for (const rank of [3, 1, 2]) {
+    if (rank === 2) assert.throws(() => merge(dir, 3), /ENOENT/)
+    files.push((await runShard(dir, rank, 3)).file)
+  }
+  const result = merge(dir, 3)
+  assert.equal(result.windows, 256)
+  assert.deepEqual(
+    result.summary.map((r) => r.recovered),
+    [138, 39932, 123924, 140898],
+  )
+  assert.deepEqual(
+    result.summary.map((r) => r.sometimes),
+    [0, 30, 0, 0],
+  )
+  const part = JSON.parse(readFileSync(files[0], "utf8"))
+  writeFileSync(files[0], JSON.stringify({ ...part, rank: 1 }))
+  assert.throws(() => merge(dir, 3), /misplaced/)
+  part.reports[0].trials[0].trace = "0"
+  writeFileSync(files[0], JSON.stringify(part))
+  assert.throws(() => merge(dir, 3), /Invalid/)
+  part.sha256 = createHash("sha256")
+    .update(JSON.stringify(part.reports))
+    .digest("hex")
+  writeFileSync(files[0], JSON.stringify(part))
+  assert.throws(() => merge(dir, 3), /published reference/)
+})
 test("interval screen enforces exact thresholds, earliest ties and last sample", () => {
   const data = new Float32Array(width * rows).fill(1)
   for (let t = 0; t < rows; t++) {

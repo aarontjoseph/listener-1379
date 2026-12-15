@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react"
 import { band, count, rows } from "./science.mjs"
-import { summarize, type Calibration } from "./calibration.mjs"
+import {
+  summarize,
+  summarizeTiming,
+  type Calibration,
+  type Timing,
+} from "./calibration.mjs"
 
 function download(report: Calibration) {
   const link = document.createElement("a")
@@ -101,6 +106,9 @@ function Experiment({ id }: { id: number }) {
             of the four test positions were excluded from the standard test.
           </p>
           <IntervalResults report={report} />
+          {report.timing.channels.length > 0 && (
+            <TimingResults timing={report.timing} />
+          )}
           {report.trials.length > 0 && (
             <>
               <details className="evidenceCheck">
@@ -180,6 +188,98 @@ function Experiment({ id }: { id: number }) {
         </>
       )}
     </>
+  )
+}
+function TimingResults({ timing }: { timing: Timing }) {
+  const [start, choose] = useState(1)
+  const [level, select] = useState(25)
+  const totals = summarizeTiming([timing])
+  const result = totals.find((r) => r.percent === level)!
+  const trials = timing.trials.filter((t) => t.percent === level)
+  return (
+    <details className="evidenceCheck">
+      <summary>Does the start time matter?</summary>
+      <p>
+        Move a synthetic carrier lasting {timing.duration} samples through all{" "}
+        {timing.starts} possible start times. Each row below shows one channel
+        tested separately with the 91-sample detector.
+      </p>
+      <label>
+        Added power
+        <select value={level} onChange={(e) => select(Number(e.target.value))}>
+          {totals.map((r) => (
+            <option key={r.percent} value={r.percent}>
+              +{r.percent}%
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        First sample
+        <input
+          aria-label="First sample"
+          style={{ width: "100%" }}
+          type="range"
+          min={1}
+          max={timing.starts}
+          value={start}
+          onChange={(e) => choose(Number(e.target.value))}
+        />
+      </label>
+      <p role="status">
+        Rows {start}–{start + timing.duration - 1} · {result.counts[start - 1]}{" "}
+        of {result.positions} recovered
+      </p>
+      <svg
+        role="img"
+        aria-label="Recovery by start time for each channel"
+        viewBox={"0 0 196 " + trials.length * 15}
+        style={{ width: "100%", height: "auto", background: "#07131c" }}
+      >
+        {trials.map((t, i) => (
+          <g key={t.channel} transform={"translate(0 " + i * 15 + ")"}>
+            <text x={3} y={10} fontSize={7} fill="#c0dbe9">
+              {t.channel}
+            </text>
+            <rect
+              x={32}
+              y={2}
+              width={timing.starts}
+              height={11}
+              fill="#25384c"
+            />
+            {Array.from(t.trace, (bit, j) =>
+              bit === "1" ? (
+                <rect
+                  key={j}
+                  x={32 + j}
+                  y={2}
+                  width={1.1}
+                  height={11}
+                  fill="#64e5d0"
+                />
+              ) : null,
+            )}
+            <text x={194} y={10} textAnchor="end" fontSize={7} fill="#c0dbe9">
+              {t.trace[start - 1] === "1" ? "Hit" : "Miss"}
+            </text>
+          </g>
+        ))}
+        <line
+          x1={31.5 + start}
+          x2={31.5 + start}
+          y1={0}
+          y2={trials.length * 15}
+          stroke="#ffbc58"
+        />
+      </svg>
+      <p>
+        Teal marks recovered starts. Amber marks your selection. {result.always}{" "}
+        channels passed every time, {result.sometimes} depended on timing and{" "}
+        {result.never} never passed. Overlapping tests reuse the same
+        background.
+      </p>
+    </details>
   )
 }
 function IntervalResults({ report }: { report: Calibration }) {

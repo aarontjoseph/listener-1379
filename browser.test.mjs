@@ -317,6 +317,12 @@ test(
         await p.getByText("Calibration", { exact: true }).click()
         await p.getByText("Test detector").click()
         await p.getByText(/32 synthetic trials/).waitFor()
+        await p.getByText("Does the start time matter?").click()
+        await p.getByText(/Rows 1–136 · 0 of 4 recovered/).waitFor()
+        await p.getByLabel("First sample").press("End")
+        await p.getByText(/Rows 138–273 · 1 of 4 recovered/).waitFor()
+        await p.getByLabel("Added power").selectOption("100")
+        await p.getByText(/Rows 138–273 · 4 of 4 recovered/).waitFor()
         await p.getByText(/Standard detector · top hits/).click()
         assert.equal(
           await p

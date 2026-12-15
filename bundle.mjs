@@ -11,7 +11,7 @@ hosted.mjs prepare-beta.mjs beta.test.mjs browser.test.mjs benchmark-shared.mjs 
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
 bundle.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
 science.mjs science.d.mts cadence.mjs cadence.d.mts campaigns.mjs campaigns.d.mts
-calibration.mjs calibration.d.mts calibration.worker.ts CalibrationPanel.tsx calibrate-radio.mjs interval.mjs
+calibration.mjs calibration.d.mts calibration.worker.ts CalibrationPanel.tsx calibrate-radio.mjs interval.mjs timing-cluster.mjs
 interference.mjs interference.d.mts InterferencePanel.tsx audit-cadence.mjs
 cases.mjs cases.d.mts case-history.json .github/ISSUE_TEMPLATE/measurement-review.yml
 replay.mjs replay.d.mts verify-evidence.mjs compute.mjs window-hashes.json

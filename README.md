@@ -44,6 +44,23 @@ Use Network → Account to create or join a public group with a shared code. Gro
 
 Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare the standard detector with an experimental 91-sample screen, inspect a channel’s time history or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
 
+## Split a calibration run across machines
+
+Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.
+
+For a four-machine job, assign each machine one command. The arguments are its one-based number, total number of machines and output directory.
+
+```sh
+node timing-cluster.mjs run 1 4 results
+node timing-cluster.mjs run 2 4 results
+node timing-cluster.mjs run 3 4 results
+node timing-cluster.mjs run 4 4 results
+```
+
+Collect the four `onset-1-*-of-4.json` files in one directory named `results`, then run `node timing-cluster.mjs merge 4 results`. The merge prints JSON only after checking coverage, input version and the expected digest for the complete ordered experiment. A machine that stops before finishing can rerun its assignment. Existing files are never overwritten. Use a fresh directory if a previous file is incomplete. A single computer can use `run 1 1 results` followed by `merge 1 results`. Up to 256 machines can participate. In Docker use a writable mounted directory such as /state/results.
+
+This is an unscored, offline calibration exercise for a trusted research group. It needs no pilot sessions, AI accounts or keys. It neither provisions machines nor sends results to the public network. Use the volunteer worker below for credited radio analysis.
+
 ## Choose a radio campaign
 
 In the star cloud select Radio, Verify or Verify + radio, choose a campaign and start Auto scan. All radio data is the default. Radio requests new work, Verify repeats eligible flagged windows and Verify + radio starts with repeats. The filter applies to automatic work only. Selecting an individual star still targets that star. Automatic AI reviews require separate consent.

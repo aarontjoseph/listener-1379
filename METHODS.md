@@ -52,6 +52,21 @@ Use the same injection-1 trials and remove positions flagged in the original dat
 
 Before injection the interval screen flagged 199 channels, including 110 also flagged by persistent-1. The 89 additional channels were concentrated in adjacent windows 74 and 75. Inspect them under **Calibration → Compare detectors → Test detector**. A single feature can span many channels. Overlapping intervals, background interference and the additional search opportunities complicate interpretation. No independent validation set or source labels are available here. The short injections always start at the first row. These are exploratory results on one recording. The new method is excluded from scoring and alerts.
 
+## Arrival time sweep · onset-1
+
+For each of the 1,021 shared clear positions from the paired comparison, inject a stationary carrier for 136 consecutive rows at every start from 1 through 138 inclusive. Repeat independently at each of the four added power levels. The interval-1 detector sees the entire recording each time. The exported trace contains one binary recovery indicator per start, earliest first. This differs from the original observation trace, which marks individual bright rows.
+
+For efficiency, calculate the modified upper median only for the affected channel and rows. Given the original upper median m and the next sorted value n, raising a value above m leaves m unchanged if it was already greater than m. Otherwise clamp the new float32 value to [m,n] to get the modified median. Check the planted channel against 1.25 times this median. Cumulative counts evaluate all 91-row intervals with the same 73-sample threshold. Window 3, channel 539 at +25%, passes for starts 131–138 only. A regression test compares every one of those 138 starts against full float32 copies processed by the original interval implementation.
+
+| Added power | Always recovered | Sometimes recovered | Never recovered | Recoveries out of 140,898 |
+| --- | ---: | ---: | ---: | ---: |
+| 10% | 1 | 0 | 1,020 | 138 |
+| 25% | 275 | 30 | 716 | 39,932 |
+| 50% | 898 | 0 | 123 | 123,924 |
+| 100% | 1,021 | 0 | 0 | 140,898 |
+
+These 563,592 trials reuse overlapping samples from one recording. They measure timing sensitivity for this experiment only. They are highly correlated and cannot estimate a population detection rate. The cluster tool distributes zero-based window IDs by remainder modulo the machine count, checks each input hash and merges in ascending window order. The aggregate digest confirms agreement with this implementation’s pinned reference. It cannot prove independent execution or validate scientific assumptions.
+
 ## Lighthouse
 
 Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each of the 273 time samples. Flag positive deviations of at least eight times the scaled median absolute deviation from median power. Scaling is 1.4826. A zero spread returns insufficient variation. The third window gives zero crossings. A synthetic impulse test checks the detector. Averaging suppresses narrow peaks. Time resolution and lack of dispersion correction limit sensitivity to short bursts. No significance or source classification is implied.
