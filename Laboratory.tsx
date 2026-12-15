@@ -9,6 +9,8 @@ import {
   spectrum,
   spectralChecks,
   timeSeries,
+  simultaneousPulses,
+  gpuAgrees,
   pulse,
   coincidences,
 } from "./methods"
@@ -16,7 +18,8 @@ import spectrumData from "./wasp39.json"
 import { gpuSeries } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
-import { source, band } from "./science.mjs"
+import { source, band, sha } from "./science.mjs"
+import { identity } from "./campaigns.mjs"
 
 const methods = [
   "Atmosphere",
@@ -342,6 +345,88 @@ function PulsePlot({ values }: { values: number[] }) {
     </>
   )
 }
+type PulseWindow = { id: number; values: number[]; gpuVerified: boolean }
+function PulseSweep({ windows }: { windows: PulseWindow[] }) {
+  const [index, setIndex] = useState(0)
+  const result = useMemo(() => simultaneousPulses(windows), [windows])
+  const selected = windows[index]
+  function download() {
+    const data = {
+      method: "lighthouse-1",
+      source,
+      sourceSha256: sha,
+      units:
+        "One-based frequency windows, zero-based time samples. Scores are robust deviations from median mean power.",
+      threshold: 8,
+      scale: 1.4826,
+      limitations:
+        "Same recording. No dispersion correction. Shared crossings can reflect interference, gain changes or glitches.",
+      ...result,
+      windows: result.windows.map((row, i) => ({
+        ...row,
+        band: band(windows[i].id),
+        sha256: identity(windows[i].id).windowSha256,
+        gpuVerified: windows[i].gpuVerified,
+        means: windows[i].values,
+      })),
+    }
+    const a = document.createElement("a")
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    )
+    a.download =
+      "lighthouse-" +
+      result.windows[0].window +
+      "-" +
+      result.windows.at(-1)!.window +
+      ".json"
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }
+  return (
+    <>
+      {windows.length > 1 && (
+        <>
+          <h2>
+            {result.shared} shared time{" "}
+            {result.shared === 1 ? "sample" : "samples"}
+          </h2>
+          <p>
+            A shared sample means at least two windows crossed the threshold in
+            the same integration. These windows come from one telescope
+            recording. Coincidences can reflect interference or gain changes.
+          </p>
+          {result.events
+            .filter((e) => e.windows.length > 1)
+            .map((e) => (
+              <p key={e.sample}>
+                Sample {e.sample} · windows {e.windows.join(", ")}
+              </p>
+            ))}
+          <label>
+            Inspect pulse window
+            <select
+              value={index}
+              onChange={(e) => setIndex(Number(e.target.value))}
+            >
+              {result.windows.map((row, i) => (
+                <option key={row.window} value={i}>
+                  #{row.window} ·{" "}
+                  {row.flat ? "Flat" : row.hits.length + " crossings"}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+      <p>
+        Window #{selected.id + 1} · {band(selected.id)}
+      </p>
+      <PulsePlot values={selected.values} />
+      <button onClick={download}>Download pulse measurements</button>
+    </>
+  )
+}
 function Search({ mode }: { mode: string }) {
   const [message, status] = useState(""),
     [values, series] = useState<number[]>([]),
@@ -349,6 +434,13 @@ function Search({ mode }: { mode: string }) {
   const [transit, curve] = useState<Transit | null>(null)
   const [gpu, accelerate] = useState(false),
     [backend, report] = useState("")
+  const [width, setWidth] = useState(1)
+  const [sweep, setSweep] = useState<PulseWindow[]>([])
+  function resetSweep() {
+    setSweep([])
+    report("")
+    status("")
+  }
   const [rows, update] = useState<
     { id: number; host: string; frequency: number }[] | null
   >(null)
@@ -368,6 +460,52 @@ function Search({ mode }: { mode: string }) {
       status("Cannot analyze this input. Check the data and try again.")
     } finally {
       lock(false)
+    }
+  }
+  async function lighthouse() {
+    const ctl = new AbortController()
+    task.current = ctl
+    resetSweep()
+    const batch: PulseWindow[] = []
+    let tryGpu = gpu
+    try {
+      for (let id = target; id < target + width; id++) {
+        report(
+          "Analyzing window #" +
+            (id + 1) +
+            " · " +
+            (batch.length + 1) +
+            " of " +
+            width,
+        )
+        const data = new Float32Array(await fetchWindow(id, ctl.signal))
+        ctl.signal.throwIfAborted()
+        const values = timeSeries(data)
+        const output = tryGpu ? await gpuSeries(data).catch(() => null) : null
+        ctl.signal.throwIfAborted()
+        const gpuVerified = gpuAgrees(values, output)
+        if (!gpuVerified) tryGpu = false
+        batch.push({ id, values, gpuVerified })
+      }
+      setSweep(batch)
+      report(
+        gpu
+          ? "WebGPU agreed with CPU on " +
+              batch.filter((b) => b.gpuVerified).length +
+              " of " +
+              width +
+              " windows. CPU results shown." +
+              (tryGpu
+                ? ""
+                : " GPU unavailable or inconsistent. Remaining checks stopped.")
+          : "CPU · " + width + " checked",
+      )
+    } catch (e) {
+      report("")
+      if (!ctl.signal.aborted) throw e
+      status("Pulse scan stopped. No partial results saved.")
+    } finally {
+      task.current = null
     }
   }
   async function archive() {
@@ -426,8 +564,8 @@ function Search({ mode }: { mode: string }) {
               value={target}
               onChange={(e) => {
                 setTarget(+e.target.value)
-                series([])
-                report("")
+                if (+e.target.value + width > 256) setWidth(1)
+                resetSweep()
               }}
             >
               {Array.from({ length: 256 }, (_, i) => (
@@ -437,45 +575,59 @@ function Search({ mode }: { mode: string }) {
               ))}
             </select>
           </label>
+          <label>
+            Consecutive windows
+            <select
+              value={width}
+              disabled={busy}
+              onChange={(e) => {
+                setWidth(Number(e.target.value))
+                resetSweep()
+              }}
+            >
+              {[1, 2, 4, 8, 16]
+                .filter((n) => target + n <= 256)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {n} · {((n * 273 * 256 * 4) / 1e6).toFixed(1)} MB
+                  </option>
+                ))}
+            </select>
+          </label>
+          <button
+            disabled={busy}
+            onClick={() => {
+              setTarget(208)
+              setWidth(4)
+              resetSweep()
+            }}
+          >
+            Select example · 209–212
+          </button>
           <button
             disabled={busy}
             className="primary"
-            onClick={() =>
-              run(async () => {
-                const data = new Float32Array(await fetchWindow(target)),
-                  reference = timeSeries(data)
-                const output = gpu
-                  ? await gpuSeries(data).catch(() => null)
-                  : null
-                const verified =
-                  output?.every(
-                    (v, i) =>
-                      Number.isFinite(v) &&
-                      Math.abs(v - reference[i]) <=
-                        Math.max(Math.abs(reference[i]) * 1e-5, 1e-10),
-                  ) &&
-                  pulse(output).hits.join() === pulse(reference).hits.join()
-                report(
-                  verified
-                    ? "WebGPU · verified against CPU"
-                    : gpu
-                      ? "CPU fallback · GPU unavailable or inconsistent"
-                      : "CPU",
-                )
-                series(verified && output ? output : reference)
-              })
-            }
+            onClick={() => run(lighthouse)}
           >
-            Analyze time series
+            {width === 1 ? "Analyze time series" : "Scan " + width + " windows"}
           </button>
+          {busy && (
+            <button onClick={() => task.current?.abort()}>
+              Stop pulse scan
+            </button>
+          )}
           <button
             disabled={busy}
             aria-pressed={gpu}
-            onClick={() => accelerate(!gpu)}
+            onClick={() => {
+              accelerate(!gpu)
+              resetSweep()
+            }}
           >
             WebGPU verification · {gpu ? "On" : "Off"}
           </button>
-          {backend && <p>{backend}</p>}
+          {backend && <p role="status">{backend}</p>}
+          {!!sweep.length && <PulseSweep windows={sweep} />}
           <a href={source}>Original GBT filterbank</a>
         </>
       )}

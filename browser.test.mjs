@@ -626,6 +626,65 @@ test(
       },
     )
     await t.test(
+      "Lighthouse stops a pending batch and compares four real windows locally on mobile",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Lighthouse", { exact: true }).click()
+        await p.getByText(/Select example · 209/).click()
+        const start = p.getByText("Scan 4 windows", { exact: true })
+        let paused
+        await p.route(
+          origin + "/api/data/208",
+          (route) => {
+            paused = route
+          },
+          { times: 1 },
+        )
+        const req = p.waitForRequest(origin + "/api/data/208")
+        await start.click()
+        await req
+        await p.getByText("Stop pulse scan").click()
+        await p.getByText(/Pulse scan stopped/).waitFor()
+        await paused.abort()
+        const download = p.getByText("Download pulse measurements")
+        assert.equal(await download.count(), 0)
+        await start.click()
+        await p.getByText("Sample 75 · windows 209, 210, 211, 212").waitFor()
+        await p.getByLabel("Inspect pulse window").selectOption("2")
+        await p.getByText(/3 threshold crossings/).waitFor()
+        const saved = p.waitForEvent("download")
+        await download.click()
+        const file = await saved
+        const report = JSON.parse(readFileSync(await file.path(), "utf8"))
+        assert.equal(report.shared, 1)
+        assert.equal(report.windows.length, 4)
+        assert.ok(
+          report.windows.every(
+            (r) => r.means.length === 273 && r.sha256.length === 64,
+          ),
+        )
+        assert.deepEqual(report.windows[2].hits, [53, 75, 254])
+        assert.doesNotMatch(
+          JSON.stringify(report),
+          /pilot|tokens|session|password|review/i,
+        )
+        await p.getByLabel("GBT frequency window").selectOption("255")
+        assert.equal(await download.count(), 0)
+        assert.equal(
+          await p.getByLabel("Consecutive windows").inputValue(),
+          "1",
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile Atmosphere checks three widths and exports public measurements only",
       async () => {
         const p = await page(390, 844)

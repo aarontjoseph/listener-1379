@@ -137,6 +137,48 @@ export function timeSeries(data: Float32Array) {
   }
   return means
 }
+export function simultaneousPulses(series: { id: number; values: number[] }[]) {
+  if (!series.length) throw Error("No windows selected")
+  const bySample = new Map<number, number[]>()
+  const windows = series.map(({ id, values }, i) => {
+    if (
+      !Number.isInteger(id) ||
+      id < 0 ||
+      id >= 256 ||
+      values.length !== 273 ||
+      (i > 0 && id !== series[i - 1].id + 1)
+    )
+      throw Error("Expected consecutive GBT windows of 273 samples")
+    const { hits, score, flat } = pulse(values)
+    for (const index of hits) {
+      if (!bySample.has(index)) bySample.set(index, [])
+      bySample.get(index)!.push(id + 1)
+    }
+    return { window: id + 1, score, flat, hits }
+  })
+  const events = Array.from(bySample, ([sample, windows]) => ({
+    sample,
+    windows,
+  })).sort((a, b) => a.sample - b.sample)
+  return {
+    windows,
+    events,
+    shared: events.filter((e) => e.windows.length > 1).length,
+  }
+}
+export function gpuAgrees(reference: number[], output: number[] | null) {
+  return (
+    output !== null &&
+    output.length === reference.length &&
+    output.every(
+      (v, i) =>
+        Number.isFinite(v) &&
+        Math.abs(v - reference[i]) <=
+          Math.max(Math.abs(reference[i]) * 1e-5, 1e-10),
+    ) &&
+    pulse(output).hits.join() === pulse(reference).hits.join()
+  )
+}
 export function coincidences(
   rows: { host: string; frequency: number }[],
   hz: number,

@@ -174,6 +174,8 @@ test("local beta relay keeps discovery, credentials and private fields separate"
 import {
   spectrum,
   spectralChecks,
+  simultaneousPulses,
+  gpuAgrees,
   color,
   trajectory,
   pulse,
@@ -220,6 +222,44 @@ test("WASP-39 contrast propagates band errors and tests every single-sample omis
     /uncertainty/,
   )
   assert.throws(() => spectralChecks([...wasp].reverse()), /wavelength/)
+})
+test("Lighthouse finds exact simultaneous rows across the GBT recording and rejects missing data", () => {
+  const data = Array.from({ length: 256 }, (_, id) => ({
+    id,
+    values: timeSeries(slice(id)),
+  }))
+  const result = simultaneousPulses(data)
+  assert.equal(result.events.length, 13)
+  assert.equal(result.shared, 5)
+  assert.deepEqual(
+    result.events.filter((e) => e.windows.length > 1),
+    [
+      { sample: 50, windows: [225, 226] },
+      { sample: 74, windows: [245, 246, 247] },
+      { sample: 75, windows: [209, 210, 211, 212] },
+      { sample: 271, windows: [164, 165] },
+      { sample: 272, windows: [164, 165] },
+    ],
+  )
+  assert.equal(simultaneousPulses(data.slice(208, 212)).shared, 1)
+  assert.throws(() => simultaneousPulses([]))
+  assert.throws(() => simultaneousPulses([data[1], data[1]]))
+  assert.throws(() => simultaneousPulses([data[1], data[3]]))
+  assert.throws(() => simultaneousPulses([{ id: 1, values: [1] }]))
+  const values = data[208].values
+  assert.ok(gpuAgrees(values, values.map(Math.fround)))
+  assert.ok(!gpuAgrees(values, null))
+  assert.ok(!gpuAgrees(values, []))
+  assert.ok(
+    !gpuAgrees(
+      values,
+      values.map(() => NaN),
+    ),
+  )
+  const near = Array.from({ length: 273 }, (_, i) => 1 + (i % 3) * 1e-7)
+  const spike = near.slice()
+  spike[75] += 2e-6
+  assert.ok(!gpuAgrees(near, spike))
 })
 test("research lab benchmarks and negative controls", () => {
   assert.equal(wasp.length, 120)

@@ -89,6 +89,10 @@ These 563,592 trials reuse overlapping samples from one recording. They measure 
 
 ## Lighthouse
 
+The `lighthouse-1` comparison processes up to 16 consecutive frequency windows locally. It checks each input SHA-256 before computing row means. A shared sample is a zero-based integration index that crosses threshold in two or more distinct windows. Adjacent samples remain separate. The JSON export includes the source and window hashes, CPU means, scores, all flagged rows and GPU verification status. Stopping discards the incomplete batch.
+
+In a full pass over the 256 windows, 13 time samples cross threshold somewhere. Five have crossings in multiple windows. Samples 50, 74, 75, 271 and 272 appear in 2, 3, 4, 2 and 2 windows respectively. The selectable example deliberately includes sample 75 in windows 209–212. These measurements share a recording and can share correlated noise. They provide no independent confirmation of signal origin.
+
 Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each of the 273 time samples. Flag positive deviations of at least eight times the scaled median absolute deviation from median power. Scaling is 1.4826. A zero spread returns insufficient variation. The third window gives zero crossings. A synthetic impulse test checks the detector. Averaging suppresses narrow peaks. Time resolution and lack of dispersion correction limit sensitivity to short bursts. No significance or source classification is implied.
 
 Optional WebGPU verification sums each integration in parallel, checks the mean values against the CPU within 0.001% relative tolerance or 1e-10 absolute tolerance, and compares the complete list of flagged rows. On mismatch or unsupported hardware the CPU reference is used. Only this screen requests GPU compute for analysis. The map renderer has a separate graphics backend.
