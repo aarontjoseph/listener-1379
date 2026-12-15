@@ -22,6 +22,21 @@ This publication makes use of data products from the Wide-field Infrared Survey 
 
 [JPL Small-Body Database, 1I](https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=1I&full-prec=true), accessed 2026-12-14. Orbit solution 16 at JD 2458080.5 gives e = 1.201133796102373 with reported uncertainty 0.000021064 and perihelion q = 0.2559115812959116 AU with uncertainty 0.0000066635 AU. Plot the orbital-plane conic r = q(1+e)/(1+e cos θ) for positive r below 4 AU at one-degree steps. The signed semimajor axis is q/(1−e). The comparison orbit uses a hypothetical e of 0.75. This geometry ignores perturbations and is not an ephemeris or an origin classification.
 
+## Calibration · injection-1
+
+Run **Research lab → Calibration → Test detector** or `node calibrate-radio.mjs 3` for displayed window 3. Omit the number for all 256 HIP 35136 windows. Each window is checked against its SHA-256 digest. The JSON download includes the original crossings, selected positions, individual trials and hashes. The unmodified observation is always scored first. The 256 windows contain 111 threshold crossings in 63 windows. Window 111 accounts for 49 crossings. These channels may be correlated. A count of crossings cannot establish how many sources produced them.
+
+For zero-based window i and quartile q from 0 to 3, select local channel 64q + ((37i + 17) mod 64). This cycles equally through all channel positions. Exclude any selected channel that already passed persistent-1. On separate float32 copies, add 10%, 25%, 50% or 100% of each original row's upper median power to one channel for all 273 rows or only the first 136. Recompute the entire detector, including baselines. A recovery requires the injected channel itself to pass. A top hit also has to be the channel reported in the normal summary.
+
+| Added power | Full duration recoveries | Full duration top hits | Short recoveries |
+| --- | ---: | ---: | ---: |
+| 10% | 0 | 0 | 0 |
+| 25% | 255 | 180 | 0 |
+| 50% | 859 | 608 | 0 |
+| 100% | 1,017 | 882 | 0 |
+
+Each cell uses the same 1,023 eligible positions. One was excluded. The 8,184 trials reuse one recording. Short trials alone occupy fewer than the 164 rows required by the persistence threshold. These results describe fixed-channel additions to measured power. They omit drift, spectral leakage, phase, propagation and receiver effects. They do not estimate physical sensitivity, false alarm rates or prevalence of extraterrestrial signals.
+
 ## Lighthouse
 
 Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each of the 273 time samples. Flag positive deviations of at least eight times the scaled median absolute deviation from median power. Scaling is 1.4826. A zero spread returns insufficient variation. The third window gives zero crossings. A synthetic impulse test checks the detector. Averaging suppresses narrow peaks. Time resolution and lack of dispersion correction limit sensitivity to short bursts. No significance or source classification is implied.

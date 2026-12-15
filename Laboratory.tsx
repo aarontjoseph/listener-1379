@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Interference, loadBand } from "./InterferencePanel"
+import { CalibrationPanel } from "./CalibrationPanel"
 import type { Band } from "./interference.mjs"
 import { fetchWindow } from "./replay.mjs"
 import {
@@ -21,6 +22,7 @@ const methods = [
   "Afterglow",
   "Drifter",
   "Lighthouse",
+  "Calibration",
   "Archive",
   "Eclipse",
   "Open research",
@@ -529,7 +531,9 @@ export function Laboratory() {
         ))}
       </div>
       <p>Local research exercises · no model usage or leaderboard points</p>
-      {mode === "Atmosphere" ? (
+      {mode === "Calibration" ? (
+        <CalibrationPanel />
+      ) : mode === "Atmosphere" ? (
         <Atmosphere />
       ) : mode === "Afterglow" ? (
         <Afterglow />

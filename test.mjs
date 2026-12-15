@@ -271,6 +271,34 @@ test("CPU probes transfer inputs, reject corrupt observations and respect cancel
   await assert.rejects(pending, { name: "AbortError" })
 })
 import { analyze, rows, width, count } from "./science.mjs"
+import { calibrate, simulate, summarize } from "./calibration.mjs"
+import { crossings } from "./science.mjs"
+test("calibration isolates planted carriers, excludes existing crossings and leaves samples unchanged", async () => {
+  const data = new Float32Array(rows * width).fill(1)
+  for (let t = 0; t < rows; t++) data[t * width + 17] = 5
+  const copy = data.slice()
+  const report = simulate(data, 0)
+  assert.deepEqual(data, copy)
+  assert.deepEqual(report.control, [17])
+  assert.equal(report.trials.length, 24)
+  assert.ok(report.trials.every((t) => t.channel !== 17 && !t.strongest))
+  assert.deepEqual(
+    summarize([report]).map((r) => r.recovered),
+    [0, 3, 3, 3, 0, 0, 0, 0],
+  )
+  await assert.rejects(calibrate(data.buffer, 0), /checksum/)
+  const real = await calibrate(slice(2).buffer, 2)
+  assert.deepEqual(
+    summarize([real]).map((r) => r.recovered),
+    [0, 2, 4, 4, 0, 0, 0, 0],
+  )
+  assert.equal(real.originalHits[0].channel, 512)
+  const crowded = crossings(slice(110), 110)
+  assert.equal(crowded.details.length, 49)
+  assert.equal(crowded.result.hits, 49)
+  assert.deepEqual(crowded.result, analyze(slice(110), 110))
+  assert.equal(crowded.details.find((h) => h.channel === 28340).score, 63.09)
+})
 process.env.LISTENER_DB = ":memory:"
 const { server } = await import("./server.mjs")
 test("flat field, injected carrier, and intermittent impulse", () => {

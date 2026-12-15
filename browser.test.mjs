@@ -283,6 +283,39 @@ test(
         await p.close()
       },
     )
+    await t.test(
+      "mobile calibration isolates synthetic trials and exposes all archived crossings",
+      async () => {
+        const p = await page(390, 844)
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() === "POST") posts.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Calibration", { exact: true }).click()
+        await p.getByText("Test detector").click()
+        await p.getByText(/32 synthetic trials/).waitFor()
+        assert.equal(
+          await p
+            .locator("table[aria-label='Injection recovery'] tbody tr")
+            .count(),
+          8,
+        )
+        await p.getByText(/Explore 49 crossings/).click()
+        assert.equal(await p.getByText(/32 synthetic trials/).count(), 0)
+        await p.getByText("Test detector").click()
+        await p.getByText(/Original observation · 49 crossings/).click()
+        assert.equal(
+          await p
+            .locator("table[aria-label='Original crossings'] tbody tr")
+            .count(),
+          49,
+        )
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
     assert.deepEqual(errors, [])
     assert.deepEqual(blocked, [])
   },

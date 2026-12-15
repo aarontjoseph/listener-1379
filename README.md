@@ -40,6 +40,10 @@ Network → Investigations lists threshold crossings validated by server recompu
 
 Use Network → Account to create or join a public group with a shared code. Group codes are case-insensitive, open to all and do not verify affiliations. Leaving or switching groups affects only future submissions. Filter the team and pilot boards by the last seven days, 30 days or all time.
 
+## Check detector performance
+
+Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare all threshold crossings with the top hit or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
+
 ## Volunteer CPU worker
 
 Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.

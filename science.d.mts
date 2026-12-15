@@ -18,3 +18,16 @@ export function analyze(
   hits: number
 }
 export function stability(data: Float32Array, channel: number): number[]
+export function crossings(
+  data: Float32Array,
+  id: number,
+): {
+  result: ReturnType<typeof analyze>
+  channels: number[]
+  details: {
+    channel: number
+    frequency: number
+    score: number
+    persistent: number
+  }[]
+}

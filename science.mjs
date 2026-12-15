@@ -16,6 +16,24 @@ function median(array) {
   return array.slice().sort()[array.length >> 1]
 }
 export function analyze(samples, id) {
+  return screen(samples, id)
+}
+// Calibration needs every threshold crossing, including those below the peak.
+export function crossings(samples, id) {
+  const channels = []
+  const details = []
+  const result = screen(samples, id, (channel, score, persistent) => {
+    channels.push(channel)
+    details.push({
+      channel,
+      frequency: mhz(channel),
+      score: +score.toFixed(2),
+      persistent,
+    })
+  })
+  return { channels, result, details }
+}
+function screen(samples, id, onHit) {
   if (samples.length !== width * rows) throw Error("Incomplete observation")
   const powers = new Float64Array(width),
     above = new Uint16Array(width)
@@ -36,7 +54,10 @@ export function analyze(samples, id) {
     hits = 0
   for (let c = 0; c < width; c++) {
     const qualifies = above[c] >= rows * 0.6 && scores[c] >= 8
-    if (qualifies) hits++
+    if (qualifies) {
+      hits++
+      onHit?.(id * width + c, scores[c], above[c])
+    }
     if (
       (qualifies || !hits) &&
       ((hits === 1 && qualifies) || scores[c] > scores[peak])
