@@ -61,7 +61,7 @@ nav,
 .cap,
 footer,
 label,
-a,
+.archiveCredit,
 section p {
   display: flex;
   align-items: center;
@@ -304,7 +304,7 @@ article p {
 .zoom,
 footer,
 .scale,
-a,
+.archiveCredit,
 .caption {
   position: absolute;
   bottom: 4%;
@@ -338,7 +338,7 @@ footer svg {
   color: white;
   margin-bottom: 3px;
 }
-a {
+.archiveCredit {
   right: 3%;
   left: auto;
   text-decoration: none;
@@ -564,7 +564,7 @@ input {
     width: 23px;
   }
   nav span,
-  a {
+  .archiveCredit {
     display: none;
   }
   nav,

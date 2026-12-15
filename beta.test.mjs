@@ -9,6 +9,52 @@ import { replay } from "./replay.mjs"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 import { createHash } from "node:crypto"
+import { unzipSync } from "fflate"
+import { execFileSync } from "node:child_process"
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join, dirname } from "node:path"
+
+test("portable ZIP checks local ChatGPT setup without the checkout, npm, telescope file or pilot database", (t) => {
+  const bytes = readFileSync("dist/listener-local.zip")
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    readFileSync("dist/listener-local.sha256", "utf8").split(" ")[0],
+  )
+  const dir = mkdtempSync(join(tmpdir(), "listener-clean-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const [name, content] of Object.entries(unzipSync(bytes))) {
+    assert.match(name, /^Listener\/[\w@.\/-]+$/)
+    assert.doesNotMatch(
+      name,
+      /\.\.|sqlite|\.session|\.env|\.fil$|\.fits$|PROGRESS|\.generated|\.netlify/,
+    )
+    const file = join(dir, name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, content, { flag: "wx" })
+  }
+  const root = join(dir, "Listener")
+  const output = execFileSync(process.execPath, ["listener.mjs", "--check"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 15000,
+    env: {
+      NODE_USE_ENV_PROXY: "1",
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      NO_PROXY: "127.0.0.1",
+    },
+  })
+  assert.match(output, /sign-in route passed/)
+  assert.doesNotMatch(output, /authorize\?|state=|cookie|code_challenge/)
+  assert.equal(existsSync(join(root, "hip.fil")), false)
+  assert.equal(existsSync(join(root, "listener.sqlite")), false)
+})
 import { manifest, verifyCampaigns, identity } from "./campaigns.mjs"
 
 test("release manifest binds every input to a stable campaign and frozen measurements", async () => {

@@ -46,6 +46,16 @@
   padding: 12px 0;
   border-top: 1px solid var(--line);
 }
+.localSetup {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+.localSetup ol { padding-left: 20px; }
+.localSetup li { margin: 8px 0; }
+.survey a { color: #77ebdc; text-decoration: underline; }
+.localSetup code { color: #ffce80; overflow-wrap: anywhere; }
+.localSetup summary { cursor: pointer; }
 .eclipse svg {
   width: 100%;
   height: auto;

@@ -23,7 +23,7 @@ import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto"
 import { promisify } from "node:util"
 import { readFileSync } from "node:fs"
 import { extname } from "node:path"
-import { slice } from "./data.mjs"
+import { loadRecording } from "./power.mjs"
 import { analyze, count, method, source, sha, band } from "./science.mjs"
 const db = new DatabaseSync(process.env.LISTENER_DB || "listener.sqlite")
 const chat = connection(db)
@@ -55,7 +55,7 @@ const check = (ok, msg) => {
   if (!ok) throw Error(msg)
 }
 const cache = new Map()
-function reference(id) {
+function reference(id, slice) {
   if (!cache.has(id))
     cache.set(
       id,
@@ -264,7 +264,9 @@ export const server = createServer(async (req, res) => {
     if (/^\/api\/cadence\/\d+$/.test(path))
       return send(section(cadences, Number(path.split("/").pop())))
     if (/^\/api\/data\/\d+$/.test(path)) {
-      const bytes = slice(Number(path.split("/").pop()))
+      const id = Number(path.split("/").pop())
+      check(Number.isInteger(id) && id>=0 && id<count,"Unknown window")
+      const bytes = (await loadRecording())(id)
       res.setHeader("Content-Type", "application/octet-stream")
       return res.end(Buffer.from(bytes.buffer))
     }
@@ -451,6 +453,8 @@ export const server = createServer(async (req, res) => {
       return send({ player, id })
     }
     if (path === "/api/submit") {
+      // Finish I/O before checking the live lease and committing synchronously.
+      const slice = id < count ? await loadRecording() : undefined
       const lease = sql("SELECT * FROM leases WHERE id=? AND player=?").get(
         id,
         player,
@@ -459,7 +463,7 @@ export const server = createServer(async (req, res) => {
         lease && lease.expires > Date.now(),
         "Reservation expired. Please try again.",
       )
-      const result = reference(id)
+      const result = reference(id,slice)
       check(
         JSON.stringify(body.result) === JSON.stringify(result),
         "Measurement mismatch",

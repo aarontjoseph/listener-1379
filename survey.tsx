@@ -1084,14 +1084,56 @@ export function Survey({
           ) : (
             c.provider === "ChatGPT" &&
             !loopback && (
-              <p>
-                ChatGPT plan access requires Listener running on your computer.{" "}
-                <a href="/listener-source.tar.gz" download>
-                  Download Listener
-                </a>{" "}
-                and follow the README. Select Network → Join public beta in the
-                local app to contribute radio results.
-              </p>
+              <div className="localSetup">
+                <strong>Connect ChatGPT on your computer</strong>
+                <p>
+                  Plan sign-in runs in the local app. Your ChatGPT session stays
+                  on that computer.
+                </p>
+                <a
+                  href="http://127.0.0.1:5190/?setup=ai"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open the running local app ↗
+                </a>
+                <ol>
+                  <li>
+                    <a href="/listener-local.zip" download>
+                      Download Listener ZIP
+                    </a>{" "}
+                    and extract it into a private folder.
+                  </li>
+                  <li>
+                    With Node.js 24 installed, open a terminal in the Listener
+                    folder and run <code>node listener.mjs</code>.
+                  </li>
+                  <li>
+                    Open the local app above and select Continue with ChatGPT.
+                    Approval and a daily budget are separate steps.
+                  </li>
+                </ol>
+                <p>
+                  For public radio work, select Network → Join public beta
+                  before enabling reviews. Browser budgets and pilot logins are
+                  separate.
+                </p>
+                <details>
+                  <summary>Check the installation</summary>
+                  <p>
+                    Run <code>node listener.mjs --check</code> to test local
+                    setup without contacting ChatGPT. This cannot confirm plan
+                    eligibility.
+                  </p>
+                  <a href="/listener-local.sha256" download>
+                    ZIP checksum
+                  </a>{" "}
+                  ·{" "}
+                  <a href="/listener-source.tar.gz" download>
+                    Source code
+                  </a>
+                </details>
+              </div>
             )
           )}
           {c.provider === "ChatGPT" &&
@@ -1123,15 +1165,17 @@ export function Survey({
                 </button>
               </>
             ))}
-          <p>
-            Automatically review results as you scan in this tab until you stop,
-            close it or reach today's allocation.{" "}
-            {c.provider === "ChatGPT"
-              ? "One request per target uses ChatGPT plan allowance or credits. Output length varies."
-              : c.provider === "Ollama"
-                ? "Requires a local model."
-                : "One request per system. Paid provider rates apply."}
-          </p>
+          {(c.provider !== "ChatGPT" || loopback) && (
+            <p>
+              Automatically review results as you scan in this tab until you
+              stop, close it or reach today's allocation.{" "}
+              {c.provider === "ChatGPT"
+                ? "One request per target uses ChatGPT plan allowance or credits. Output length varies."
+                : c.provider === "Ollama"
+                  ? "Requires a local model."
+                  : "One request per system. Paid provider rates apply."}
+            </p>
+          )}
           {a.credits || a.reviewing ? (
             <>
               <AllocationPanel key={c.provider} provider={c.provider} locked />
@@ -1142,6 +1186,7 @@ export function Survey({
           ) : (
             <>
               <select
+                aria-label="AI provider"
                 value={c.provider}
                 onChange={(e) =>
                   a.configure({ ...defaults, provider: e.target.value })
@@ -1152,70 +1197,77 @@ export function Survey({
                 <option>OpenAI</option>
                 <option>OpenRouter</option>
               </select>
-              {c.provider === "ChatGPT" ? (
-                models.length > 0 && (
-                  <select
-                    aria-label="ChatGPT model"
-                    value={c.model}
-                    onChange={(e) =>
-                      a.configure({ ...c, model: e.target.value })
+              {(c.provider !== "ChatGPT" || loopback) && (
+                <>
+                  {c.provider === "ChatGPT" ? (
+                    models.length > 0 && (
+                      <select
+                        aria-label="ChatGPT model"
+                        value={c.model}
+                        onChange={(e) =>
+                          a.configure({ ...c, model: e.target.value })
+                        }
+                      >
+                        {models.map((m) => (
+                          <option key={m} value={m}>
+                            {labels[m] || m}
+                          </option>
+                        ))}
+                      </select>
+                    )
+                  ) : (
+                    <input
+                      value={c.model}
+                      placeholder="Model ID"
+                      onChange={(e) =>
+                        a.configure({ ...c, model: e.target.value.trim() })
+                      }
+                    />
+                  )}
+                  {c.provider !== "Ollama" && c.provider !== "ChatGPT" && (
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={c.key}
+                      placeholder="Provider key"
+                      onChange={(e) =>
+                        a.configure({ ...c, key: e.target.value.trim() })
+                      }
+                    />
+                  )}
+                  {c.provider === "ChatGPT" ? (
+                    <p>
+                      Listener sends measurements through the local server.
+                      Reviews stay on this device. Your pilot identity is
+                      separate.
+                    </p>
+                  ) : (
+                    <p>
+                      The browser sends catalog or radio measurements directly
+                      to the provider. Keys stay in memory. Reviews are saved on
+                      this device.
+                    </p>
+                  )}
+                  <AllocationPanel key={c.provider} provider={c.provider} />
+                  <button
+                    className="primary"
+                    disabled={
+                      !!a.queue.length ||
+                      !c.model ||
+                      (c.provider === "ChatGPT"
+                        ? loading ||
+                          !c.connectionId ||
+                          !models.includes(c.model)
+                        : c.provider !== "Ollama" && !c.key)
                     }
+                    onClick={() => {
+                      if (a.enable()) open("")
+                    }}
                   >
-                    {models.map((m) => (
-                      <option key={m} value={m}>
-                        {labels[m] || m}
-                      </option>
-                    ))}
-                  </select>
-                )
-              ) : (
-                <input
-                  value={c.model}
-                  placeholder="Model ID"
-                  onChange={(e) =>
-                    a.configure({ ...c, model: e.target.value.trim() })
-                  }
-                />
+                    Enable automatic reviews
+                  </button>
+                </>
               )}
-              {c.provider !== "Ollama" && c.provider !== "ChatGPT" && (
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={c.key}
-                  placeholder="Provider key"
-                  onChange={(e) =>
-                    a.configure({ ...c, key: e.target.value.trim() })
-                  }
-                />
-              )}
-              {c.provider === "ChatGPT" ? (
-                <p>
-                  Listener sends measurements through the local server. Reviews
-                  stay on this device. Your pilot identity is separate.
-                </p>
-              ) : (
-                <p>
-                  The browser sends catalog or radio measurements directly to
-                  the provider. Keys stay in memory. Reviews are saved on this
-                  device.
-                </p>
-              )}
-              <AllocationPanel key={c.provider} provider={c.provider} />
-              <button
-                className="primary"
-                disabled={
-                  !!a.queue.length ||
-                  !c.model ||
-                  (c.provider === "ChatGPT"
-                    ? loading || !c.connectionId || !models.includes(c.model)
-                    : c.provider !== "Ollama" && !c.key)
-                }
-                onClick={() => {
-                  if (a.enable()) open("")
-                }}
-              >
-                Enable automatic reviews
-              </button>
             </>
           )}
         </>

@@ -10,7 +10,11 @@ Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, font
 
 ## Run
 
-Use Node 24 and tar. Install with `npm ci`, then run `npm run dev` to type-check, build and start the Node server. Open http://127.0.0.1:5190/. After the first build, `npm start` restarts the server. Rebuild frontend changes with `npm run build`. Do not serve the project root or use static-only hosting. Browser compute requires the same-origin API. The first start downloads the 71,565,694-byte telescope recording if hip.fil is absent and verifies its SHA-256. A local copy is already present in this workspace. Run `npm test` for the reference benchmark and isolated in-memory network tests.
+For ChatGPT plan sign-in, [download the local app](https://listener-1379.netlify.app/listener-local.zip) and extract it into a private writable folder. With Node.js 24 installed, open a terminal in the extracted Listener folder and run `node listener.mjs`. Keep the terminal open and visit [local AI setup](http://127.0.0.1:5190/?setup=ai). Press Ctrl+C to stop the server. This package includes the built interface, server dependencies and a source archive. The [ZIP checksum](https://listener-1379.netlify.app/listener-local.sha256) identifies the current download.
+
+Use `node listener.mjs --check` to verify the local app and authorization URL in memory. This check does not contact ChatGPT, use tokens, create a database or confirm plan access. If port 5190 is occupied, close the previous Listener instance first. Keep the application folder private after use. The running app stores pilot accounts, local registrations and results in SQLite. To share the software, send the original download link.
+
+To build from source, use Node 24 and tar. Install with `npm ci`, then run `npm run dev` to type-check, build and start the Node server. Open http://127.0.0.1:5190/. After the first build, `npm start` restarts the server. Rebuild frontend changes with `npm run build`. Do not serve the project root or use static-only hosting. Browser compute requires the same-origin API. The first HIP 35136 power request downloads the 71,565,694-byte telescope recording if hip.fil is absent and verifies its SHA-256. Sign-in, planet screens and cadence analysis can start without it. Run `npm test` for the reference benchmark and isolated in-memory network tests.
 
 ## First expedition
 
@@ -200,4 +204,4 @@ stars.json is a snapshot from December 13, 2026 Pacific time. It contains 426 pl
 
 ## Optional container build
 
-The Dockerfile is provided for staging and has not been tested here. Build with `docker build -t listener-1379 .` and run with `docker run --rm -p 127.0.0.1:5190:5190 -v listener-state:/state listener-1379` after stopping any local server on the same port. Container startup needs outbound HTTPS for the checksum-verified filterbank download. The named volume keeps accounts and results between runs.
+The Dockerfile is provided for staging and has not been tested here. Build with `docker build -t listener-1379 .` and run with `docker run --rm -p 127.0.0.1:5190:5190 -v listener-state:/state listener-1379` after stopping any local server on the same port. HIP 35136 analysis needs outbound HTTPS for the checksum-verified filterbank download. The named volume keeps accounts and results between runs. Use the local Node app outside Docker for ChatGPT sign-in.

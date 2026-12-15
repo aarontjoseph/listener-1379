@@ -8,7 +8,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/jose ./node_modules/jose
-COPY campaigns.mjs replay.mjs verify-evidence.mjs compute.mjs window-hashes.json ./
+COPY campaigns.mjs replay.mjs verify-evidence.mjs compute.mjs window-hashes.json power.mjs ./
 COPY timing-cluster.mjs calibration.mjs interval.mjs ./
 COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs ./
 RUN mkdir /state && chown node:node /state /app

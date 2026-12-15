@@ -402,6 +402,44 @@ test(
         await p.close()
       },
     )
+    await t.test(
+      "hosted AI setup offers a manual local handoff and never probes localhost",
+      async () => {
+        const p = await page(390, 844)
+        const calls = []
+        await p.route("https://listener.test/**", async (route) => {
+          const req = route.request()
+          const url = new URL(req.url())
+          calls.push(url.pathname)
+          if (req.method() !== "GET" || url.pathname.startsWith("/api/chat/"))
+            return route.abort()
+          const response = await fetch(origin + url.pathname)
+          return route.fulfill({
+            status: response.status,
+            contentType: response.headers.get("content-type"),
+            body: Buffer.from(await response.arrayBuffer()),
+          })
+        })
+        await p.goto("https://listener.test/?setup=ai")
+        const link = p.getByText("Download Listener ZIP")
+        await link.waitFor()
+        await link.click({trial:true})
+        assert.equal(await link.getAttribute("href"), "/listener-local.zip")
+        assert.equal(
+          await p.getByText(/Open the running local app/).getAttribute("href"),
+          "http://127.0.0.1:5190/?setup=ai",
+        )
+        assert.equal(await p.getByPlaceholder("Enter your total").count(), 0)
+        await p.getByLabel("AI provider").selectOption("Ollama")
+        await p.getByPlaceholder("Enter your total").waitFor()
+        assert.ok(
+          !calls.some(
+            (path) => path.startsWith("/api/chat/") || path.endsWith(".zip"),
+          ),
+        )
+        await p.close()
+      },
+    )
     assert.deepEqual(errors, [])
     assert.deepEqual(blocked, [])
   },

@@ -1,0 +1,67 @@
+import { readFileSync, writeFileSync, lstatSync, readdirSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { zipSync } from "fflate"
+
+const entries = {}
+function add(file, name = file) {
+  if (!lstatSync(file).isFile() || name.includes("..") || name.includes("\\"))
+    throw Error("Invalid archive file")
+  entries["Listener/" + name] = readFileSync(file)
+}
+for (const file of `
+listener.mjs server.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs
+window-hashes.json cadences.json radio-stars.json LICENSE README.md METHODS.md
+dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html
+node_modules/jose/package.json node_modules/jose/LICENSE.md
+`
+  .trim()
+  .split(/\s+/))
+  add(file)
+for (const dep of [
+  "react",
+  "react-dom",
+  "scheduler",
+  "lucide-react",
+  "three",
+  "@fontsource/space-grotesk",
+  "@fontsource/ibm-plex-mono",
+])
+  add(
+    "node_modules/" + dep + "/LICENSE",
+    "licenses/" + dep.replace("/", "-") + ".txt",
+  )
+for (const name of readdirSync("dist/assets")) {
+  if (
+    !/^(?:index|calibration\.worker|radio\.worker|three\.webgpu|tess-\d+(?:-s\d+)?|(?:ibm-plex-mono|space-grotesk)-latin-\d+-normal)-[\w-]+\.(?:js|css|woff2?)$/.test(
+      name,
+    )
+  )
+    throw Error("Unexpected frontend artifact: " + name)
+  add("dist/assets/" + name)
+}
+for (const name of readdirSync("node_modules/jose/dist/webapi", {
+  recursive: true,
+})) {
+  const path = name.replaceAll("\\", "/")
+  if (/^[\w/-]+\.js$/.test(path)) add("node_modules/jose/dist/webapi/" + path)
+}
+entries["Listener/START-HERE.txt"] = Buffer.from(`Listener 1379
+Extract the entire ZIP into a private writable folder. Use Node.js 24.
+In the Listener directory run
+
+  node listener.mjs
+
+Open http://127.0.0.1:5190/?setup=ai on this computer.
+To contribute radio results, use Network > Join public beta before enabling reviews.
+Only enable AI after checking your plan and daily token allowance.
+To check the installation without signing in, run node listener.mjs --check.
+Keep listener.sqlite, its side files and your browser profile private.
+The first HIP 35136 power request retrieves a 72 MB telescope file.
+Source code is in dist/listener-source.tar.gz. See README.md for details.
+`)
+const bytes = zipSync(entries, { level: 6, mtime: new Date(2020, 0, 1) })
+writeFileSync("dist/listener-local.zip", bytes)
+writeFileSync(
+  "dist/listener-local.sha256",
+  createHash("sha256").update(bytes).digest("hex") + "  listener-local.zip\n",
+)

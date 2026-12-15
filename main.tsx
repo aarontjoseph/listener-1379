@@ -413,6 +413,7 @@ function App() {
       </div>
       {!tour && (
         <a
+          className="archiveCredit"
           href="https://exoplanetarchive.ipac.caltech.edu/docs/API_PS_columns.html"
           target="_blank"
           rel="noreferrer"
