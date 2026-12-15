@@ -164,6 +164,10 @@ Sign-in has been tested locally with signed test credentials and a simulated bro
 
 ## Model reviews
 
+In AI setup, **Review completed radio work** lets you revisit your validated radio windows that have no private AI review on this device. Choose a maximum count (one by default) and click **Review saved windows**. Flagged windows come first, then the newest. Listener rechecks the archive and reproduces the measurement before each request. It sends public target and measurement details and keeps your pilot name and private log text out of the prompt. Reviews preserve the original log entries and award no extra points.
+
+This one-time batch uses your daily allocation (initially 20% of the total you enter). Provider charges may apply. **Stop reviews** or close the panel to cancel. An interrupted request can retain its token reserve. Future scans still require separate AI approval.
+
 Open an evidence report, expand AI review and supply a model ID. The browser calls Ollama on localhost port 11434, OpenAI or OpenRouter only after Send. Provider support depends on local CORS configuration, credentials and compatibility with chat completions. The app does not store keys. Reviewers can explicitly share an allowed follow-up category with model ID and provider. These self-reported suggestions are separate from scoring. Never paste secrets into public fields. Provider spending and availability are not verified by the server.
 
 ## Hosting status

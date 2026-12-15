@@ -437,7 +437,7 @@ function App() {
         page={panel}
         go={show}
         state={research}
-        running={!!actions.queue.length || !!actions.auto}
+        running={!!actions.queue.length || !!actions.auto || actions.reviewing}
       />
       {panel && !panel.startsWith("Inspect/") && !pages.includes(panel) && (
         <div className="shade" onClick={() => show("")}>

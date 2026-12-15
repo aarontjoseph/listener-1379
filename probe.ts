@@ -3,24 +3,30 @@ import type { analyze } from "./science.mjs"
 type Measurement =
   | { result: Comparison }
   | { result: ReturnType<typeof analyze>; thirds: number[] }
-export function measure(id: number): Promise<Measurement> {
+export function measure(
+  id: number,
+  signal?: AbortSignal,
+): Promise<Measurement> {
+  signal?.throwIfAborted()
   const worker = new Worker(new URL("./radio.worker.ts", import.meta.url), {
     type: "module",
   })
+  let cancel: () => void, timer: ReturnType<typeof setTimeout>
   return new Promise<Measurement>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(Error("Observation timed out.")),
-      90000,
-    )
+    cancel = () => reject(signal?.reason)
+    signal?.addEventListener("abort", cancel, { once: true })
+    timer = setTimeout(() => reject(Error("Observation timed out.")), 90000)
     worker.onmessage = ({ data }) => {
-      clearTimeout(timer)
       if (data.error) reject(Error(data.error))
       else resolve(data)
     }
     worker.onerror = () => {
-      clearTimeout(timer)
       reject(Error("Research worker could not start."))
     }
     worker.postMessage(id)
-  }).finally(() => worker.terminate())
+  }).finally(() => {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", cancel)
+    worker.terminate()
+  })
 }

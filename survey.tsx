@@ -1,5 +1,5 @@
 import { targets, hostFor, describe } from "./cadence.mjs"
-import { campaigns, contains, scope } from "./campaigns.mjs"
+import { campaigns, contains, scope, identity } from "./campaigns.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
@@ -165,6 +165,15 @@ type Report = {
   tokens?: number
 }
 type Records = Record<string, Report>
+function reviewedWindow(records: Records, id: number) {
+  const entry = records[hostFor(id)]
+  return (
+    !!entry &&
+    [entry, ...(entry.previous ?? [])].some(
+      (item) => item.windowId === id && item.ai,
+    )
+  )
+}
 function downloadLog(records: Records) {
   const data = JSON.stringify(
     {
@@ -284,6 +293,8 @@ export function useSurvey(
   const [queue, list] = useState<Star[]>([]),
     waiting = useRef<Star[]>([])
   const [reviewing, busy] = useState(false)
+  const [batchStatus, showBatch] = useState("")
+  const savedBatch = useRef<AbortController | null>(null)
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
   const [campaign, setCampaign] = useState("")
@@ -334,6 +345,9 @@ export function useSurvey(
               ],
       }
     }
+    persist(s, r)
+  }
+  function persist(s: Star, r: Report) {
     const next = { ...current.current, [s.hostname]: r }
     current.current = next
     set(next)
@@ -348,6 +362,10 @@ export function useSurvey(
     }
   }
   function stopAI() {
+    if (savedBatch.current) {
+      savedBatch.current.abort()
+      showBatch("Stopped. Completed reviews are in Log.")
+    }
     autoConsent.current = false
     budget.current = null
     arm(0)
@@ -356,7 +374,120 @@ export function useSurvey(
     settings.current = defaults
     configure((c) => ({ ...c, key: "" }))
   }
+  const pendingRadio = useMemo(() => {
+    const { player, runs } = network.network
+    if (!player || network.offline) return []
+    return runs
+      .filter((r) => r.player === player && !reviewedWindow(records, r.id))
+      .sort(
+        (a, b) =>
+          Number(!!b.result.hits) - Number(!!a.result.hits) || b.at - a.at,
+      )
+  }, [network.network, network.offline, records])
+  const stopSaved = () => savedBatch.current?.abort()
+  useEffect(() => stopSaved, [network.network.player])
+  async function reviewSaved(limit: number) {
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > pendingRadio.length ||
+      waiting.current.length ||
+      activeAuto.current ||
+      savedBatch.current ||
+      controller.current ||
+      budget.current
+    )
+      return
+    const { provider } = config
+    const approval = {
+      provider,
+      day: dayKey(),
+      limit: allocation(preference(provider)),
+    }
+    if (!available(approval)) {
+      warn("Enter a daily budget with tokens left for research.")
+      return
+    }
+    const ctl = new AbortController()
+    savedBatch.current = ctl
+    busy(true)
+    warn("")
+    let done = 0
+    try {
+      for (const { id, result } of pendingRadio.slice(0, limit)) {
+        ctl.signal.throwIfAborted()
+        const s = stars.find((t) => t.hostname === hostFor(id))
+        if (!s || reviewedWindow(current.current, id)) continue
+        showBatch(
+          `Reviewing ${done + 1} of ${limit} · ${s.hostname} · #${id + 1}`,
+        )
+        const measurement = await measure(id, ctl.signal)
+        const computed = measurement.result
+        if (
+          !Object.keys(computed).every(
+            (key) => Reflect.get(computed, key) === Reflect.get(result, key),
+          )
+        )
+          throw Error(
+            "Archived measurement differs from your validated result.",
+          )
+        const report = {
+          windowId: id,
+          summary:
+            identity(id).key +
+            " · " +
+            ("thirds" in measurement
+              ? JSON.stringify({
+                  ...measurement.result,
+                  aboveThresholdByThird: measurement.thirds,
+                })
+              : describe(id, measurement.result)) +
+            " · Interference remains possible.",
+        }
+        const reviewed = await interpret(
+          approval,
+          config,
+          s,
+          report,
+          AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)]),
+        )
+        ctl.signal.throwIfAborted()
+        const last = current.current[s.hostname]
+        const supplemental = {
+          ai: reviewed.ai,
+          model: reviewed.model,
+          tokens: reviewed.tokens,
+        }
+        if (!last) persist(s, reviewed)
+        else if (last.windowId === id) persist(s, { ...last, ...supplemental })
+        else {
+          const prior = last.previous ?? []
+          const previous = prior.some((r) => r.windowId === id)
+            ? prior.map((r) =>
+                r.windowId === id ? { ...r, ...supplemental } : r,
+              )
+            : [...prior, reviewed]
+          persist(s, { ...last, previous })
+        }
+        done++
+        if (!reviewed.tokens)
+          throw Error("Usage unavailable. Reserve retained.")
+      }
+      ctl.signal.throwIfAborted()
+      showBatch(
+        `Saved ${done} private ${done === 1 ? "review" : "reviews"} in Log. Automatic reviews are off.`,
+      )
+    } catch (e) {
+      showBatch(`Stopped after ${done} of ${limit} saved reviews.`)
+      if (!ctl.signal.aborted) warn(String(e))
+    } finally {
+      savedBatch.current = null
+      busy(false)
+      stopAI()
+    }
+  }
   function enable() {
+    showBatch("")
     const provider = config.provider
     const approval = {
       provider,
@@ -747,6 +878,10 @@ export function useSurvey(
       }
     },
     reviewing,
+    pendingRadio,
+    reviewSaved,
+    stopSaved,
+    batchStatus,
     select,
     add,
     error,
@@ -790,11 +925,22 @@ export function Survey({
   const report = s && a.records[s.hostname],
     c = a.config
   const coverage = s && a.coverage.get(s.hostname)
+  const [batchSize, changeBatch] = useState(1)
+  useEffect(() => {
+    if (mode === "AI") return a.stopSaved
+  }, [mode])
   const [models, setModels] = useState<string[]>([]),
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
     [loading, wait] = useState(false)
+  const unavailable =
+    !!a.queue.length ||
+    !c.model ||
+    (c.provider === "ChatGPT"
+      ? loading || !c.connectionId || !models.includes(c.model)
+      : c.provider !== "Ollama" && !c.key)
+  const nextSaved = a.pendingRadio[0]
   async function connect(newAccount = false) {
     notify("")
     wait(true)
@@ -1059,6 +1205,7 @@ export function Survey({
       {mode === "AI" ? (
         <>
           <h2>AI discovery</h2>
+          {a.batchStatus && <p role="status">{a.batchStatus}</p>}
           {c.provider === "ChatGPT" && authError && (
             <>
               <p role="alert">{authError}</p>
@@ -1249,17 +1396,47 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {nextSaved && !a.auto && (
+                    <div className="autoScan">
+                      <strong>Review completed radio work</strong>
+                      <p>
+                        {a.pendingRadio.length} unreviewed · flagged windows
+                        first. Next is {hostFor(nextSaved.id)} #
+                        {nextSaved.id + 1}. Each review rechecks the archive and
+                        sends one measurement with catalog context to{" "}
+                        {c.provider}. No new claims or points.
+                      </p>
+                      <label>
+                        Maximum reviews
+                        <input
+                          type="number"
+                          min={1}
+                          max={a.pendingRadio.length}
+                          step={1}
+                          value={batchSize || ""}
+                          onChange={(e) => changeBatch(Number(e.target.value))}
+                        />
+                      </label>
+                      <button
+                        disabled={
+                          unavailable ||
+                          !Number.isSafeInteger(batchSize) ||
+                          batchSize < 1 ||
+                          batchSize > a.pendingRadio.length
+                        }
+                        onClick={() => void a.reviewSaved(batchSize)}
+                      >
+                        Review saved windows
+                      </button>
+                      <p>
+                        Uses today’s allocation. Closing AI setup stops this
+                        batch. Automatic reviews stay off.
+                      </p>
+                    </div>
+                  )}
                   <button
                     className="primary"
-                    disabled={
-                      !!a.queue.length ||
-                      !c.model ||
-                      (c.provider === "ChatGPT"
-                        ? loading ||
-                          !c.connectionId ||
-                          !models.includes(c.model)
-                        : c.provider !== "Ollama" && !c.key)
-                    }
+                    disabled={unavailable}
                     onClick={() => {
                       if (a.enable()) open("")
                     }}

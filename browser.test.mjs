@@ -423,7 +423,7 @@ test(
         await p.goto("https://listener.test/?setup=ai")
         const link = p.getByText("Download Listener ZIP")
         await link.waitFor()
-        await link.click({trial:true})
+        await link.click({ trial: true })
         assert.equal(await link.getAttribute("href"), "/listener-local.zip")
         assert.equal(
           await p.getByText(/Open the running local app/).getAttribute("href"),
@@ -436,6 +436,117 @@ test(
           !calls.some(
             (path) => path.startsWith("/api/chat/") || path.endsWith(".zip"),
           ),
+        )
+        await p.close()
+      },
+    )
+    await t.test(
+      "saved radio reviews replay personal windows in priority order without publishing or arming future scans",
+      async () => {
+        const p = await page(1440, 900)
+        const runs = []
+        for (const id of [262, 256, 257]) {
+          const scans = await (
+            await fetch(origin + "/api/cadence/" + id)
+          ).json()
+          runs.push({
+            id,
+            player: id === 257 ? "Elsewhere" : "PrivatePilot",
+            at: id === 262 ? 1 : 2,
+            probe: "PrivateProbe",
+            points: 10,
+            result: compare(scans, id),
+          })
+        }
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() === "POST") posts.push(new URL(r.url()).pathname)
+        })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: {
+              player: "PrivatePilot",
+              runs,
+              active: [],
+              reviews: [],
+              leaderboard: [],
+            },
+          }),
+        )
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "51 Peg": {
+                windowId: 256,
+                summary: "PRIVATE LOG",
+                previous: [{ windowId: 262, summary: "PRIVATE PRIOR" }],
+              },
+            }),
+          ),
+        )
+        const initial = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/2 unreviewed/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const limit = p.getByLabel("Maximum reviews")
+        const start = p.getByText("Review saved windows", { exact: true })
+        assert.equal(await limit.inputValue(), "1")
+        await limit.fill("3")
+        assert.ok(await start.isDisabled())
+        await limit.fill("2")
+        await p.getByPlaceholder("Enter your total").fill("1000")
+        await start.click()
+        await p.getByText(/This review needs a reserve/).waitFor()
+        assert.equal(reviews.length, initial)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        let paused
+        await p.route(
+          origin + "/api/chat/review",
+          (route) => {
+            paused = route
+          },
+          {
+            times: 1,
+          },
+        )
+        const request = p.waitForRequest(origin + "/api/chat/review")
+        await start.click()
+        await request
+        await p.getByText("Stop reviews", { exact: true }).click()
+        await p.getByText(/Stopped after 0 of 2/).waitFor()
+        await paused.abort()
+        assert.equal(reviews.length, initial)
+        await p.getByText(/2 unreviewed/).waitFor()
+        await start.click()
+        await p.getByText(/Saved 2 private reviews/).waitFor()
+        assert.equal(reviews.length, initial + 2)
+        assert.match(reviews[initial].input, /cadence-v1\/cadence-1\/6/)
+        assert.match(reviews[initial + 1].input, /cadence-v1\/cadence-1\/0/)
+        assert.doesNotMatch(
+          JSON.stringify(reviews.slice(initial)),
+          /PRIVATE|Elsewhere|PrivatePilot|PrivateProbe/,
+        )
+        assert.ok(
+          posts.every(
+            (path) =>
+              path === "/api/chat/status" || path === "/api/chat/review",
+          ),
+        )
+        assert.equal(await start.count(), 0)
+        await p.getByText(/74 reported/).waitFor()
+        const saved = await p.evaluate(
+          () => JSON.parse(localStorage.getItem("survey1"))["51 Peg"],
+        )
+        assert.equal(saved.windowId, 256)
+        assert.equal(saved.summary, "PRIVATE LOG")
+        assert.equal(saved.previous[0].summary, "PRIVATE PRIOR")
+        assert.equal(saved.previous[0].windowId, 262)
+        assert.equal(saved.previous[0].ai, "Simulated review")
+        await p.getByText("AI setup", { exact: true }).click()
+        assert.equal(
+          await p.getByLabel("Include enabled AI reviews").count(),
+          0,
         )
         await p.close()
       },
