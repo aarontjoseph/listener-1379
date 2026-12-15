@@ -251,7 +251,11 @@ test("poll batches isolate sessions, cursors and deployment stores, and recover 
   assert.equal(compact.player, "")
   assert.equal(compact.leaderboard, undefined)
   assert.equal((await other.json()).runs.length, 0)
-  const tag = guest.headers.get("etag")
+  assert.equal(guest.headers.get("etag"), null)
+  const tag = (await poll({ "x-listener-runs": compact.cursor })).headers.get(
+    "etag",
+  )
+  assert.ok(tag)
   const results = await Promise.all(
     Array.from({ length: 65 }, (_, i) =>
       poll({
@@ -261,17 +265,18 @@ test("poll batches isolate sessions, cursors and deployment stores, and recover 
       }),
     ),
   )
-  assert.equal(reads, 3)
+  assert.equal(reads, 4)
+  assert.equal(results[0].headers.get("etag"), null)
   assert.deepEqual((await results[0].json()).runs, data.runs)
   assert.equal((await results[1].json()).player, "TestPilot")
   assert.ok(results.slice(2).every((r) => r.status === 304))
   fail = true
   const failed = await Promise.allSettled([poll(), poll(auth)])
   assert.ok(failed.every((r) => r.status === "rejected"))
-  assert.equal(reads, 4)
+  assert.equal(reads, 5)
   fail = false
   assert.equal((await poll()).status, 200)
-  assert.equal(reads, 5)
+  assert.equal(reads, 6)
 })
 test("a later poll observes a new version while an older read is outstanding", async () => {
   const cache = {}
@@ -347,14 +352,11 @@ test("history cursors resume across cold starts and reset when a prior submissio
   assert.equal(initial.base, null)
   assert.deepEqual(initial.runs, data.runs)
   assert.equal(initial.leaderboard, undefined)
-  assert.equal(
-    (await poll(initial.cursor, first.headers.get("etag"))).status,
-    304,
-  )
+  const tag = (await poll(initial.cursor)).headers.get("etag")
+  assert.ok(tag)
+  assert.equal((await poll(initial.cursor, "W/" + tag)).status, 304)
   data.active.push({ id: 1, player: "B", expires: Date.now() + 60000 })
-  const busy = await (
-    await poll(initial.cursor, first.headers.get("etag"))
-  ).json()
+  const busy = await (await poll(initial.cursor, tag)).json()
   assert.deepEqual(busy.runs, [])
   assert.equal(busy.active.length, 1)
   assert.equal(busy.cursor, initial.cursor)

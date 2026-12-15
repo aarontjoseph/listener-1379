@@ -133,12 +133,14 @@ async function readState(store, request, headers, key, cache) {
   headers.set("Vary", "Cookie, X-Listener-Runs")
   const etag =
     '"' + digest(identity + view.digest + (incremental ? "-compact" : "")) + '"'
-  headers.set("ETag", etag)
-  if (
-    request.headers.get("if-none-match") === etag &&
-    (!incremental || cursor === view.cursor)
-  )
-    return new Response(null, { status: 304, headers })
+  const validator = request.headers.get("if-none-match")
+  // Some hosts turn a 200 with a matching ETag into a 304 after the
+  // function returns. Omit that validator when a client needs history.
+  if (!incremental || cursor === view.cursor) {
+    headers.set("ETag", etag)
+    if (validator === etag || validator === "W/" + etag)
+      return new Response(null, { status: 304, headers })
+  }
   headers.set("Content-Type", "application/json")
   if (incremental) {
     const start = view.prefixes.get(cursor)
