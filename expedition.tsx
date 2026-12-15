@@ -22,6 +22,7 @@ function saveSheet(id: number, hash: string) {
 }
 import { fetchWindow, replay, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
+import { RadioChecks, radioContext } from "./RadioChecks"
 import { standings } from "./standings"
 import {
   archive,
@@ -308,8 +309,8 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
       </button>
       {hash && (
         <p role="status">
-          Input, provenance and measurement match. Two implementations agree
-          on the same recording. Signal origin remains unknown.
+          Input, provenance and measurement match. Two implementations agree on
+          the same recording. Signal origin remains unknown.
           <br />
           Window SHA-256 · <code>{hash}</code>
           <br />
@@ -400,7 +401,7 @@ function Review({
       const input =
         "host" in result
           ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. " +
-            JSON.stringify(result)
+            JSON.stringify({ ...result, archiveChecks: radioContext(id) })
           : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with exactly one line: Control pointing, Instrument check, Repeat observation, No follow-up. " +
             JSON.stringify(result)
       const signal = AbortSignal.any([
@@ -1057,6 +1058,7 @@ export function Expedition({
                   follow-up only. Absence from a published list does not
                   establish an empty sky.
                 </p>
+                <RadioChecks id={comparison.id} />
                 <DriftPlot
                   key={comparison.id}
                   scans={comparison.scans}

@@ -1158,7 +1158,9 @@ test("cross-pointing matches count hosts once, include exact boundaries and keep
   assert.throws(() => bandWindows(2))
   assert.throws(() => interferenceReport(262, []))
 })
+import diagnostics from "./radio-diagnostics.json" with { type: "json" }
 test("all retained cadence hits agree with a brute force control search on unfiltered source lists", () => {
+  assert.equal(diagnostics.length, 15)
   const counts = [0, 0, 0]
   const bands = Array.from({ length: 9 }, (_, i) =>
     bandWindows(256 + i).map((id) => ({ id, scans: section(cadences, id) })),
@@ -1166,6 +1168,8 @@ test("all retained cadence hits agree with a brute force control search on unfil
   for (const band of bands)
     for (const { id } of band) {
       const report = interferenceReport(id, band)
+      const summary = diagnostics.find((r) => r.id === id)
+      assert.equal(summary?.hits.length ?? 0, report.candidates.length)
       assert.equal(report.comparisonDirections, 15)
       for (const hit of report.candidates) {
         for (const [i, row] of hit.sensitivity.entries()) {
@@ -1181,6 +1185,12 @@ test("all retained cadence hits agree with a brute force control search on unfil
               ),
           )
           assert.equal(row.control, control.length)
+          const compact = summary.hits[report.candidates.indexOf(hit)]
+          assert.equal(compact.frequencyMHz, hit.frequencyMHz)
+          assert.equal(
+            compact[`controlMatchesWithin${row.toleranceHz}Hz`],
+            control.length,
+          )
           if (row.control) counts[i]++
         }
         assert.ok(hit.matches.every((m) => m.window !== report.window))

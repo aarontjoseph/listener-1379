@@ -231,6 +231,14 @@ test(
         await p.getByText("Investigations", { exact: true }).click()
         await p.getByText(/Repeated · 1/).click()
         await p.locator(".record button").first().click()
+        const checks = p.getByRole("region", {
+          name: "Archived interference checks",
+        })
+        await checks.getByText("Control matches · 2 of 2 hits").waitFor()
+        await checks.getByText("Compare frequencies and drift").click()
+        await checks
+          .getByText(/listed 108.56, stationary 67.31, reversed 26.76/)
+          .waitFor()
         await p.getByText("Replay measurement", { exact: true }).click()
         await p.getByText(/Input, provenance and measurement match/).waitFor()
         await p.getByText(/Two implementations agree/).waitFor()
@@ -611,6 +619,9 @@ test(
         await p.getByText(/Saved 2 private reviews/).waitFor()
         assert.equal(reviews.length, initial + 2)
         assert.match(reviews[initial].input, /cadence-v1\/cadence-1\/6/)
+        assert.match(reviews[initial].input, /"controlMatchesWithin600Hz":4/)
+        assert.match(reviews[initial].input, /"reversed":26.76/)
+        assert.doesNotMatch(reviews[initial + 1].input, /archiveChecks/)
         assert.match(reviews[initial + 1].input, /cadence-v1\/cadence-1\/0/)
         assert.doesNotMatch(
           JSON.stringify(reviews.slice(initial)),

@@ -4,6 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
+import { RadioChecks, radioContext } from "./RadioChecks"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
@@ -209,6 +210,7 @@ async function interpret(
   s: Star,
   report: Report,
   signal: AbortSignal,
+  radioMeasurement?: Awaited<ReturnType<typeof measure>>,
 ) {
   const { provider, model, key } = config
   const base =
@@ -232,7 +234,17 @@ async function interpret(
             distancePc: s.sy_dist,
             classification: s.st_spectype,
             planets: profile(s).planets,
-            measurement: report.summary,
+            measurement: radioMeasurement
+              ? {
+                  key: identity(report.windowId!).key,
+                  ...radioMeasurement.result,
+                  aboveThresholdByThird:
+                    "thirds" in radioMeasurement
+                      ? radioMeasurement.thirds
+                      : undefined,
+                }
+              : report.summary,
+            archiveChecks: radioContext(report.windowId),
           }),
       },
     ],
@@ -456,6 +468,7 @@ export function useSurvey(
           s,
           report,
           AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)]),
+          measurement,
         )
         ctl.signal.throwIfAborted()
         const last = current.current[s.hostname]
@@ -567,6 +580,7 @@ export function useSurvey(
     })
     try {
       let report: Report
+      let radioMeasurement: Awaited<ReturnType<typeof measure>> | undefined
       if (radio(s)) {
         // Parallel first claims must all use the same guest cookie.
         if (!network.network.player) {
@@ -600,6 +614,7 @@ export function useSurvey(
             throw Error("Assignment outside the selected campaign or target.")
           misses.current = 0
           const measurement = await measure(id)
+          radioMeasurement = measurement
           const { points } = await api("submit", {
             id,
             result: measurement.result,
@@ -688,6 +703,7 @@ export function useSurvey(
               s,
               report,
               ctl.signal,
+              radioMeasurement,
             )
             if (approval !== budget.current) return
             register(s, reviewed)
@@ -1551,6 +1567,7 @@ export function Survey({
                         : "")}
                 </p>
               )}
+              <RadioChecks id={report?.windowId} />
               {report?.ai && (
                 <details open>
                   <summary>
@@ -1565,6 +1582,7 @@ export function Survey({
                   {report.previous.map((entry) => (
                     <div key={entry.windowId}>
                       <p>{entry.summary}</p>
+                      <RadioChecks id={entry.windowId} />
                       {entry.ai && (
                         <p>
                           {entry.model} · {entry.tokens ?? "Unknown"} tokens ·{" "}

@@ -174,6 +174,8 @@ Sign-in has been tested locally with signed test credentials and a simulated bro
 
 ## Model reviews
 
+For retained radio hits, Listener shows **Control matches** in the star log and investigation view. Expand the comparison for counts at three frequency tolerances and the errors under three drift predictions. The release build checks these summaries against the archived data. If you enable model reviews, the same numbers accompany the radio measurement. No extra model call is needed. These checks add context without changing scores or candidate status.
+
 The local app checks that the browser returned its sign-in cookie before opening ChatGPT. If that check fails, allow cookies for 127.0.0.1 and retry from a single tab. AI setup shows the local session expiry time. When the session expires, sign in and enable reviews again. A review rejected locally before the request leaves your computer releases its token reserve. Interrupted requests and provider failures keep the reserve because usage may be unknown.
 
 In AI setup, **Review completed radio work** lets you revisit your validated radio windows that have no private AI review on this device. Choose a maximum count (one by default) and click **Review saved windows**. Flagged windows come first, then the newest. Listener rechecks the archive and reproduces the measurement before each request. It sends public target and measurement details and keeps your pilot name and private log text out of the prompt. Reviews preserve the original log entries and award no extra points.

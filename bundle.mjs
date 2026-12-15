@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { lstatSync, writeFileSync } from "node:fs"
 import { manifest } from "./campaigns.mjs"
+import "./build-diagnostics.mjs"
 
 // Explicit allowlist. Never package the checkout, database, credentials or local progress log.
 const files = `
@@ -13,6 +14,7 @@ bundle.mjs portable.mjs listener.mjs power.mjs benchmark.mjs server.mjs worker.m
 science.mjs science.d.mts cadence.mjs cadence.d.mts campaigns.mjs campaigns.d.mts
 calibration.mjs calibration.d.mts calibration.worker.ts CalibrationPanel.tsx calibrate-radio.mjs interval.mjs timing-cluster.mjs
 interference.mjs interference.d.mts InterferencePanel.tsx audit-cadence.mjs
+build-diagnostics.mjs radio-diagnostics.json RadioChecks.tsx
 cases.mjs cases.d.mts case-history.json .github/ISSUE_TEMPLATE/measurement-review.yml
 replay.mjs replay.d.mts verify-evidence.mjs compute.mjs crosscheck.mjs window-hashes.json
 index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx art.ts map.ts

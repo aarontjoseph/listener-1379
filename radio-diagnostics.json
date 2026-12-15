@@ -1,0 +1,491 @@
+[
+  {
+    "id": 262,
+    "key": "cadence-v1/cadence-1/6",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1681.417803,
+        "driftHzPerSecond": -0.039412,
+        "snr": 10.627429,
+        "matchesWithin600Hz": 4,
+        "controlMatchesWithin600Hz": 4,
+        "controlMatchesWithin100Hz": 0,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 6,
+        "rmsHz": {
+          "listed": 108.56,
+          "stationary": 67.31,
+          "reversed": 26.76,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1681.413002,
+        "driftHzPerSecond": -0.039412,
+        "snr": 14.676454,
+        "matchesWithin600Hz": 4,
+        "controlMatchesWithin600Hz": 3,
+        "controlMatchesWithin100Hz": 1,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 5.5,
+        "rmsHz": {
+          "listed": 92.39,
+          "stationary": 50.92,
+          "reversed": 9.48,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 276,
+    "key": "cadence-v1/cadence-1/20",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.262199,
+        "driftHzPerSecond": 0.029559,
+        "snr": 10.434543,
+        "matchesWithin600Hz": 14,
+        "controlMatchesWithin600Hz": 13,
+        "controlMatchesWithin100Hz": 13,
+        "controlMatchesWithin10Hz": 13,
+        "nearbyMedian": 10.5,
+        "rmsHz": {
+          "listed": 36.49,
+          "stationary": 4.74,
+          "reversed": 27,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 285,
+    "key": "cadence-v1/cadence-1/29",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1312.627907,
+        "driftHzPerSecond": -0.088677,
+        "snr": 15.377998,
+        "matchesWithin600Hz": 2,
+        "controlMatchesWithin600Hz": 2,
+        "controlMatchesWithin100Hz": 1,
+        "controlMatchesWithin10Hz": 1,
+        "nearbyMedian": 0,
+        "rmsHz": {
+          "listed": 144.3,
+          "stationary": 52.52,
+          "reversed": 47.99,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1306.999821,
+        "driftHzPerSecond": -0.019706,
+        "snr": 12.262726,
+        "matchesWithin600Hz": 13,
+        "controlMatchesWithin600Hz": 12,
+        "controlMatchesWithin100Hz": 12,
+        "controlMatchesWithin10Hz": 12,
+        "nearbyMedian": 1.5,
+        "rmsHz": {
+          "listed": 20.85,
+          "stationary": 0,
+          "reversed": 20.85,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 288,
+    "key": "cadence-v1/cadence-1/32",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1559.621127,
+        "driftHzPerSecond": -0.019706,
+        "snr": 24.196658,
+        "matchesWithin600Hz": 2,
+        "controlMatchesWithin600Hz": 2,
+        "controlMatchesWithin100Hz": 1,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 1,
+        "rmsHz": {
+          "listed": 44.89,
+          "stationary": 24.05,
+          "reversed": 3.32,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1559.4726,
+        "driftHzPerSecond": -0.019706,
+        "snr": 23.755558,
+        "matchesWithin600Hz": 3,
+        "controlMatchesWithin600Hz": 3,
+        "controlMatchesWithin100Hz": 0,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 1,
+        "rmsHz": {
+          "listed": 45.84,
+          "stationary": 25,
+          "reversed": 4.24,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1548.627157,
+        "driftHzPerSecond": 0.019706,
+        "snr": 13.105643,
+        "matchesWithin600Hz": 14,
+        "controlMatchesWithin600Hz": 14,
+        "controlMatchesWithin100Hz": 8,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 3,
+        "rmsHz": {
+          "listed": 34.45,
+          "stationary": 13.6,
+          "reversed": 7.26,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1548.168971,
+        "driftHzPerSecond": 0.019706,
+        "snr": 12.682419,
+        "matchesWithin600Hz": 13,
+        "controlMatchesWithin600Hz": 13,
+        "controlMatchesWithin100Hz": 8,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 8.5,
+        "rmsHz": {
+          "listed": 31.34,
+          "stationary": 10.61,
+          "reversed": 10.58,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 297,
+    "key": "cadence-v1/cadence-1/41",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1527.717562,
+        "driftHzPerSecond": -0.019706,
+        "snr": 33.708984,
+        "matchesWithin600Hz": 15,
+        "controlMatchesWithin600Hz": 13,
+        "controlMatchesWithin100Hz": 7,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 6.5,
+        "rmsHz": {
+          "listed": 39.15,
+          "stationary": 18.03,
+          "reversed": 3.11,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 305,
+    "key": "cadence-v1/cadence-1/49",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1525.434891,
+        "driftHzPerSecond": 0.019706,
+        "snr": 20.297909,
+        "matchesWithin600Hz": 3,
+        "controlMatchesWithin600Hz": 2,
+        "controlMatchesWithin100Hz": 2,
+        "controlMatchesWithin10Hz": 1,
+        "nearbyMedian": 1,
+        "rmsHz": {
+          "listed": 18.28,
+          "stationary": 3,
+          "reversed": 23.96,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 308,
+    "key": "cadence-v1/cadence-1/52",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1758.402202,
+        "driftHzPerSecond": 0.029559,
+        "snr": 30.440057,
+        "matchesWithin600Hz": 5,
+        "controlMatchesWithin600Hz": 4,
+        "controlMatchesWithin100Hz": 3,
+        "controlMatchesWithin10Hz": 1,
+        "nearbyMedian": 0,
+        "rmsHz": {
+          "listed": 93.95,
+          "stationary": 62.3,
+          "reversed": 30.65,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 325,
+    "key": "cadence-v1/cadence-1/69",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1681.452631,
+        "driftHzPerSecond": -0.019706,
+        "snr": 33.539097,
+        "matchesWithin600Hz": 10,
+        "controlMatchesWithin600Hz": 9,
+        "controlMatchesWithin100Hz": 6,
+        "controlMatchesWithin10Hz": 1,
+        "nearbyMedian": 7,
+        "rmsHz": {
+          "listed": 37.71,
+          "stationary": 16.14,
+          "reversed": 5.49,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 339,
+    "key": "cadence-v1/cadence-1/83",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.069795,
+        "driftHzPerSecond": -0.029559,
+        "snr": 10.532107,
+        "matchesWithin600Hz": 11,
+        "controlMatchesWithin600Hz": 8,
+        "controlMatchesWithin100Hz": 8,
+        "controlMatchesWithin10Hz": 8,
+        "nearbyMedian": 4.5,
+        "rmsHz": {
+          "listed": 34.32,
+          "stationary": 3,
+          "reversed": 28.63,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1306.98745,
+        "driftHzPerSecond": -0.019706,
+        "snr": 10.278044,
+        "matchesWithin600Hz": 12,
+        "controlMatchesWithin600Hz": 10,
+        "controlMatchesWithin100Hz": 10,
+        "controlMatchesWithin10Hz": 10,
+        "nearbyMedian": 0,
+        "rmsHz": {
+          "listed": 22.25,
+          "stationary": 1.41,
+          "reversed": 19.72,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 366,
+    "key": "cadence-v1/cadence-1/110",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.823702,
+        "driftHzPerSecond": 0.019706,
+        "snr": 12.662766,
+        "matchesWithin600Hz": 14,
+        "controlMatchesWithin600Hz": 12,
+        "controlMatchesWithin100Hz": 12,
+        "controlMatchesWithin10Hz": 12,
+        "nearbyMedian": 5.5,
+        "rmsHz": {
+          "listed": 20.43,
+          "stationary": 2.12,
+          "reversed": 22.28,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 370,
+    "key": "cadence-v1/cadence-1/114",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1694.619342,
+        "driftHzPerSecond": -0.068971,
+        "snr": 19.519733,
+        "matchesWithin600Hz": 4,
+        "controlMatchesWithin600Hz": 4,
+        "controlMatchesWithin100Hz": 4,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 1,
+        "rmsHz": {
+          "listed": 77.54,
+          "stationary": 12.53,
+          "reversed": 73.38,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1694.556357,
+        "driftHzPerSecond": 0.019706,
+        "snr": 10.282083,
+        "matchesWithin600Hz": 4,
+        "controlMatchesWithin600Hz": 2,
+        "controlMatchesWithin100Hz": 2,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 3,
+        "rmsHz": {
+          "listed": 27.91,
+          "stationary": 6.67,
+          "reversed": 14.65,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1694.517349,
+        "driftHzPerSecond": -0.029559,
+        "snr": 14.827298,
+        "matchesWithin600Hz": 4,
+        "controlMatchesWithin600Hz": 4,
+        "controlMatchesWithin100Hz": 4,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 4,
+        "rmsHz": {
+          "listed": 39.86,
+          "stationary": 9.49,
+          "reversed": 25.03,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 375,
+    "key": "cadence-v1/cadence-1/119",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.740783,
+        "driftHzPerSecond": -0.019706,
+        "snr": 17.659961,
+        "matchesWithin600Hz": 10,
+        "controlMatchesWithin600Hz": 8,
+        "controlMatchesWithin100Hz": 7,
+        "controlMatchesWithin10Hz": 7,
+        "nearbyMedian": 10,
+        "rmsHz": {
+          "listed": 21.31,
+          "stationary": 0,
+          "reversed": 21.31,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 384,
+    "key": "cadence-v1/cadence-1/128",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.489538,
+        "driftHzPerSecond": -0.029559,
+        "snr": 35.198013,
+        "matchesWithin600Hz": 14,
+        "controlMatchesWithin600Hz": 14,
+        "controlMatchesWithin100Hz": 14,
+        "controlMatchesWithin10Hz": 13,
+        "nearbyMedian": 1,
+        "rmsHz": {
+          "listed": 34.36,
+          "stationary": 3,
+          "reversed": 28.67,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 387,
+    "key": "cadence-v1/cadence-1/131",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1532.304995,
+        "driftHzPerSecond": 0.019706,
+        "snr": 11.944314,
+        "matchesWithin600Hz": 11,
+        "controlMatchesWithin600Hz": 11,
+        "controlMatchesWithin100Hz": 9,
+        "controlMatchesWithin10Hz": 0,
+        "nearbyMedian": 10.5,
+        "rmsHz": {
+          "listed": 171.78,
+          "stationary": 191.51,
+          "reversed": 211.48,
+          "ambiguous": false
+        }
+      }
+    ]
+  },
+  {
+    "id": 393,
+    "key": "cadence-v1/cadence-1/137",
+    "otherSequences": 15,
+    "hits": [
+      {
+        "frequencyMHz": 1307.925352,
+        "driftHzPerSecond": -0.019706,
+        "snr": 16.903088,
+        "matchesWithin600Hz": 13,
+        "controlMatchesWithin600Hz": 10,
+        "controlMatchesWithin100Hz": 10,
+        "controlMatchesWithin10Hz": 10,
+        "nearbyMedian": 5.5,
+        "rmsHz": {
+          "listed": 23.32,
+          "stationary": 4.24,
+          "reversed": 19.56,
+          "ambiguous": false
+        }
+      },
+      {
+        "frequencyMHz": 1307.239994,
+        "driftHzPerSecond": 0.019706,
+        "snr": 11.756597,
+        "matchesWithin600Hz": 11,
+        "controlMatchesWithin600Hz": 8,
+        "controlMatchesWithin100Hz": 4,
+        "controlMatchesWithin10Hz": 4,
+        "nearbyMedian": 13.5,
+        "rmsHz": {
+          "listed": 25.07,
+          "stationary": 4.74,
+          "reversed": 17.53,
+          "ambiguous": false
+        }
+      }
+    ]
+  }
+]
