@@ -179,6 +179,54 @@ test(
       },
     )
     await t.test(
+      "timed scans finish assigned work and skip AI even when a budget lock delays dispatch",
+      async () => {
+        const p = await page(1440, 900)
+        const now = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(now))
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("1 parallel probes").click()
+        const duration = p.getByLabel("Time limit", { exact: true })
+        assert.equal(await duration.inputValue(), "0")
+        await duration.selectOption("1")
+        await p.evaluate(() => {
+          void navigator.locks.request(
+            "ledger:ChatGPT",
+            () =>
+              new Promise((resolve) => {
+                window.releaseBudget = resolve
+              }),
+          )
+        })
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Launches end by/).waitFor()
+        await p.waitForFunction(async () =>
+          (await navigator.locks.query()).pending.some(
+            (l) => l.name === "ledger:ChatGPT",
+          ),
+        )
+        await p.clock.setFixedTime(new Date(now + 61000))
+        await p.evaluate(() => window.releaseBudget())
+        await p.getByText(/Time limit reached · 1 scanned/).waitFor()
+        assert.equal(reviews.length, before)
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        await duration.selectOption("0")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "a second pilot verifies a real archived window and replays the evidence on mobile",
       async () => {
         const res = await fetch(origin + "/api/claim", {
@@ -329,6 +377,33 @@ test(
             .locator(".console")
             .evaluate((e) => e.scrollWidth <= e.clientWidth),
         )
+        await p.close()
+      },
+    )
+    await t.test(
+      "mobile timer prevents new radio claims after slow guest registration",
+      async () => {
+        const p = await page(390, 844)
+        const now = Date.now()
+        await p.clock.setFixedTime(new Date(now))
+        let claims = 0
+        await p.route(origin + "/api/claim", (route) => {
+          claims++
+          return route.abort()
+        })
+        await p.route(origin + "/api/pilot", async (route) => {
+          await p.clock.setFixedTime(new Date(now + 61000))
+          await route.fulfill({ json: { player: "Guest" } })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Time limit").selectOption("1")
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/Time limit reached · 0 scanned/).waitFor()
+        await p.waitForFunction(() => !document.querySelector(".sending"))
+        assert.equal(claims, 0)
+        assert.equal(await start.isEnabled(), true)
         await p.close()
       },
     )

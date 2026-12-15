@@ -1,5 +1,10 @@
 export type Allowance = { daily: number; percent: number }
-export type Approval = { provider: string; day: string; limit: number }
+export type Approval = {
+  provider: string
+  day: string
+  limit: number
+  expired?: () => boolean
+}
 
 export const dayKey = (date = new Date()) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-")
@@ -84,6 +89,8 @@ export async function withAllocation<T extends { tokens?: number }>(
     throw Error("Budget tracking needs a secure browser with Web Locks.")
   return navigator.locks.request(key, { signal }, async () => {
     signal.throwIfAborted()
+    // Another tab may have held the lock past the end of a timed scan.
+    if (approval.expired?.()) throw Error("Scan time limit reached.")
     const reserve = reserveSize(provider, prompt)
     if (day !== dayKey()) throw Error("New day. Enable reviews again.")
     if (available(approval) < reserve)

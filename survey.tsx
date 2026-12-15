@@ -15,6 +15,7 @@ import { api, useResearch } from "./expedition"
 import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const usesRadio = (mode: AutoMode) =>
   mode === "Radio" || mode === "Verify" || mode === "Priority"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
@@ -373,6 +374,12 @@ export function useSurvey(
     [outcome, finish] = useState("")
   const autoTasks = useRef(new Map<Star, AutoMode>())
   const [scanLimit, setScanLimit] = useState(0)
+  const [minutes, setMinutes] = useState(0)
+  const [endTime, setEndTime] = useState(0)
+  const deadline = useRef({ wall: Infinity, monotonic: Infinity })
+  const expired = () =>
+    Date.now() >= deadline.current.wall ||
+    performance.now() >= deadline.current.monotonic
   const [includeEstimates, setIncludeEstimates] = useState(false)
   // Reserve capacity on dispatch, before several probes can finish together.
   const remainingScans = useRef(Infinity)
@@ -389,6 +396,25 @@ export function useSurvey(
   const [config, configure] = useState(defaults),
     [credits, arm] = useState(0)
   const controller = useRef<AbortController | null>(null)
+  function checkTime() {
+    if (!activeAuto.current || !expired()) return false
+    const reviewingAuto = autoConsent.current && controller.current
+    stopAuto("Time limit reached")
+    if (reviewingAuto) stopAI()
+    return true
+  }
+  useEffect(() => {
+    if (!auto || !endTime) return
+    const tick = () => {
+      checkTime()
+    }
+    const timer = setInterval(tick, 1000)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", tick)
+    }
+  }, [auto, endTime])
   const budget = useRef<Approval | null>(null),
     settings = useRef(defaults)
   const suggestions = ranked.filter(
@@ -645,6 +671,7 @@ export function useSurvey(
           })
           await joining.current
         }
+        if (automatic && (checkTime() || !activeAuto.current)) return
         const verify =
           autoTasks.current.get(s) === "Verify" || manualChecks.current.has(s)
         const { id } = await api("claim", {
@@ -741,12 +768,12 @@ export function useSurvey(
         approval &&
         approval === budget.current &&
         !report.ai &&
-        (!automatic || autoConsent.current)
+        (!automatic || (autoConsent.current && !checkTime()))
       ) {
         reviewChain.current = reviewChain.current.then(async () => {
           if (
             budget.current !== approval ||
-            (automatic && !autoConsent.current)
+            (automatic && (!autoConsent.current || checkTime()))
           )
             return
           busy(true)
@@ -755,7 +782,7 @@ export function useSurvey(
           const timer = setTimeout(() => ctl.abort(), 60000)
           try {
             const reviewed = await interpret(
-              approval,
+              automatic ? { ...approval, expired } : approval,
               settings.current,
               s,
               report,
@@ -772,6 +799,7 @@ export function useSurvey(
               else stopAI()
             }
           } catch (e) {
+            if (automatic && checkTime()) return
             if (controller.current === ctl)
               warn("AI review stopped. " + String(e) + " Local analysis saved.")
             if (budget.current === approval) stopAI()
@@ -872,7 +900,7 @@ export function useSurvey(
     .map((host) => stars.find((s) => s.hostname === host))
     .filter((s): s is Star => !!s)
   useEffect(() => {
-    if (!auto || !activeAuto.current) return
+    if (!auto || !activeAuto.current || checkTime()) return
     if (remainingScans.current === 0) {
       if (!autoTasks.current.size) stopAuto("Scan limit reached")
       return
@@ -958,6 +986,9 @@ export function useSurvey(
     auto,
     scanLimit,
     setScanLimit,
+    minutes,
+    setMinutes,
+    endTime,
     scanned,
     outcome,
     radioChoices,
@@ -971,12 +1002,19 @@ export function useSurvey(
       if (
         activeAuto.current ||
         waiting.current.length ||
+        !scanMinutes.includes(minutes) ||
         !Number.isSafeInteger(scanLimit) ||
         scanLimit < 0 ||
         scanLimit > 400
       )
         return
       remainingScans.current = scanLimit || Infinity
+      const duration = minutes ? minutes * 60000 : Infinity
+      deadline.current = {
+        wall: Date.now() + duration,
+        monotonic: performance.now() + duration,
+      }
+      setEndTime(minutes ? deadline.current.wall : 0)
       warn("")
       tally(0)
       misses.current = 0
@@ -1334,6 +1372,22 @@ export function Survey({
               ))}
             </select>
           </label>
+          <label>
+            Time limit
+            <select
+              aria-label="Time limit"
+              style={{ flex: 1 }}
+              disabled={!!a.queue.length}
+              value={a.minutes}
+              onChange={(e) => a.setMinutes(Number(e.target.value))}
+            >
+              {scanMinutes.map((m) => (
+                <option key={m} value={m}>
+                  {m ? m + (m === 1 ? " minute" : " minutes") : "No timer"}
+                </option>
+              ))}
+            </select>
+          </label>
           {a.credits > 0 && (
             <label>
               <input
@@ -1363,9 +1417,11 @@ export function Survey({
                 : localOnly
                   ? "Local network only. "
                   : "Results are public. ")}
-            {a.scanLimit
-              ? "Stops at the limit or when work runs out."
-              : "Runs until stopped or complete."}
+            {a.minutes
+              ? "When time runs out, probes finish assigned work and automatic AI reviews stop."
+              : a.scanLimit
+                ? "Stops at the limit or when work runs out."
+                : "Runs until stopped or complete."}
           </p>
         </div>
       )}
@@ -1380,6 +1436,12 @@ export function Survey({
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
+          {!!a.endTime && (
+            <p>
+              Launches end by {new Date(a.endTime).toLocaleTimeString()} local
+              time.
+            </p>
+          )}
           <p>{a.queue.map((t) => name(t)).join(" · ") || "Finding targets…"}</p>
         </div>
       )}
