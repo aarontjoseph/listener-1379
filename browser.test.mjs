@@ -276,6 +276,17 @@ test(
         assert.equal(state.active.length, 0)
         assert.equal(new Set(state.runs.map((r) => r.player)).size, 2)
         await p.locator("nav button[title=Network]").click()
+        await p.getByLabel("Rank by").selectOption("checks")
+        await p.getByText(/Your rank · #1 of 1 .*1 check/).waitFor()
+        await p.getByLabel("Leaderboard campaign").selectOption("hip35136-v1")
+        await p.getByText(/No submissions in this view/).waitFor()
+        await p.getByLabel("Leaderboard campaign").selectOption("cadence-v1")
+        await p.getByLabel("Rank by").selectOption("firsts")
+        await p
+          .locator(".record")
+          .getByText(/1 first pass · 0 checks/)
+          .waitFor()
+        assert.equal(await p.getByText(/Your rank ·/).count(), 0)
         await p.getByText("Investigations", { exact: true }).click()
         await p.getByText(/Repeated · 1/).click()
         await p.locator(".record button").first().click()
@@ -513,6 +524,22 @@ test(
         await p.locator(".console").getByText(/Gamma/).waitFor()
         assert.equal(sizes.at(-1), 2)
         assert.equal(await p.locator(".console").getByText(/Aster/).count(), 0)
+        for (let id = 2; id < 28; id++) data.runs.push(run(id, "Pilot" + id))
+        await refresh()
+        const more = p.getByText("Show more · 25 of 28")
+        await more.waitFor()
+        const rows = p.locator(".console .record")
+        assert.equal(await rows.count(), 25)
+        await more.click()
+        assert.equal(await rows.count(), 28)
+        assert.ok(
+          (await rows.allTextContents()).every((text) =>
+            text.startsWith("#1 "),
+          ),
+        )
+        await p.getByLabel("Rank by").selectOption("firsts")
+        await more.waitFor()
+        assert.equal(await rows.count(), 25)
         await p.close()
       },
     )

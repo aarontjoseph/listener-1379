@@ -1,4 +1,5 @@
 import { hostFor, total } from "./cadence.mjs"
+import { contains, scope } from "./campaigns.mjs"
 
 type Snapshot = {
   player: string
@@ -87,15 +88,27 @@ export function verificationWindows(network: Snapshot) {
     .sort((a, b) => a.count - b.count || a.at - b.at || a.id - b.id)
     .map((s) => s.id)
 }
+type Contribution = {
+  player: string
+  points: number
+  at: number
+  team?: string | null
+}
 export function standings(
-  runs: { player: string; points: number; at: number; team?: string | null }[],
+  runs: Contribution[],
   days: number,
   teams: boolean,
   now = Date.now(),
 ) {
   const scores = new Map<
     string,
-    { player: string; runs: number; points: number; checks: number }
+    {
+      player: string
+      runs: number
+      points: number
+      checks: number
+      firsts: number
+    }
   >()
   for (const run of runs) {
     if (days && run.at < now - days * 86400000) continue
@@ -106,10 +119,12 @@ export function standings(
       runs: 0,
       points: 0,
       checks: 0,
+      firsts: 0,
     }
     row.points += run.points
     row.runs++
     if (run.points === 25) row.checks++
+    if (run.points === 10) row.firsts++
     scores.set(name, row)
   }
   return [...scores.values()].sort(
@@ -118,4 +133,35 @@ export function standings(
       b.checks - a.checks ||
       a.player.localeCompare(b.player),
   )
+}
+
+export type Metric = "points" | "firsts" | "checks"
+export function rankContributions(
+  runs: (Contribution & { id: number })[],
+  days: number,
+  teams: boolean,
+  campaign: string,
+  metric: Metric,
+  now = Date.now(),
+) {
+  const range = scope(campaign || undefined)
+  if (!range) return []
+  const rows = standings(
+    runs.filter((r) => contains(range, r.id)),
+    days,
+    teams,
+    now,
+  ).filter((row) => row[metric] > 0)
+  // Secondary ordering makes pagination stable without breaking a tie.
+  rows.sort(
+    (a, b) =>
+      b[metric] - a[metric] ||
+      b.points - a.points ||
+      a.player.localeCompare(b.player),
+  )
+  let rank = 0
+  return rows.map((row, index) => {
+    if (!index || rows[index - 1][metric] !== row[metric]) rank = index + 1
+    return { ...row, rank }
+  })
 }

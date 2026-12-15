@@ -1,5 +1,5 @@
 import { DriftPlot } from "./DriftPlot"
-import { identity } from "./campaigns.mjs"
+import { campaigns, identity } from "./campaigns.mjs"
 import { Interference } from "./InterferencePanel"
 import { caseIndex, reviewSheet } from "./cases.mjs"
 import historyEvents from "./case-history.json"
@@ -23,7 +23,7 @@ function saveSheet(id: number, hash: string) {
 import { fetchWindow, replay, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
 import { RadioChecks, radioContext } from "./RadioChecks"
-import { standings } from "./standings"
+import { rankContributions, standings, type Metric } from "./standings"
 import {
   archive,
   targets,
@@ -684,6 +684,19 @@ export const pages = [
   "Cadence",
   "Account",
 ]
+function metricLabel(metric: Metric, value: number) {
+  const noun =
+    metric === "firsts"
+      ? value === 1
+        ? "first pass"
+        : "first passes"
+      : metric === "checks"
+        ? value === 1
+          ? "check"
+          : "checks"
+        : "pts"
+  return value + " " + noun
+}
 export function Expedition({
   running,
   page,
@@ -715,7 +728,17 @@ export function Expedition({
   const [groupCode, setGroupCode] = useState("")
   const [days, period] = useState(0),
     [teams, groupByTeam] = useState(false)
-  const leaders = standings(n.runs, days, teams)
+  const [metric, setMetric] = useState<Metric>("points")
+  const [boardCampaign, setBoardCampaign] = useState("")
+  const [limit, setLimit] = useState(25)
+  useEffect(() => setLimit(25), [days, teams, metric, boardCampaign])
+  const leaders =
+    page === "Network" && tab === "Leaderboard"
+      ? rankContributions(n.runs, days, teams, boardCampaign, metric)
+      : []
+  const placement = leaders.find(
+    (r) => r.player === (teams ? n.team : n.player),
+  )
   const [comparison, display] = useState<{
     id: number
     result: Comparison
@@ -1365,19 +1388,60 @@ export function Expedition({
                         </button>
                       ))}
                     </div>
+                    <div className="tabs">
+                      <label>
+                        Rank by{" "}
+                        <select
+                          value={metric}
+                          onChange={(e) => setMetric(e.target.value as Metric)}
+                        >
+                          <option value="points">Points</option>
+                          <option value="firsts">First passes</option>
+                          <option value="checks">Repeat checks</option>
+                        </select>
+                      </label>
+                      <label>
+                        Campaign{" "}
+                        <select
+                          aria-label="Leaderboard campaign"
+                          value={boardCampaign}
+                          onChange={(e) => setBoardCampaign(e.target.value)}
+                        >
+                          <option value="">All campaigns</option>
+                          {campaigns.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
                     {teams && (
                       <button onClick={() => nav("Account")}>
                         {n.team ? "Your team · " + n.team : "Join a team"} →
                       </button>
                     )}
-                    {leaders.map((r, i) => (
+                    {placement && (
+                      <p role="status">
+                        {teams ? "Your team" : "Your rank"} · #{placement.rank}{" "}
+                        of {leaders.length} · {placement.player} ·{" "}
+                        {metricLabel(metric, placement[metric])}
+                      </p>
+                    )}
+                    {leaders.slice(0, limit).map((r) => (
                       <div className="record" key={r.player}>
-                        #{i + 1} {r.player}
+                        #{r.rank} {r.player}
                         <span>
-                          {r.runs} runs · {r.checks} checks · {r.points} pts
+                          {metricLabel("firsts", r.firsts)} ·{" "}
+                          {metricLabel("checks", r.checks)} · {r.points} pts
                         </span>
                       </div>
                     ))}
+                    {leaders.length > limit && (
+                      <button onClick={() => setLimit(limit + 25)}>
+                        Show more · {limit} of {leaders.length}
+                      </button>
+                    )}
                     {!leaders.length && <p>No submissions in this view yet.</p>}
                   </>
                 )}

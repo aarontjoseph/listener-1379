@@ -1474,6 +1474,42 @@ test("dotted paths appear only for the active target", async (t) => {
   assert.equal(clears, 4)
   assert.equal(arcs, 3)
 })
+test("campaign ranks separate first passes from checks and share tied places", async () => {
+  const { rankContributions } = await import("./standings.ts")
+  const now = Date.now()
+  const runs = [
+    { id: 255, player: "A", team: "Red", points: 10, at: now },
+    { id: 256, player: "A", team: "Blue", points: 10, at: now },
+    { id: 257, player: "A", team: "Blue", points: 10, at: now },
+    { id: 258, player: "B", team: "Blue", points: 10, at: now },
+    { id: 259, player: "B", team: "Red", points: 10, at: now },
+    { id: 256, player: "B", team: "Red", points: 25, at: now },
+    { id: 257, player: "C", team: null, points: 25, at: now - 86400000 * 8 },
+    { id: 399, player: "C", team: null, points: 10, at: now },
+  ]
+  const rank = (metric, teams = false, days = 0, campaign = "cadence-v1") =>
+    rankContributions(runs, days, teams, campaign, metric, now).map((r) => [
+      r.player,
+      r.rank,
+      r[metric],
+    ])
+  assert.deepEqual(rank("firsts"), [
+    ["B", 1, 2],
+    ["A", 1, 2],
+    ["C", 3, 1],
+  ])
+  assert.deepEqual(rank("checks"), [
+    ["B", 1, 1],
+    ["C", 1, 1],
+  ])
+  assert.deepEqual(rank("checks", false, 7), [["B", 1, 1]])
+  assert.deepEqual(rank("points", true), [
+    ["Red", 1, 35],
+    ["Blue", 2, 30],
+  ])
+  assert.deepEqual(rank("firsts", true, 0, "hip35136-v1"), [["Red", 1, 1]])
+  assert.deepEqual(rank("checks", false, 0, "unknown"), [])
+})
 test("leaderboard filters periods and retains contribution-time team credit", async () => {
   const { standings } = await import("./standings.ts")
   const now = Date.now()

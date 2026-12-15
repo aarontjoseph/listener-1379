@@ -188,6 +188,10 @@ node verify-evidence.mjs evidence-263.json window-262.json
 
 Evidence filenames use the displayed window number. Raw filenames use the zero-based ID. Exit code 0 means the campaign input, provenance and measurement matched. A mismatch exits with 1. The offline tool never fetches links in evidence files. JSON reformatting changes the observation fingerprint. The manifest in window-hashes.json covers the exact served bytes for each archived window. The beta build checks all 400 entries against the pinned datasets. Replays use the same algorithm and observations. They cannot authenticate contributors, confirm the origin of a signal or replace an independent observation.
 
+## Research leaderboard
+
+In **Network → Leaderboard**, rank pilots or teams by points, first passes or repeat checks. Choose a radio campaign and a rolling 7-day, 30-day or all-time period. Each first pass covers a previously unmeasured window. A repeat checks the same data and adds no new sky coverage. Team scores use membership at submission time. Only contributors with a positive score in the selected category appear. Equal scores share a rank, so two pilots tied for first are followed by third place. Your position appears above the first 25 entries even when you rank lower. Local screens and private AI reviews earn no public points.
+
 ## ChatGPT plan access
 
 AI approval in a tab applies only to the ChatGPT connection active when you enabled it. Reconnecting in another tab invalidates the old approval even when the model name stays the same. Open AI setup again to review your allocation and opt in. A rejected request can leave a conservative reserve in today's local ledger.
