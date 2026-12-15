@@ -10,6 +10,7 @@
     "worker": "node worker.mjs",
     "benchmark": "node benchmark.mjs",
     "benchmark:shared": "node benchmark-shared.mjs",
+    "benchmark:writes": "node benchmark-writes.mjs",
     "test:browser": "node --test browser.test.mjs",
     "dev": "npm run build && node server.mjs",
     "start": "node server.mjs",

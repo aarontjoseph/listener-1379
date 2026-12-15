@@ -87,23 +87,34 @@ import {
   workspaceKey,
 } from "./workspace"
 export async function api(action: string, body?: unknown) {
-  const res = await fetch(
-    networkPath(action),
-    body
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : {},
-  )
-  if (!res.headers.get("Content-Type")?.includes("application/json"))
-    throw Error(
-      "Research requires the Node server. Open the shared preview on port 5190.",
+  const path = networkPath(action)
+  const options = body
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }
+    : {}
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(path, options)
+    if (!res.headers.get("Content-Type")?.includes("application/json"))
+      throw Error(
+        "Research requires the Node server. Open the shared preview on port 5190.",
+      )
+    const data = await res.json()
+    if (res.ok) return data
+    // Only the shared store's explicit version conflict guarantees the
+    // request did not commit. Never repeat inference or ambiguous writes.
+    if (
+      res.status !== 409 ||
+      !["claim", "submit", "stop"].includes(action) ||
+      attempt >= 2
     )
-  const data = await res.json()
-  if (!res.ok) throw Error(data.error)
-  return data
+      throw Error(data.error)
+    await new Promise((resolve) =>
+      setTimeout(resolve, 400 * 2 ** attempt + Math.random() * 250),
+    )
+  }
 }
 export function useResearch() {
   const version = useRef(""),

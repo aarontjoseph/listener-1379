@@ -127,6 +127,165 @@ async function readState(store, request, headers, key, cache) {
     headers,
   })
 }
+// Apply exactly one validated work request. Check before mutating so an
+// invalid submission never changes the next pilot's view of the batch.
+function applyWork(data, pilot, action, body, refs) {
+  const { runs, active } = data
+  const player = pilot.name
+  const mine = (r) => r.player === player
+  let { id, probe, host } = body
+  let result = {}
+  if (action === "stop") {
+    check(id === undefined || Number.isInteger(id), "Invalid window.")
+    data.active = active.filter(
+      (r) => !mine(r) || (id !== undefined && id !== r.id),
+    )
+  } else if (action === "claim") {
+    check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid probe.")
+    check(active.filter(mine).length < 3, "All three probes are busy.")
+    const automatic =
+      id === undefined && (typeof host === "string" || body.next === true)
+    const range = scope(body.campaign)
+    check(
+      range && (automatic || contains(range, id)),
+      "Invalid campaign or window.",
+    )
+    const candidates = new Map()
+    for (const r of [...runs, ...active]) {
+      const entry = candidates.get(r.id) || {
+        count: 0,
+        hits: false,
+        mine: false,
+        first: Infinity,
+      }
+      entry.count++
+      if (r.result) entry.first = Math.min(entry.first, r.at)
+      if (r.result?.hits) entry.hits = true
+      if (mine(r)) entry.mine = true
+      candidates.set(r.id, entry)
+    }
+    if (automatic && body.verify === true) {
+      const window = refs
+        .filter((w) => {
+          if (!contains(range, w.id)) return false
+          if (host !== undefined && w.host !== host) return false
+          const c = candidates.get(w.id)
+          return c?.hits && !c.mine && c.count < 4
+        })
+        .sort(
+          (a, b) =>
+            candidates.get(a.id).count - candidates.get(b.id).count ||
+            candidates.get(a.id).first - candidates.get(b.id).first ||
+            a.id - b.id,
+        )[0]
+      id = window?.id
+    } else if (automatic) id = nextPrimary(candidates, host, range)
+    if (id === undefined && body.next === true) result = { player, id: null }
+    else {
+      check(
+        Number.isInteger(id) && refs[id],
+        "No available window. Try Investigations.",
+      )
+      const c = candidates.get(id)
+      check(
+        !c || (!c.mine && c.hits && c.count < 4),
+        "Window already assigned or complete.",
+      )
+      active.push({ id, player, probe, expires: Date.now() + 120000 })
+      result = { player, id }
+    }
+  } else if (action === "submit") {
+    const lease = active.find((r) => mine(r) && r.id === id)
+    check(lease, "Reservation expired.")
+    const value = refs[id].measurement
+    check(isDeepStrictEqual(body.result, value), "Measurement mismatch.")
+    const points = runs.some((r) => r.id === id) ? 25 : 10
+    runs.push({
+      id,
+      player,
+      probe: lease.probe,
+      team: pilot.team || null,
+      at: Date.now(),
+      points,
+      result: value,
+    })
+    data.active = active.filter((r) => r !== lease)
+    result = { points, result: value }
+  }
+  return result
+}
+
+const workActions = new Set(["claim", "submit", "stop"])
+const queues = new WeakMap()
+
+// Each snapshot object is scoped to one deployment store. Only overlapping
+// requests within this instance can share a write. Other instances still
+// compete through the strongly consistent version check.
+function enqueue(snapshot, store, refs, job) {
+  let jobs = queues.get(snapshot)
+  if (!jobs) {
+    jobs = []
+    queues.set(snapshot, jobs)
+    const group = jobs
+    setTimeout(async () => {
+      if (queues.get(snapshot) === group) queues.delete(snapshot)
+      if (group.length === 1) return group[0].resolve(null)
+      try {
+        const replies = await commitWork(store, refs, group)
+        group.forEach((item, i) => item.resolve(replies[i]))
+      } catch (error) {
+        for (const item of group) item.reject(error)
+      }
+    }, 4)
+  }
+  return new Promise((resolve, reject) => {
+    jobs.push({ ...job, resolve, reject })
+    if (jobs.length === 32) queues.delete(snapshot)
+  })
+}
+async function commitWork(store, refs, jobs) {
+  for (let attempt = 0; attempt < 7; attempt++) {
+    const saved = await store.getWithMetadata("network", {
+      type: "json",
+      consistency: "strong",
+    })
+    if (!saved?.data) return jobs.map(() => null)
+    const data = saved.data
+    const now = Date.now()
+    data.active = data.active.filter((r) => r.expires > now)
+    data.sessions = data.sessions.filter((s) => s.expires > now)
+    data.limits = data.limits.filter((r) => r.end > now)
+    const sessions = new Map(data.sessions.map((s) => [s.token, s.player]))
+    const pilots = new Map(data.pilots.map((p) => [p.name, p]))
+    let changed = false
+    const replies = jobs.map(({ key, action, body }) => {
+      const pilot = pilots.get(sessions.get(key))
+      // A guest may need a fresh cookie. Leave that to the individual path.
+      if (!pilot) return null
+      try {
+        // Claims add one lease. Stops and submissions remove leases. Track
+        // each change even if the final lease count matches the initial one.
+        const before = data.active.length
+        const result = applyWork(data, pilot, action, body, refs)
+        if (data.active.length !== before) changed = true
+        return { result, status: 200 }
+      } catch (e) {
+        if (!(e instanceof Invalid)) throw e
+        return { result: { error: e.message }, status: 400 }
+      }
+    })
+    if (!changed) return replies
+    const { modified } = await store.setJSON("network", data, {
+      onlyIfMatch: saved.etag,
+    })
+    if (modified) return replies
+    if (attempt < 6) await wait(20 + Math.random() * 40 * (attempt + 1))
+  }
+  return jobs.map(() => ({
+    result: { error: "Busy network. Please retry." },
+    status: 409,
+  }))
+}
 export async function shared(store, request, action, refs, ip, cache) {
   const now = Date.now(),
     key = digest(
@@ -163,6 +322,10 @@ export async function shared(store, request, action, refs, ip, cache) {
         body && typeof body === "object" && !Array.isArray(body),
         "JSON object required.",
       )
+    }
+    if (!read && cache && workActions.has(action) && key !== digest("")) {
+      const reply = await enqueue(cache, store, refs, { key, action, body })
+      if (reply) return send(reply.result, reply.status)
     }
     for (let attempt = 0; attempt < 7; attempt++) {
       headers.delete("Set-Cookie")
@@ -279,7 +442,7 @@ export async function shared(store, request, action, refs, ip, cache) {
       if (status === 200) {
         check(pilot, "Sign in to continue.")
         const player = pilot.name
-        let { id, probe, host, model, provider, followup } = body
+        const { id, model, provider, followup } = body
         const mine = (r) => r.player === player
         if (action === "account" || action === "pilot") result = { player }
         else if (action === "logout") {
@@ -291,85 +454,9 @@ export async function shared(store, request, action, refs, ip, cache) {
             "Invalid team code.",
           )
           pilot.team = body.team.toUpperCase()
-        } else if (action === "stop") {
-          check(id === undefined || Number.isInteger(id), "Invalid window.")
-          data.active = active.filter(
-            (r) => !mine(r) || (id !== undefined && id !== r.id),
-          )
-        } else if (action === "claim") {
-          check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid probe.")
-          check(active.filter(mine).length < 3, "All three probes are busy.")
-          const automatic =
-            id === undefined && (typeof host === "string" || body.next === true)
-          const range = scope(body.campaign)
-          check(
-            range && (automatic || contains(range, id)),
-            "Invalid campaign or window.",
-          )
-          const candidates = new Map()
-          for (const r of [...runs, ...active]) {
-            const entry = candidates.get(r.id) || {
-              count: 0,
-              hits: false,
-              mine: false,
-              first: Infinity,
-            }
-            entry.count++
-            if (r.result) entry.first = Math.min(entry.first, r.at)
-            if (r.result?.hits) entry.hits = true
-            if (mine(r)) entry.mine = true
-            candidates.set(r.id, entry)
-          }
-          if (automatic && body.verify === true) {
-            const window = refs
-              .filter((w) => {
-                if (!contains(range, w.id)) return false
-                if (host !== undefined && w.host !== host) return false
-                const c = candidates.get(w.id)
-                return c?.hits && !c.mine && c.count < 4
-              })
-              .sort(
-                (a, b) =>
-                  candidates.get(a.id).count - candidates.get(b.id).count ||
-                  candidates.get(a.id).first - candidates.get(b.id).first ||
-                  a.id - b.id,
-              )[0]
-            id = window?.id
-          } else if (automatic) id = nextPrimary(candidates, host, range)
-          if (id === undefined && body.next === true && playerName)
-            return send({ player, id: null })
-          if (id === undefined && body.next === true)
-            result = { player, id: null }
-          else {
-            check(
-              Number.isInteger(id) && refs[id],
-              "No available window. Try Investigations.",
-            )
-            const c = candidates.get(id)
-            check(
-              !c || (!c.mine && c.hits && c.count < 4),
-              "Window already assigned or complete.",
-            )
-            active.push({ id, player, probe, expires: Date.now() + 120000 })
-            result = { player, id }
-          }
-        } else if (action === "submit") {
-          const lease = active.find((r) => mine(r) && r.id === id)
-          check(lease, "Reservation expired.")
-          const value = refs[id].measurement
-          check(isDeepStrictEqual(body.result, value), "Measurement mismatch.")
-          const points = runs.some((r) => r.id === id) ? 25 : 10
-          runs.push({
-            id,
-            player,
-            probe: lease.probe,
-            team: pilot.team || null,
-            at: Date.now(),
-            points,
-            result: value,
-          })
-          data.active = active.filter((r) => r !== lease)
-          result = { points, result: value }
+        } else if (workActions.has(action)) {
+          result = applyWork(data, pilot, action, body, refs)
+          if (result.id === null && playerName) return send(result)
         } else if (action === "review") {
           check(
             runs.some((r) => mine(r) && r.id === id),

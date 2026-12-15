@@ -227,6 +227,125 @@ function localPilot(store) {
     )
   }
 }
+test("coalesced writes isolate pilots, retry against new leases and never acknowledge lost commits", async () => {
+  const cache = {}
+  const cookie = (i) => String(i).repeat(48)
+  const pilots = ["Aster", "Orion", "Vega"].map((name) => ({ name }))
+  let state = {
+    pilots,
+    sessions: pilots.map(({ name }, i) => ({
+      player: name,
+      expires: Date.now() + 60000,
+      token: createHash("sha256").update(cookie(i)).digest("hex"),
+    })),
+    runs: [],
+    active: [],
+    limits: [],
+    reviews: [],
+  }
+  let writes = 0,
+    version = 0,
+    offline = false
+  const store = {
+    async getWithMetadata() {
+      return { etag: String(version), data: structuredClone(state) }
+    },
+    async setJSON(key, data, opts) {
+      assert.equal(opts.onlyIfMatch, String(version))
+      if (offline) throw Error("store unavailable")
+      writes++
+      version++
+      if (writes === 1) {
+        state.active.push({
+          id: 0,
+          player: "Vega",
+          probe: "Elsewhere",
+          expires: Date.now() + 60000,
+        })
+        return { modified: false }
+      }
+      state = structuredClone(data)
+      return { modified: true }
+    },
+  }
+  async function call(i, action, body, view = cache) {
+    const response = await shared(
+      store,
+      new Request("https://listener.test/api/" + action, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "__Host-listener=" + cookie(i),
+        },
+        body: JSON.stringify(body),
+      }),
+      action,
+      references,
+      "127.0.0.1",
+      view,
+    )
+    assert.equal(response.headers.get("set-cookie"), null)
+    const json = await response.json()
+    assert.doesNotMatch(JSON.stringify(json), /cookie|sessions|token|password/)
+    return json
+  }
+  const claim = { next: true, probe: "Test", campaign: "hip35136-v1" }
+  const pair = await Promise.all([
+    call(0, "claim", claim),
+    call(1, "claim", claim),
+  ])
+  assert.deepEqual(pair, [
+    { player: "Aster", id: 1 },
+    { player: "Orion", id: 2 },
+  ])
+  assert.equal(writes, 2)
+  const run = { id: 1, result: references[1].measurement }
+  const replies = await Promise.all([
+    call(1, "submit", run),
+    call(0, "submit", { id: 1, result: {} }),
+    call(0, "submit", run),
+    call(0, "submit", run),
+    call(1, "stop", { id: 2 }),
+    call(2, "claim", { id: 2, probe: "Replacement" }),
+  ])
+  assert.ok(replies[0].error && replies[1].error && replies[3].error)
+  assert.equal(replies[2].points, 10)
+  assert.equal(replies[5].id, 2)
+  assert.equal(writes, 3)
+  assert.equal(state.runs.length, 1)
+  assert.equal(state.runs[0].player, "Aster")
+  assert.deepEqual(
+    state.active.map((r) => r.player),
+    ["Vega", "Vega"],
+  )
+  await Promise.all([
+    call(0, "claim", { id: 0, probe: "Busy" }),
+    call(1, "stop", {}),
+  ])
+  assert.equal(writes, 3)
+  offline = true
+  const failed = await Promise.allSettled([
+    call(0, "claim", claim),
+    call(1, "claim", claim),
+  ])
+  assert.ok(
+    failed.every(
+      (r) =>
+        r.status === "rejected" && r.reason.message === "store unavailable",
+    ),
+  )
+  assert.equal(state.active.length, 2)
+  offline = false
+  const recovered = await Promise.all([
+    call(0, "claim", claim),
+    call(1, "claim", claim),
+  ])
+  assert.deepEqual(
+    recovered.map((r) => r.id),
+    [3, 4],
+  )
+  assert.equal(writes, 4)
+})
 test("full network does not issue an uncommitted guest cookie", async () => {
   const store = {
     async getWithMetadata() {

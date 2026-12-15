@@ -155,10 +155,22 @@ test(
           true,
         )
         await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        const attempts = { claim: 0, submit: 0 }
+        for (const action of ["claim", "submit"]) {
+          await p.route(origin + "/api/" + action, (route) => {
+            if (++attempts[action] === 1)
+              return route.fulfill({
+                status: 409,
+                json: { error: "Busy network. Please retry." },
+              })
+            return route.continue()
+          })
+        }
         const claim = p.waitForRequest((r) => r.url().endsWith("/api/claim"))
         await p.getByText("Auto scan", { exact: true }).click()
         assert.equal((await claim).postDataJSON().campaign, "cadence-v1")
         await p.getByText(/No available targets left/).waitFor()
+        assert.deepEqual(attempts, { claim: 2, submit: 2 })
         const state = await (await fetch(origin + "/api/state")).json()
         assert.deepEqual(state.runs.map((r) => r.points).sort(), [10, 25])
         assert.equal(state.active.length, 0)
