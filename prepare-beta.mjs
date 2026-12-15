@@ -3,17 +3,10 @@ import { createHash } from "node:crypto"
 import { slice } from "./data.mjs"
 import { caseIndex } from "./cases.mjs"
 import history from "./case-history.json" with { type: "json" }
-import { verifyBytes } from "./replay.mjs"
+import { verifyBytes, checkedPower, checkedCadence } from "./replay.mjs"
 import { verifyCampaigns, identity } from "./campaigns.mjs"
-import { analyze, count, band, source, sha } from "./science.mjs"
-import {
-  archive,
-  compare,
-  section,
-  total,
-  hostFor,
-  windowLabel,
-} from "./cadence.mjs"
+import { count, band, source, sha } from "./science.mjs"
+import { archive, section, total, hostFor, windowLabel } from "./cadence.mjs"
 const raw = readFileSync("cadences.json")
 if (
   createHash("sha256").update(raw).digest("hex") !==
@@ -34,7 +27,7 @@ for (let id = 0; id < total; id++) {
       id,
       host,
       band: band(id),
-      measurement: analyze(data, id),
+      measurement: checkedPower(data, id),
       provenance: {
         source,
         sha256: sha,
@@ -51,7 +44,7 @@ for (let id = 0; id < total; id++) {
       id,
       host,
       band: windowLabel(id),
-      measurement: compare(scans, id),
+      measurement: checkedCadence(scans, id),
       provenance: {
         source: archive,
         format: "turboSETI hit lists, MHz, Hz/s, S/N",

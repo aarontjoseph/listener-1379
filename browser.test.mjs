@@ -233,6 +233,7 @@ test(
         await p.locator(".record button").first().click()
         await p.getByText("Replay measurement", { exact: true }).click()
         await p.getByText(/Input, provenance and measurement match/).waitFor()
+        await p.getByText(/Two implementations agree/).waitFor()
         await p.getByText("cadence-v1/cadence-1/6", { exact: true }).waitFor()
         const sheet = p.waitForEvent("download")
         await p.getByText("Download review worksheet", { exact: true }).click()

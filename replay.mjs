@@ -1,4 +1,5 @@
 import hashes from "./window-hashes.json" with { type: "json" }
+import { byColumn, byFrequency } from "./crosscheck.mjs"
 import { identity } from "./campaigns.mjs"
 import { analyze, band, count, source, sha } from "./science.mjs"
 import { archive, compare, hostFor, total, windowLabel } from "./cadence.mjs"
@@ -52,6 +53,19 @@ function same(a, b) {
   )
 }
 
+export function checkedPower(samples, id) {
+  const result = analyze(samples, id)
+  if (!same(result, byColumn(samples, id)))
+    throw Error("Power calculations disagree. Check window " + (id + 1) + ".")
+  return result
+}
+export function checkedCadence(scans, id) {
+  const result = compare(scans, id)
+  if (!same(result, byFrequency(scans, id, hostFor(id))))
+    throw Error("Cadence calculations disagree. Check window " + (id + 1) + ".")
+  return result
+}
+
 // Only campaign metadata and numerical measurements can be checked offline.
 export async function replay(record, bytes, expectedId = record?.id) {
   const path = observationPath(expectedId)
@@ -75,7 +89,7 @@ export async function replay(record, bytes, expectedId = record?.id) {
       }
   if (
     record?.schema !== "listener-evidence-1" ||
-    (Object.hasOwn(record,"release") && !same(record.release,identity(id))) ||
+    (Object.hasOwn(record, "release") && !same(record.release, identity(id))) ||
     record.id !== id ||
     record.window !== id + 1 ||
     record.host !== hostFor(id) ||
@@ -85,8 +99,8 @@ export async function replay(record, bytes, expectedId = record?.id) {
   )
     throw Error("Evidence metadata does not match the campaign.")
   const result = power
-    ? analyze(new Float32Array(bytes), id)
-    : compare(scans, id)
+    ? checkedPower(new Float32Array(bytes), id)
+    : checkedCadence(scans, id)
   if (!same(result, record.measurement))
     throw Error("Published measurement does not match the replay.")
   return {

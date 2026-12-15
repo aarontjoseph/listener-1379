@@ -2,6 +2,14 @@
 
 Open Missions → Research lab. These version-one analysis exercises are local and unscored. The browser does not submit their results as new observations, send them to an AI provider or publish alerts. Only the immutable radio campaigns in the [research guide](README.md) award points. All screening thresholds are exploratory. Record source versions, uncertainty, missing data and alternative explanations before interpreting any outlier.
 
+## Radio measurement checks
+
+Browser probes, CPU workers, evidence replay and the beta release build run two implementations against the same checksum-verified input. A disagreement stops the calculation before submission. Both implementations use the existing campaign definitions and return the same measurement fields. The second calculation earns no extra points. Agreement checks software consistency. Both calculations can share errors in the original data, metadata or scientific assumptions.
+
+For persistent-1, the second implementation selects the upper median by partitioning a copy of each row, sums normalized power down each column before dividing by 273 and ranks channels by mean power. At least 164 qualifying samples and a robust score of at least eight are required. A tie retains the first channel. The published two-decimal score and the other measurement fields must agree exactly.
+
+For cadence-1, the second implementation indexes each pointing by frequency, sorts initial hits by signal-to-noise ratio, and binary searches the two later targets and three control pointings. It tests controls at both the stationary and drift-predicted frequencies. The same archived pointing identities, drift convention and thresholds apply. The check covers the reported counts and strongest hit, not every possible physical explanation.
+
 ## Radio follow-up · drift residuals
 
 Open a retained hit in a six-pointing observation and expand **Compare drift predictions**. This diagnostic uses the same archived hit lists as cadence-1 and leaves all scores unchanged. For each later target, choose the hit closest to the original prediction within 200 Hz, with S/N at least 10 and drift within 0.15 Hz/s of the first hit. Report the number of eligible matches. Keep the same two matches for every comparison. Compute the root mean square of observed minus predicted frequency offsets, in Hz, for the listed drift, zero drift and reversed drift. Time offsets are differences in MJD times 86,400 seconds per day. The first hit fixes the intercept.

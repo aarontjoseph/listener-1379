@@ -78,6 +78,8 @@ Download `/campaigns.json` to map a window to a stable key, target, frequency ba
 
 ## Volunteer CPU worker
 
+Radio probes now compute each measurement twice using separate implementations before submission. If the calculations disagree, the probe stops. See [radio measurement checks](METHODS.md#radio-measurement-checks). The portable app also includes the offline evidence verifier.
+
 The portable ZIP includes the CPU worker. Run `node listener.mjs --check` to validate two separate archived windows in parallel using a temporary in-memory server. This also tests the local sign-in cookie exchange. The check leaves no pilot session or persistent scores and never posts to the public beta.
 
 For ongoing local work, start `node listener.mjs` and run `node worker.mjs` from another terminal in the extracted Listener folder. The default is one local window. Keep the worker session file private. The worker pilot is separate from your browser pilot. Set a different `WORKER_SESSION` filename when changing networks.

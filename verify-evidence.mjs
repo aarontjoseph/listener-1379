@@ -12,7 +12,7 @@ if (!recordFile || !observationFile) {
     const result = await replay(record, bytes)
     console.log(JSON.stringify(result, null, 2))
     console.log(
-      "Input, provenance and measurement match. Attribution and signal origin remain unverified.",
+      "Input, provenance and measurement match. Two implementations agree on the same recording. Attribution and signal origin remain unverified.",
     )
   } catch (error) {
     console.error(

@@ -66,7 +66,8 @@ test("verification fleet ignores own work, non-hits, busy windows and full check
 import test from "node:test"
 import { Readable } from "node:stream"
 import { community } from "./community.mjs"
-import { replay } from "./replay.mjs"
+import { replay, checkedPower, checkedCadence } from "./replay.mjs"
+import { byColumn, byFrequency } from "./crosscheck.mjs"
 
 test("local beta relay keeps discovery, credentials and private fields separate", async () => {
   const host = "127.0.0.1:5190",
@@ -547,14 +548,67 @@ test("flat field, injected carrier, and intermittent impulse", () => {
   assert.equal(result.hits, 1)
   assert.equal(result.channel, 45)
 })
+test("column check excludes a stronger transient and keeps the earliest tied carrier", () => {
+  const samples = new Float32Array(273 * 256).fill(1)
+  for (let t = 0; t < 164; t++) {
+    samples[t * 256 + 100] = samples[t * 256 + 7] = 1.25
+    if (t < 163) samples[t * 256 + 1] = 8
+  }
+  const before = samples.slice()
+  const result = byColumn(samples, 0)
+  assert.equal(result.channel, 7)
+  assert.equal(result.persistent, 164)
+  assert.equal(result.hits, 2)
+  assert.deepEqual(result, analyze(samples, 0))
+  assert.deepEqual(samples, before)
+})
+test("frequency index checks a drifting candidate against both stationary and predicted controls", () => {
+  const scans = Array.from({ length: 6 }, (_, i) => ({
+    mjd: i / 288,
+    hits: [],
+  }))
+  scans[0].hits = [
+    [1050, 4, 10],
+    [1126, 4, 90],
+    [1060, -4, 12],
+    [1070, 4, 20],
+  ]
+  for (const i of [2, 4])
+    scans[i].hits = [
+      [1070 + i * 0.0012, 4, 20],
+      [1060 - i * 0.0012, -4, 12],
+      [1050 + i * 0.0012, 4, 10],
+    ]
+  scans[1].hits = [[1060, 0, 1]]
+  scans[5].hits = [[1070.006, 0, 1]]
+  const before = structuredClone(scans)
+  const result = byFrequency(scans, 256, "51 Peg")
+  assert.deepEqual(result, {
+    method: "cadence-1",
+    host: "51 Peg",
+    input: 3,
+    recurring: 3,
+    vetoed: 2,
+    hits: 1,
+    frequency: 1050,
+    drift: 4,
+    snr: 10,
+  })
+  assert.deepEqual(result, compare(scans, 256))
+  assert.deepEqual(scans, before)
+})
+test("both radio calculations agree across every archived six-pointing window", () => {
+  for (let id = count; id < total; id++)
+    checkedCadence(section(cadences, id), id)
+})
 test("archive checks and deterministic benchmark across all windows", () => {
   assert.throws(() => slice(-1))
   assert.throws(() => slice(count))
   assert.equal(analyze(slice(2), 2).channel, 512)
   assert.equal(
-    Array.from({ length: count }, (_, id) => analyze(slice(id), id)).filter(
-      (r) => r.hits,
-    ).length,
+    Array.from({ length: count }, (_, id) =>
+      checkedPower(slice(id), id),
+    ).filter((r) => r.hits).length,
     63,
   )
 })

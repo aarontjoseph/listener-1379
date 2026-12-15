@@ -1,13 +1,12 @@
 import { Worker, parentPort, workerData } from "node:worker_threads"
-import { analyze, count } from "./science.mjs"
-import { compare } from "./cadence.mjs"
-import { verifyBytes } from "./replay.mjs"
+import { count } from "./science.mjs"
+import { verifyBytes, checkedPower, checkedCadence } from "./replay.mjs"
 
 async function measure(id, bytes) {
   await verifyBytes(id, bytes)
   return id < count
-    ? analyze(new Float32Array(bytes), id)
-    : compare(JSON.parse(new TextDecoder().decode(bytes)), id)
+    ? checkedPower(new Float32Array(bytes), id)
+    : checkedCadence(JSON.parse(new TextDecoder().decode(bytes)), id)
 }
 
 if (parentPort && workerData?.job === "listener-radio") {

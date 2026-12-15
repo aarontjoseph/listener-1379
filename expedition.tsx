@@ -308,8 +308,8 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
       </button>
       {hash && (
         <p role="status">
-          Input, provenance and measurement match. Replay alone cannot establish
-          signal origin.
+          Input, provenance and measurement match. Two implementations agree
+          on the same recording. Signal origin remains unknown.
           <br />
           Window SHA-256 · <code>{hash}</code>
           <br />

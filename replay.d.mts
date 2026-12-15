@@ -1,3 +1,10 @@
+import type { Scan, Comparison } from "./cadence.mjs"
+import type { analyze } from "./science.mjs"
+export function checkedPower(
+  samples: Float32Array,
+  id: number,
+): ReturnType<typeof analyze>
+export function checkedCadence(scans: Scan[], id: number): Comparison
 export function observationPath(id: number): string
 export function verifyBytes(id: number, bytes: ArrayBuffer): Promise<string>
 export function fetchWindow(
