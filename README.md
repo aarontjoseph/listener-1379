@@ -89,6 +89,10 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 
 ## Eclipse · Stellar dimming
 
+Choose **TESS** in the star cloud and select **Auto scan** to check all unvisited TESS targets. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.
+
+The paired comparison asks whether a dip repeats across distinct orbits. It compares each visit at the reference phase with the next visit half an orbit later and skips incomplete pairs. Results measure recovery of known transits. They do not establish a new planet or evidence of life.
+
 Select π Mensae or LHS 3844 under Stellar dimming to run the local browser analysis. The light curves are downloaded on demand from the app. This is a benchmark on known planets. No points are awarded. The folded period is supplied from planets.json. A dip alone cannot distinguish a transit from stellar or instrumental variation.
 
 The project uses NASA TESS observations from MAST, processed by SPOC. Run `node import-tess.mjs` to retrieve missing FITS files, verify all six pinned SHA-256 digests and recreate the derived JSON light curves for sectors 1, 27 and 28. The [comparison protocol](METHODS.md#eclipse) lists the source observations. The importer retains positive finite PDCSAP_FLUX with finite TIME and QUALITY equal to zero. Time is BJD TDB minus 2,457,000 days rounded to seven decimal places. See [π Men c discovery](https://pmc.ncbi.nlm.nih.gov/articles/PMC6662726/) and [NASA LHS 3844](https://exoplanetarchive.ipac.caltech.edu/overview/LHS-3844).

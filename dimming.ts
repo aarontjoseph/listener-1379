@@ -41,6 +41,47 @@ export function fold(
   return { bins, peak, depth: bins[peak]!, cycles: cycles.size }
 }
 
+// Pair each reference visit with the following half-orbit, even across phase zero.
+export function pairedVisits(
+  depths: { time: number; depth: number }[],
+  period: number,
+  count: number,
+  phase: number,
+) {
+  if (
+    !Number.isFinite(period) ||
+    period <= 0 ||
+    !Number.isSafeInteger(count) ||
+    count < 2 ||
+    count % 2 ||
+    !Number.isInteger(phase) ||
+    phase < 0 ||
+    phase >= count
+  )
+    throw Error("Invalid phase grid")
+  const visits = new Map<number, [number[], number[]]>()
+  for (const { time, depth } of depths) {
+    const orbit = time / period
+    const offset = Math.floor((orbit % 1) * count) - phase
+    if (offset !== 0 && Math.abs(offset) !== count / 2) continue
+    const cycle = Math.floor(orbit) - Number(offset < 0)
+    if (!visits.has(cycle)) visits.set(cycle, [[], []])
+    visits.get(cycle)![offset === 0 ? 0 : 1].push(depth)
+  }
+  const pairs = []
+  for (const [cycle, [ref, control]] of visits) {
+    if (ref.length < 3 || control.length < 3) continue
+    const reference = median(ref),
+      opposite = median(control)
+    pairs.push({ cycle, reference, opposite, difference: reference - opposite })
+  }
+  return {
+    pairs,
+    deeper: pairs.filter((p) => p.difference > 0).length,
+    contrast: pairs.length ? median(pairs.map((p) => p.difference)) : null,
+  }
+}
+
 type Observation = LightCurve & {
   host: string
   tic: number
@@ -80,6 +121,7 @@ export function compareSectors(
       dips: dips.length,
       control,
       opposite: folded.bins[control],
+      visits: pairedVisits(depths, p.period, folded.bins.length, phase),
     }
   })
 }

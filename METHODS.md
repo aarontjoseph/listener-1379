@@ -91,6 +91,8 @@ See the [TESS processing and known planet benchmarks](README.md#eclipse--stellar
 
 The tess-phase-1 comparison selects the deepest phase bin in sector 1, then uses that same zero-based bin and catalog period for two later observations. The control bin lies half an orbit away. The table reports median local contrasts rounded to parts per million. Counts are quality-filtered two-minute samples. Each sector links to its original NASA TESS SPOC light curve in MAST.
 
+Version tess-phase-2 retains the pooled metrics and adds one comparison per fully sampled pair of visits. Assign each reference bin to the integer part of time divided by period. Match the control in that cycle or the next cycle when the phase wraps. Require three local contrasts in each bin within the pair. Subtract the control median from the reference median and record the fraction with positive differences. Use the upper middle value for even sample counts, including the median of paired differences. No complete pairs gives a null contrast. Overlapping intervals and correlated stellar variability preclude interpreting the fraction as a confidence level. In sectors 27 and 28, π Men c had deeper dips in 3/3 and 2/2 pairs, respectively. LHS 3844 b had 47/47 and 41/42.
+
 | Target | Sector | Samples | Reference bin | Contrast | Opposite phase | Sampled cycles at reference |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | π Men c | [1](https://archive.stsci.edu/missions/tess/tid/s0001/0000/0002/6113/6679/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits) | 18,264 | 57 | 273 | −17 | 5 |

@@ -359,6 +359,39 @@ test(
       },
     )
     await t.test(
+      "TESS auto scan completes both targets once without uploading data",
+      async () => {
+        const p = await page(1440, 900)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("TESS")
+        assert.equal(await p.getByLabel("Radio campaign").count(), 0)
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        const records = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("survey1")),
+        )
+        for (const host of ["HD 39091", "LHS 3844"]) {
+          assert.equal(records[host].transit.observations.length, 3)
+          assert.ok(
+            records[host].transit.observations.every(
+              (r) => r.visits.pairs.length,
+            ),
+          )
+        }
+        await p.reload()
+        await mode.selectOption("TESS")
+        assert.ok(await start.isDisabled())
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "Eclipse checks fixed phases across three sectors and exports only photometry",
       async () => {
         const p = await page(390, 844)
@@ -375,10 +408,13 @@ test(
           .click()
         await p.getByText("Sector 28", { exact: true }).click()
         await p.getByText(/Reference phase · 2887 ppm over 45/).waitFor()
+        await p.getByText(/41 of 42 paired visits/).waitFor()
         const saved = p.waitForEvent("download")
         await p.getByText("Download three sectors · JSON").click()
         const file = await saved
         const data = JSON.parse(readFileSync(await file.path(), "utf8"))
+        assert.equal(data.method, "tess-phase-2")
+        assert.equal(data.observations[2].visits.pairs.length, 42)
         assert.deepEqual(
           data.observations.map((r) => r.sector),
           [1, 27, 28],

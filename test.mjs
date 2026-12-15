@@ -202,15 +202,55 @@ test("research lab benchmarks and negative controls", () => {
 })
 import piMen from "./tess-261136679.json" with { type: "json" }
 import lhs from "./tess-410153553.json" with { type: "json" }
-import { dimming, fold, photometry, compareSectors } from "./dimming.ts"
+import {
+  dimming,
+  fold,
+  photometry,
+  compareSectors,
+  pairedVisits,
+} from "./dimming.ts"
 import pi27 from "./tess-261136679-s27.json" with { type: "json" }
 import pi28 from "./tess-261136679-s28.json" with { type: "json" }
 import lhs27 from "./tess-410153553-s27.json" with { type: "json" }
 import lhs28 from "./tess-410153553-s28.json" with { type: "json" }
+test("TESS pairs only the next half-orbit across phase zero and skips gaps", () => {
+  const samples = (time, depth) =>
+    [0, 0.01, 0.02].map((d) => ({ time: time + d, depth }))
+  const data = [
+    ...samples(1.26, 50),
+    ...samples(1.76, 21),
+    ...samples(2.26, 5),
+    ...samples(2.76, 30),
+    ...samples(3.26, 7).slice(1),
+    ...samples(4.26, 10),
+  ]
+  const stats = pairedVisits(data, 1, 4, 3)
+  assert.deepEqual(stats.pairs, [
+    { cycle: 1, reference: 21, opposite: 5, difference: 16 },
+  ])
+  assert.equal(pairedVisits(data.slice(-3), 1, 4, 3).contrast, null)
+  assert.throws(() => pairedVisits(data, 1, 5, 3), /phase/)
+})
 test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
   const curves = [lhs, lhs27, lhs28]
   const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
   const red = compareSectors("LHS 3844", curves)
+  const pairs = (rows) =>
+    rows.map(({ visits: v }) => [
+      v.pairs.length,
+      v.deeper,
+      Math.round(v.contrast),
+    ])
+  assert.deepEqual(pairs(pi), [
+    [4, 4, 294],
+    [3, 3, 208],
+    [2, 2, 318],
+  ])
+  assert.deepEqual(pairs(red), [
+    [48, 47, 3056],
+    [47, 47, 3279],
+    [42, 41, 3078],
+  ])
   const metrics = (rows) =>
     rows.map((r) => [
       r.peak,

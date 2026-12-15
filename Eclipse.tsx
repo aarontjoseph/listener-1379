@@ -54,7 +54,9 @@ function saveComparison(report: Transit) {
       [
         JSON.stringify(
           {
-            method: "tess-phase-1",
+            method: report.observations?.every((o) => o.visits)
+              ? "tess-phase-2"
+              : "tess-phase-1",
             tic,
             host,
             periodDays: period,
@@ -167,6 +169,13 @@ function Comparison({ report }: { report: Transit }) {
             Amber marks the phase chosen in sector 1. Violet marks the opposite
             phase. All sectors use the same scale.
           </p>
+          {active.visits && (
+            <p>
+              {active.visits.contrast === null
+                ? "No complete orbit pairs."
+                : `The reference dip was deeper in ${active.visits.deeper} of ${active.visits.pairs.length} paired visits. Median difference · ${Math.round(active.visits.contrast)} ppm.`}
+            </p>
+          )}
         </>
       )}
       <p>{r.summary}</p>
@@ -201,6 +210,8 @@ function Comparison({ report }: { report: Transit }) {
           and flag isolated dips above five robust deviations. The period comes
           from the planet catalog. Stellar activity and instrumental effects can
           mimic dimming.
+          {active?.visits &&
+            " Each pair compares the reference bin with the next half-orbit bin. Both need at least three samples. Each orbit gets one vote. Overlapping measurements are correlated."}
         </p>
         <a href={view.url} rel="noreferrer" target="_blank">
           MAST · TIC {r.tic} · Sector {active?.sector ?? 1} FITS ↗

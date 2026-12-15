@@ -13,7 +13,8 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
-type AutoMode = "Planets" | "Radio" | "Verify" | "Priority"
+type AutoMode = "Planets" | "TESS" | "Radio" | "Verify" | "Priority"
+const usesRadio = (mode: AutoMode) => mode !== "Planets" && mode !== "TESS"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -328,6 +329,9 @@ export function useSurvey(
     settings = useRef(defaults)
   const suggestions = ranked.filter(
     (s) => !records[s.hostname] && !queue.includes(s),
+  )
+  const tessTargets = ranked.filter(
+    (s) => hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname],
   )
   const register = (s: Star, r: Report) => {
     const last = current.current[s.hostname]
@@ -797,17 +801,19 @@ export function useSurvey(
     const room = slots - waiting.current.length
     if (room < 1) return
     const pool =
-      auto === "Planets"
-        ? suggestions.filter((t) => !radio(t))
-        : auto === "Verify"
-          ? verifyChoices
-          : auto === "Priority"
-            ? [...new Set([...verifyChoices, ...radioChoices])]
-            : radioChoices
+      auto === "TESS"
+        ? tessTargets
+        : auto === "Planets"
+          ? suggestions.filter((t) => !radio(t))
+          : auto === "Verify"
+            ? verifyChoices
+            : auto === "Priority"
+              ? [...new Set([...verifyChoices, ...radioChoices])]
+              : radioChoices
     const next = pool
       .filter(
         (t) =>
-          (auto === "Planets" || campaignHosts.has(t.hostname)) &&
+          (!usesRadio(auto) || campaignHosts.has(t.hostname)) &&
           !waiting.current.includes(t),
       )
       .slice(0, room)
@@ -823,7 +829,7 @@ export function useSurvey(
       waiting.current.push(target)
     }
     dispatch()
-  }, [auto, slots, queue, network.network, campaignHosts])
+  }, [auto, slots, queue, records, network.network, campaignHosts])
   useEffect(() => {
     paths.done = [
       ...new Set([
@@ -837,6 +843,7 @@ export function useSurvey(
   }, [records, queue, network.network])
   return {
     records,
+    tessRemaining: tessTargets.length,
     coverage,
     network: network.network,
     ready: network.ready,
@@ -1111,6 +1118,7 @@ export function Survey({
               onChange={(e) => scanType(e.target.value as AutoMode)}
             >
               <option>Planets</option>
+              <option value="TESS">TESS · {a.tessRemaining}</option>
               <option>Radio</option>
               <option value="Verify">Verify · {a.checks}</option>
               <option value="Priority">Verify + radio</option>
@@ -1119,7 +1127,8 @@ export function Survey({
               disabled={
                 !!a.queue.length ||
                 (scanMode === "Verify" && !a.checks) ||
-                (scanMode !== "Planets" && (!a.ready || !!a.offline))
+                (scanMode === "TESS" && !a.tessRemaining) ||
+                (usesRadio(scanMode) && (!a.ready || !!a.offline))
               }
               onClick={() => {
                 a.startAuto(scanMode, includeAI)
@@ -1130,7 +1139,7 @@ export function Survey({
               Auto scan
             </button>
           </div>
-          {scanMode !== "Planets" && (
+          {usesRadio(scanMode) && (
             <label>
               Campaign
               <select
@@ -1161,14 +1170,16 @@ export function Survey({
           )}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "Planets"
-              ? "Screens unvisited catalog targets in priority order."
-              : scanMode === "Verify"
-                ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                : scanMode === "Priority"
-                  ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                  : "Claims unsearched radio windows."}{" "}
-            {scanMode !== "Planets" &&
+            {scanMode === "TESS"
+              ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+              : scanMode === "Planets"
+                ? "Screens unvisited catalog targets in priority order."
+                : scanMode === "Verify"
+                  ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                  : scanMode === "Priority"
+                    ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                    : "Claims unsearched radio windows."}{" "}
+            {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
                 : localOnly
@@ -1184,7 +1195,7 @@ export function Survey({
             <strong>
               Auto · {a.auto === "Priority" ? "Verify + radio" : a.auto} ·{" "}
               {a.scanned}
-              {a.auto !== "Planets" && a.campaign && " · " + a.campaign}
+              {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
