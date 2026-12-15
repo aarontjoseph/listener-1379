@@ -467,6 +467,77 @@ test(
       },
     )
     await t.test(
+      "autonomous catalog matches separate published and estimated radii and export only public measurements",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Matches")
+        const estimates = p.getByLabel("Include estimated radii")
+        assert.equal(await estimates.isChecked(), false)
+        assert.equal(
+          await mode.locator("option:checked").textContent(),
+          "Matches · 3",
+        )
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/No available targets left · 3 scanned/).waitFor()
+        assert.ok(await start.isDisabled())
+        const hosts = await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
+        )
+        assert.deepEqual(hosts, ["Gliese 12", "LHS 1140", "TRAPPIST-1"])
+        await estimates.check()
+        assert.equal(
+          await mode.locator("option:checked").textContent(),
+          "Matches · 13",
+        )
+        await start.click()
+        await p.getByText(/No available targets left · 13 scanned/).waitFor()
+        await p.evaluate(() => {
+          const log = JSON.parse(localStorage.getItem("survey1"))
+          log["TRAPPIST-1"].ai = "PRIVATE REVIEW"
+          localStorage.setItem("survey1", JSON.stringify(log))
+        })
+        await p.reload()
+        await p.getByText("Log", { exact: true }).click()
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download planet matches").click()
+        const file = await saved
+        const report = JSON.parse(readFileSync(await file.path(), "utf8"))
+        assert.equal(report.matches.length, 24)
+        assert.equal(report.matches.filter((m) => m.estimatedRadius).length, 18)
+        assert.equal(
+          report.matches.find((m) => m.planet === "TRAPPIST-1 e")
+            .radiusReference,
+          "Agol et al. 2021",
+        )
+        assert.ok(
+          report.matches.every(
+            (m) =>
+              m.radiusEarth > 0 &&
+              m.radiusEarth <= 1.8 &&
+              m.fluxEarth >= 0.25 &&
+              m.fluxEarth <= 1.75,
+          ),
+        )
+        assert.doesNotMatch(
+          JSON.stringify(report),
+          /PRIVATE|tokens|session|password|<a /i,
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "TESS auto scan completes both targets once without uploading data",
       async () => {
         const p = await page(1440, 900)

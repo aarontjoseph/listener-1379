@@ -18,6 +18,10 @@ To build from source, use Node 24 and tar. Install with `npm ci`, then run `npm 
 
 ## First expedition
 
+Choose **Matches** in the star cloud to highlight and automatically screen only unvisited systems that pass the size and starlight criteria. Six planets in three systems have matching published radii in this snapshot. **Include estimated radii** adds 18 planets across 13 more systems. These estimates need confirmation. The counts describe the bundled catalog and provide no probability of life.
+
+Choose **Log → Download planet matches** to export the matching planets in systems you have screened. The JSON includes host names, radius sources, orbital periods, starlight, distances and screening thresholds. It reveals which matching systems you visited. AI reviews, notes and pilot details stay out of this export.
+
 Set **Scan limit** in the star cloud before starting **Auto scan**. The default, **All available**, continues until you stop or eligible work runs out. A number caps automatic scans for this run across all parallel probes. Each planet or TESS system counts once, and each radio window counts once. If another pilot takes an assignment, the scheduler looks for a replacement. Manual scans are separate. The limit does not enable AI reviews or change your daily token allocation.
 
 Choose **Verify** in the Auto scan menu to redirect available probes to other pilots’ flagged radio windows. The number indicates eligible windows, excluding your submissions, your active reservations and windows with all check slots taken. The server rechecks each assignment. A successful repeat earns 25 points and checks the calculation on the same data. It cannot establish an independent observation or a discovery. No external announcement is triggered.

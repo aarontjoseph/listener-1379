@@ -14,8 +14,9 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
-type AutoMode = "Planets" | "TESS" | "Radio" | "Verify" | "Priority"
-const usesRadio = (mode: AutoMode) => mode !== "Planets" && mode !== "TESS"
+type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+const usesRadio = (mode: AutoMode) =>
+  mode === "Radio" || mode === "Verify" || mode === "Priority"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -73,6 +74,50 @@ const ranked = stars
       right = profile(b)
     return right.tier - left.tier || right.score - left.score
   })
+const matchingSystems = ranked.filter(
+  (s) => !radio(s) && profile(s).matches > 0,
+)
+const published = new Set(matchingSystems.filter((s) => profile(s).tier === 3))
+
+// Build the export from public catalog fields. Never serialize the pilot log.
+function downloadMatches(systems: Star[]) {
+  const matches = systems.flatMap((s) =>
+    profile(s)
+      .planets.filter((p) => p.match)
+      .map((p) => ({
+        host: s.hostname,
+        planet: p.planet,
+        distancePc: s.sy_dist,
+        radiusEarth: p.radius,
+        estimatedRadius: p.estimated,
+        fluxEarth: p.flux,
+        periodDays: p.period,
+        radiusReference:
+          props.get(p.planet)?.pl_rade_reflink?.match(/>([^<>]+)<\/a>/)?.[1] ??
+          null,
+      })),
+  )
+  const report = {
+    method: "catalog-screen-1",
+    source: "NASA Exoplanet Archive · bundled stars.json and planets.json",
+    criteria: {
+      maxRadiusEarth: 1.8,
+      minFluxEarth: 0.25,
+      maxFluxEarth: 1.75,
+      excludeLimits: true,
+    },
+    limitations:
+      "Catalog screening only. Estimated radii need confirmation. No atmospheric measurements or probabilities of life.",
+    matches,
+  }
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+  )
+  link.download = "listener-planet-matches.json"
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 function priority(t: Star) {
   const { matches, complete, planets } = profile(t)
   if (!complete) return "Insufficient data"
@@ -312,6 +357,7 @@ export function useSurvey(
   const savedBatch = useRef<AbortController | null>(null)
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
+  const [scanMode, scanType] = useState<AutoMode>("Planets")
   const [campaign, setCampaign] = useState("")
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
@@ -327,6 +373,7 @@ export function useSurvey(
     [outcome, finish] = useState("")
   const autoTasks = useRef(new Map<Star, AutoMode>())
   const [scanLimit, setScanLimit] = useState(0)
+  const [includeEstimates, setIncludeEstimates] = useState(false)
   // Reserve capacity on dispatch, before several probes can finish together.
   const remainingScans = useRef(Infinity)
   const manualChecks = useRef(new Set<Star>())
@@ -349,6 +396,12 @@ export function useSurvey(
   )
   const tessTargets = ranked.filter(
     (s) => hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname],
+  )
+  const matchTargets = matchingSystems.filter(
+    (t) =>
+      !records[t.hostname] &&
+      !queue.includes(t) &&
+      (includeEstimates || published.has(t)),
   )
   const register = (s: Star, r: Report) => {
     const last = current.current[s.hostname]
@@ -830,15 +883,17 @@ export function useSurvey(
     )
     if (room < 1) return
     const pool =
-      auto === "TESS"
-        ? tessTargets
-        : auto === "Planets"
-          ? suggestions.filter((t) => !radio(t))
-          : auto === "Verify"
-            ? verifyChoices
-            : auto === "Priority"
-              ? [...new Set([...verifyChoices, ...radioChoices])]
-              : radioChoices
+      auto === "Matches"
+        ? matchTargets
+        : auto === "TESS"
+          ? tessTargets
+          : auto === "Planets"
+            ? suggestions.filter((t) => !radio(t))
+            : auto === "Verify"
+              ? verifyChoices
+              : auto === "Priority"
+                ? [...new Set([...verifyChoices, ...radioChoices])]
+                : radioChoices
     const next = pool
       .filter(
         (t) =>
@@ -859,7 +914,15 @@ export function useSurvey(
       waiting.current.push(target)
     }
     dispatch()
-  }, [auto, slots, queue, records, network.network, campaignHosts])
+  }, [
+    auto,
+    slots,
+    queue,
+    records,
+    network.network,
+    campaignHosts,
+    includeEstimates,
+  ])
   useEffect(() => {
     paths.done = [
       ...new Set([
@@ -869,11 +932,23 @@ export function useSurvey(
           .map((r) => hostFor(r.id)),
       ]),
     ]
-    paths.top = [initial, ...suggestions.slice(0, 5)].map((s) => s.hostname)
-  }, [records, queue, network.network])
+    const highlighted =
+      scanMode === "Matches"
+        ? matchTargets.slice(0, 5)
+        : scanMode === "TESS"
+          ? tessTargets.filter((s) => !queue.includes(s))
+          : [initial, ...suggestions.slice(0, 5)]
+    paths.top = highlighted.map((s) => s.hostname)
+  }, [records, queue, network.network, scanMode, includeEstimates])
   return {
     records,
     tessRemaining: tessTargets.length,
+    matchTargets,
+    scanMode,
+    scanType,
+    tessTargets,
+    includeEstimates,
+    setIncludeEstimates,
     coverage,
     network: network.network,
     ready: network.ready,
@@ -1099,7 +1174,7 @@ export function Survey({
   }, [c.provider, c.connectionId, c.expiresAt])
   const available = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
-  const [scanMode, scanType] = useState<AutoMode>("Planets")
+  const { scanMode, scanType } = a
   const [includeAI, setAutoAI] = useState(false)
   useEffect(() => {
     if (!a.credits) setAutoAI(false)
@@ -1117,13 +1192,19 @@ export function Survey({
       document.querySelector(".survey")?.scrollTo(0, 0)
     }
   }, [s])
+  const completedMatches = matchingSystems.filter((s) => a.records[s.hostname])
   const list =
     mode === "Log"
       ? Object.keys(a.records)
           .reverse()
           .map((key) => stars.find((t) => t.hostname === key)!)
           .filter(Boolean)
-      : a.suggestions.slice(0, 3)
+      : (scanMode === "Matches"
+          ? a.matchTargets
+          : scanMode === "TESS"
+            ? a.tessTargets.filter((t) => !a.queue.includes(t))
+            : a.suggestions
+        ).slice(0, 3)
   return (
     <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
       <div className="bar">
@@ -1176,6 +1257,7 @@ export function Survey({
               onChange={(e) => scanType(e.target.value as AutoMode)}
             >
               <option>Planets</option>
+              <option value="Matches">Matches · {a.matchTargets.length}</option>
               <option value="TESS">TESS · {a.tessRemaining}</option>
               <option>Radio</option>
               <option value="Verify">Verify · {a.checks}</option>
@@ -1186,6 +1268,7 @@ export function Survey({
                 !!a.queue.length ||
                 (scanMode === "Verify" && !a.checks) ||
                 (scanMode === "TESS" && !a.tessRemaining) ||
+                (scanMode === "Matches" && !a.matchTargets.length) ||
                 (usesRadio(scanMode) && (!a.ready || !!a.offline))
               }
               onClick={() => {
@@ -1197,6 +1280,17 @@ export function Survey({
               Auto scan
             </button>
           </div>
+          {scanMode === "Matches" && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={!!a.queue.length}
+                checked={a.includeEstimates}
+                onChange={(e) => a.setIncludeEstimates(e.target.checked)}
+              />
+              Include estimated radii
+            </label>
+          )}
           {usesRadio(scanMode) && (
             <label>
               Campaign
@@ -1252,15 +1346,17 @@ export function Survey({
           )}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "TESS"
-              ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
-              : scanMode === "Planets"
-                ? "Screens unvisited catalog targets in priority order."
-                : scanMode === "Verify"
-                  ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                  : scanMode === "Priority"
-                    ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                    : "Claims unsearched radio windows."}{" "}
+            {scanMode === "Matches"
+              ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+              : scanMode === "TESS"
+                ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                : scanMode === "Planets"
+                  ? "Screens unvisited catalog targets in priority order."
+                  : scanMode === "Verify"
+                    ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                    : scanMode === "Priority"
+                      ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                      : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -1698,6 +1794,18 @@ export function Survey({
           {mode === "Log" && !list.length && <p>Select a star to begin.</p>}
           {mode === "Log" && list.length > 0 && (
             <>
+              {completedMatches.length > 0 && (
+                <>
+                  <p>
+                    Systems matching the size and starlight screen ·{" "}
+                    {completedMatches.length}. Export their catalog measurements
+                    without your private notes or AI reviews.
+                  </p>
+                  <button onClick={() => downloadMatches(completedMatches)}>
+                    Download planet matches
+                  </button>
+                </>
+              )}
               <p>
                 Your download includes saved measurements and private AI
                 reviews.
