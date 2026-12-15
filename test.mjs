@@ -870,6 +870,42 @@ test("CPU fleet reconciles lost writes by probe, retries reads and rejects false
   assert.equal(state.active.length, 0)
   assert.equal(state.runs.filter((r) => r.player === logs[0].player).length, 3)
 })
+test("CPU time budget drains assigned windows and prevents late priority fallback", async (t) => {
+  for (const minutes of [0, -1, 1.1, 1441, NaN])
+    await assert.rejects(work({ minutes }), /RUN_MINUTES/)
+  let clock = 100,
+    claims = 0,
+    submits = 0,
+    empty = false
+  t.mock.method(performance, "now", () => clock)
+  const sample = slice(2)
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname
+    if (path === "/api/pilot")
+      return Response.json(
+        { player: "Timer" },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (path === "/api/claim") {
+      claims++
+      clock += 60000
+      return Response.json(empty ? { id: null } : { id: 2, player: "Timer" })
+    }
+    if (path === "/api/data/2") return new Response(sample.buffer)
+    if (path === "/api/submit") {
+      submits++
+      assert.deepEqual(JSON.parse(options.body).result, analyze(sample, 2))
+      return Response.json({ points: 10, result: analyze(sample, 2) })
+    }
+    throw Error("Unexpected worker operation")
+  })
+  const config = { minutes: 1, limit: 3, log: () => {} }
+  assert.equal(await work(config), 1)
+  assert.deepEqual([claims, submits], [1, 1])
+  empty = true
+  assert.equal(await work({ ...config, verify: "priority" }), 0)
+  assert.deepEqual([claims, submits], [2, 1])
+})
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"

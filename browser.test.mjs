@@ -278,6 +278,53 @@ test(
       },
     )
     await t.test(
+      "parallel auto scans reserve only the requested count and replace a lost assignment",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let claims = 0,
+          submits = 0
+        await p.route(origin + "/api/claim", (route) => {
+          if (++claims === 1) return route.fulfill({ json: { id: null } })
+          return route.continue()
+        })
+        p.on("request", (r) => {
+          if (r.url() === origin + "/api/submit") submits++
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const limit = p.getByLabel("Scan limit")
+        const start = p.getByText("Auto scan", { exact: true })
+        await mode.selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        assert.equal(await limit.inputValue(), "0")
+        await limit.selectOption("2")
+        await start.click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.deepEqual([claims, submits], [3, 2])
+        const state = await (await fetch(origin + "/api/state")).json()
+        assert.equal(state.active.length, 0)
+        await mode.selectOption("Planets")
+        await limit.selectOption("5")
+        await start.click()
+        await p.getByText(/Scan limit reached · 5 scanned/).waitFor()
+        assert.equal(
+          await p.evaluate(
+            () =>
+              Object.values(JSON.parse(localStorage.getItem("survey1"))).filter(
+                (r) => r.windowId === undefined,
+              ).length,
+          ),
+          5,
+        )
+        assert.deepEqual([claims, submits], [3, 2])
+        await p.close()
+      },
+    )
+    await t.test(
       "shared network appends new results and replaces edited history without duplicates",
       async () => {
         const p = await page(1300, 840)

@@ -326,6 +326,9 @@ export function useSurvey(
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const autoTasks = useRef(new Map<Star, AutoMode>())
+  const [scanLimit, setScanLimit] = useState(0)
+  // Reserve capacity on dispatch, before several probes can finish together.
+  const remainingScans = useRef(Infinity)
   const manualChecks = useRef(new Set<Star>())
   const autoConsent = useRef(false)
   const activeAuto = useRef(false)
@@ -598,6 +601,7 @@ export function useSurvey(
           ...(automatic || verify ? { next: true, verify } : {}),
         })
         if (id === null) {
+          if (automatic) remainingScans.current++
           if (!(await network.refresh()))
             throw Error("Could not refresh assignments.")
           if (!automatic)
@@ -816,7 +820,14 @@ export function useSurvey(
     .filter((s): s is Star => !!s)
   useEffect(() => {
     if (!auto || !activeAuto.current) return
-    const room = slots - waiting.current.length
+    if (remainingScans.current === 0) {
+      if (!autoTasks.current.size) stopAuto("Scan limit reached")
+      return
+    }
+    const room = Math.min(
+      slots - waiting.current.length,
+      remainingScans.current,
+    )
     if (room < 1) return
     const pool =
       auto === "TESS"
@@ -840,6 +851,7 @@ export function useSurvey(
       return
     }
     for (const target of next) {
+      remainingScans.current--
       autoTasks.current.set(
         target,
         auto === "Priority" && verifyChoices.includes(target) ? "Verify" : auto,
@@ -869,6 +881,8 @@ export function useSurvey(
     queue,
     suggestions,
     auto,
+    scanLimit,
+    setScanLimit,
     scanned,
     outcome,
     radioChoices,
@@ -879,7 +893,15 @@ export function useSurvey(
     alerts,
     dismissAlerts: () => setAlerts([]),
     startAuto: (mode: AutoMode, includeAI: boolean) => {
-      if (activeAuto.current || waiting.current.length) return
+      if (
+        activeAuto.current ||
+        waiting.current.length ||
+        !Number.isSafeInteger(scanLimit) ||
+        scanLimit < 0 ||
+        scanLimit > 400
+      )
+        return
+      remainingScans.current = scanLimit || Infinity
       warn("")
       tally(0)
       misses.current = 0
@@ -1194,6 +1216,30 @@ export function Survey({
               </select>
             </label>
           )}
+          <label>
+            Scan limit
+            <select
+              aria-label="Scan limit"
+              style={{ flex: 1 }}
+              disabled={!!a.queue.length}
+              value={a.scanLimit}
+              onChange={(e) => a.setScanLimit(Number(e.target.value))}
+            >
+              <option value={0}>All available</option>
+              {[1, 2, 3, 5, 10, 25, 50, 100, 200, 400].map((n) => (
+                <option value={n} key={n}>
+                  {n}{" "}
+                  {usesRadio(scanMode)
+                    ? n === 1
+                      ? "window"
+                      : "windows"
+                    : n === 1
+                      ? "system"
+                      : "systems"}
+                </option>
+              ))}
+            </select>
+          </label>
           {a.credits > 0 && (
             <label>
               <input
@@ -1221,7 +1267,9 @@ export function Survey({
                 : localOnly
                   ? "Local network only. "
                   : "Results are public. ")}
-            Runs until stopped or complete.
+            {a.scanLimit
+              ? "Stops at the limit or when work runs out."
+              : "Runs until stopped or complete."}
           </p>
         </div>
       )}
@@ -1231,6 +1279,7 @@ export function Survey({
             <strong>
               Auto · {a.auto === "Priority" ? "Verify + radio" : a.auto} ·{" "}
               {a.scanned}
+              {a.scanLimit > 0 && " / " + a.scanLimit}
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>

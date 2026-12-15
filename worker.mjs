@@ -21,6 +21,7 @@ export async function work({
   slots = 1,
   team,
   continuous = false,
+  minutes,
   host,
   campaign,
   verify = false,
@@ -51,6 +52,14 @@ export async function work({
     throw Error("Set WINDOWS to 1–400.")
   if (!Number.isInteger(slots) || slots < 1 || slots > 3)
     throw Error("Set PROBES to 1–3.")
+  if (
+    minutes !== undefined &&
+    (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440)
+  )
+    throw Error("Set RUN_MINUTES to 1–1440 or leave it unset.")
+  const deadline =
+    minutes === undefined ? Infinity : performance.now() + minutes * 60000
+  const remainingMs = () => Math.max(0, deadline - performance.now())
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   if (continuous && !sessionFile)
@@ -68,6 +77,8 @@ export async function work({
     cookie = saved.cookie
   }
   async function attempt(action, body, cleanup) {
+    // Finish leases already held, including any necessary receipt recovery.
+    if (action === "claim" && !remainingMs()) return { id: null }
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
     const res = await fetch(target.origin + "/api/" + action, {
       method: body ? "POST" : "GET",
@@ -204,7 +215,7 @@ export async function work({
     }
     return true
   }
-  while (completed < limit) {
+  while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
       Array.from({ length: Math.min(slots, limit - completed) }, windowTask),
@@ -213,8 +224,12 @@ export async function work({
     if (error) throw error.reason
     const idle = outcomes.every((item) => !item.value)
     if (idle && !continuous) break
-    if (completed < limit)
-      await delay(idle ? 60000 : 1000, undefined, { signal })
+    if (completed < limit && remainingMs())
+      await delay(
+        Math.min(idle ? 60000 : 1000, Math.ceil(remainingMs())),
+        undefined,
+        { signal },
+      )
   }
   return completed
 }
@@ -231,6 +246,10 @@ if (
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
       slots: Number(process.env.PROBES ?? 1),
+      minutes:
+        process.env.RUN_MINUTES === undefined
+          ? undefined
+          : Number(process.env.RUN_MINUTES),
       continuous: process.env.WAIT_FOR_WORK === "1",
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
