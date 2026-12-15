@@ -35,6 +35,9 @@ export function CalibrationPanel() {
       <button disabled={id === 110} onClick={() => select(110)}>
         Explore 49 crossings · window 111
       </button>
+      <button disabled={id === 73} onClick={() => select(73)}>
+        Compare detectors · window 74
+      </button>
       <Experiment key={id} id={id} />
     </>
   )
@@ -67,8 +70,9 @@ function Experiment({ id }: { id: number }) {
     <>
       <p>
         Power added is a percentage of each time sample’s median. Full lasts all{" "}
-        {rows} samples. Short lasts the first 136. We skip positions already
-        flagged before the experiment.
+        {rows} samples. Short lasts the first 136. The standard detector needs
+        164 bright samples plus a high score. The experimental detector looks
+        for 73 bright samples in any 91 consecutive samples.
       </p>
       {!report && (
         <button
@@ -91,42 +95,47 @@ function Experiment({ id }: { id: number }) {
             Window {report.window} · {report.trials.length} synthetic trials
           </h2>
           <p>
-            {report.control.length} of 256 channels crossed the threshold
-            originally.{" "}
+            {report.control.length} of 256 channels passed the standard screen
+            before injection.{" "}
             {report.channels.filter((c) => report.control.includes(c)).length}{" "}
-            of the four test positions were excluded.
+            of the four test positions were excluded from the standard test.
           </p>
+          <IntervalResults report={report} />
           {report.trials.length > 0 && (
             <>
-              <table className="matchTable" aria-label="Injection recovery">
-                <thead>
-                  <tr>
-                    <th>Duration</th>
-                    <th>Added</th>
-                    <th>Found</th>
-                    <th>Top hit</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summarize([report]).map((r) => (
-                    <tr key={r.duration + "-" + r.percent}>
-                      <th>{r.duration === rows ? "Full" : "Short"}</th>
-                      <td>+{r.percent}%</td>
-                      <td>
-                        {r.recovered}/{r.attempts}
-                      </td>
-                      <td>
-                        {r.strongest}/{r.attempts}
-                      </td>
+              <details className="evidenceCheck">
+                <summary>Standard detector · top hits</summary>
+                <table className="matchTable" aria-label="Injection recovery">
+                  <thead>
+                    <tr>
+                      <th>Duration</th>
+                      <th>Added</th>
+                      <th>Found</th>
+                      <th>Top hit</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p>
-                Found counts injected channels that passed both thresholds. Top
-                hit counts those also chosen for the window summary. A stronger
-                background source can hide a detection in that summary.
-              </p>
+                  </thead>
+                  <tbody>
+                    {summarize([report]).map((r) => (
+                      <tr key={r.duration + "-" + r.percent}>
+                        <th>{r.duration === rows ? "Full" : "Short"}</th>
+                        <td>+{r.percent}%</td>
+                        <td>
+                          {r.recovered}/{r.attempts}
+                        </td>
+                        <td>
+                          {r.strongest}/{r.attempts}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p>
+                  Found counts injected channels that passed both thresholds.
+                  Top hit counts those also chosen for the window summary. A
+                  stronger background source can hide a detection in that
+                  summary.
+                </p>
+              </details>
             </>
           )}
           <p>
@@ -168,6 +177,114 @@ function Experiment({ id }: { id: number }) {
           <button onClick={() => download(report)}>
             Download calibration JSON
           </button>
+        </>
+      )}
+    </>
+  )
+}
+function IntervalResults({ report }: { report: Calibration }) {
+  const [selected, select] = useState(0)
+  const hits = report.intervalHits
+  const hit = hits[selected]
+  const pairs = summarize([report])
+  return (
+    <>
+      <h2>Same injections, two screens</h2>
+      {pairs[0].paired > 0 ? (
+        <>
+          <p>
+            Compare only the {pairs[0].paired} test positions that started clear
+            on both screens. Each column counts recovered injections. Either
+            counts each position once.
+          </p>
+          <table className="matchTable" aria-label="Paired recovery">
+            <thead>
+              <tr>
+                <th>Trial</th>
+                <th>Standard</th>
+                <th>91 rows</th>
+                <th>Either</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pairs.map((r) => (
+                <tr key={r.duration + "-" + r.percent}>
+                  <th>
+                    {r.duration === rows ? "Full" : "Short"} +{r.percent}%
+                  </th>
+                  <td>
+                    {r.persistentFound}/{r.paired}
+                  </td>
+                  <td>
+                    {r.intervalFound}/{r.paired}
+                  </td>
+                  <td>
+                    {r.either}/{r.paired}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : (
+        <p>No shared clear test positions in this window.</p>
+      )}
+      <h2>Original recording · {hits.length} interval crossings</h2>
+      <p>
+        {hits.filter((h) => !report.control.includes(h.channel)).length}{" "}
+        additional channels passed only the experimental screen. Searching more
+        intervals can also pick up more interference and random variation.
+      </p>
+      {hit && (
+        <>
+          <label>
+            Inspect a channel
+            <select
+              value={selected}
+              onChange={(e) => select(Number(e.target.value))}
+            >
+              {hits.map((h, i) => (
+                <option key={h.channel} value={i}>
+                  {h.channel} · {h.frequency.toFixed(5)} MHz
+                </option>
+              ))}
+            </select>
+          </label>
+          <figure style={{ margin: "12px 0" }}>
+            <svg
+              viewBox="0 0 273 34"
+              role="img"
+              aria-label="Bright samples in time order"
+              style={{ width: "100%", background: "#08131d" }}
+            >
+              <rect
+                x={hit.first - 1}
+                width={91}
+                y={1}
+                height={32}
+                fill="#ffbb4426"
+                stroke="#ffbc58"
+                strokeWidth=".8"
+              />
+              {Array.from(hit.trace, (bit, i) =>
+                bit === "1" ? (
+                  <rect
+                    key={i}
+                    x={i}
+                    y={8}
+                    width={1}
+                    height={18}
+                    fill="#64e5d0"
+                  />
+                ) : null,
+              )}
+            </svg>
+            <figcaption>
+              {hit.bright} bright samples in rows {hit.first}–{hit.last}. Amber
+              marks the earliest best interval. Teal marks power at least 25%
+              above the row median across all 273 samples.
+            </figcaption>
+          </figure>
         </>
       )}
     </>

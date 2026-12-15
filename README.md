@@ -42,7 +42,7 @@ Use Network → Account to create or join a public group with a shared code. Gro
 
 ## Check detector performance
 
-Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare all threshold crossings with the top hit or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
+Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare the standard detector with an experimental 91-sample screen, inspect a channel’s time history or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
 
 ## Volunteer CPU worker
 

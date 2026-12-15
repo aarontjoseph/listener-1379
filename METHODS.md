@@ -37,6 +37,21 @@ For zero-based window i and quartile q from 0 to 3, select local channel 64q + (
 
 Each cell uses the same 1,023 eligible positions. One was excluded. The 8,184 trials reuse one recording. Short trials alone occupy fewer than the 164 rows required by the persistence threshold. These results describe fixed-channel additions to measured power. They omit drift, spectral leakage, phase, propagation and receiver effects. They do not estimate physical sensitivity, false alarm rates or prevalence of extraterrestrial signals.
 
+## Short-duration comparison · interval-1
+
+The calibration lab also tests an experimental fixed-frequency screen. For each channel, mark samples whose power reaches 1.25 times that row’s upper median. Scan every contiguous interval of 91 rows, accepting at least 73 marked samples. Report the earliest interval with the highest count for each qualifying channel. The displayed bounds are one-based and inclusive. The exported trace has one binary digit per row in time order. This screen has no robust-score cut. It changes both duration and threshold criteria, so differences cannot be attributed solely to duration.
+
+Use the same injection-1 trials and remove positions flagged in the original data by either method for paired comparisons. The trial field `interval` is null where the experimental screen already flagged the channel. The standard test still uses its original denominator. Each paired row below uses 1,021 positions.
+
+| Added power | Full standard | Full interval | Full either | Short standard | Short interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10% | 0 | 1 | 1 | 0 | 1 |
+| 25% | 255 | 305 | 388 | 0 | 288 |
+| 50% | 859 | 898 | 898 | 0 | 898 |
+| 100% | 1,015 | 1,021 | 1,021 | 0 | 1,021 |
+
+Before injection the interval screen flagged 199 channels, including 110 also flagged by persistent-1. The 89 additional channels were concentrated in adjacent windows 74 and 75. Inspect them under **Calibration → Compare detectors → Test detector**. A single feature can span many channels. Overlapping intervals, background interference and the additional search opportunities complicate interpretation. No independent validation set or source labels are available here. The short injections always start at the first row. These are exploratory results on one recording. The new method is excluded from scoring and alerts.
+
 ## Lighthouse
 
 Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each of the 273 time samples. Flag positive deviations of at least eight times the scaled median absolute deviation from median power. Scaling is 1.4826. A zero spread returns insufficient variation. The third window gives zero crossings. A synthetic impulse test checks the detector. Averaging suppresses narrow peaks. Time resolution and lack of dispersion correction limit sensitivity to short bursts. No significance or source classification is implied.

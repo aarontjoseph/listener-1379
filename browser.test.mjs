@@ -296,6 +296,7 @@ test(
         await p.getByText("Calibration", { exact: true }).click()
         await p.getByText("Test detector").click()
         await p.getByText(/32 synthetic trials/).waitFor()
+        await p.getByText(/Standard detector · top hits/).click()
         assert.equal(
           await p
             .locator("table[aria-label='Injection recovery'] tbody tr")
@@ -312,6 +313,20 @@ test(
             .count(),
           49,
         )
+        await p.getByText(/Compare detectors · window 74/).click()
+        await p.getByText("Test detector").click()
+        await p.getByText(/36 interval crossings/).waitFor()
+        await p.getByText(/85 bright samples in rows 37/).waitFor()
+        await p.getByLabel("Inspect a channel").selectOption("1")
+        await p.getByText(/84 bright samples in rows 9/).waitFor()
+        const last = p
+          .locator("table[aria-label='Paired recovery'] tbody tr")
+          .last()
+        assert.deepEqual(await last.locator("td").allTextContents(), [
+          "0/3",
+          "3/3",
+          "3/3",
+        ])
         assert.deepEqual(posts, [])
         await p.close()
       },

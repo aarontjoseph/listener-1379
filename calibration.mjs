@@ -1,5 +1,6 @@
 import { width, rows, count, method, crossings, sha } from "./science.mjs"
 import { verifyBytes } from "./replay.mjs"
+import { intervals, intervalMethod } from "./interval.mjs"
 
 export const version = "injection-1"
 export const levels = [10, 25, 50, 100]
@@ -16,6 +17,7 @@ export function simulate(samples, id) {
   )
     throw Error("Invalid calibration input")
   const control = crossings(samples, id)
+  const intervalHits = intervals(samples, id, true)
   const medians = Array.from(
     { length: rows },
     (_, t) => samples.slice(t * width, (t + 1) * width).sort()[width / 2],
@@ -38,7 +40,11 @@ export function simulate(samples, id) {
         }
         const measured = crossings(injected, id)
         const recovered = measured.channels.includes(channel)
+        const interval = intervalHits.some((hit) => hit.channel === channel)
+          ? null
+          : intervals(injected, id).some((hit) => hit.channel === channel)
         trials.push({
+          interval,
           channel,
           duration,
           percent,
@@ -52,6 +58,8 @@ export function simulate(samples, id) {
     channels,
     control: control.channels,
     originalHits: control.details,
+    intervalHits,
+    intervalMethod,
     trials,
   }
 }
@@ -75,6 +83,10 @@ export function summarize(reports) {
       attempts: 0,
       recovered: 0,
       strongest: 0,
+      paired: 0,
+      persistentFound: 0,
+      intervalFound: 0,
+      either: 0,
     })),
   )
   for (const report of reports)
@@ -85,6 +97,12 @@ export function summarize(reports) {
       row.attempts++
       if (trial.recovered) row.recovered++
       if (trial.strongest) row.strongest++
+      if (typeof trial.interval === "boolean") {
+        row.paired++
+        if (trial.recovered) row.persistentFound++
+        if (trial.interval) row.intervalFound++
+        if (trial.interval || trial.recovered) row.either++
+      }
     }
   return totals
 }

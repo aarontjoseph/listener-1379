@@ -273,6 +273,75 @@ test("CPU probes transfer inputs, reject corrupt observations and respect cancel
 import { analyze, rows, width, count } from "./science.mjs"
 import { calibrate, simulate, summarize } from "./calibration.mjs"
 import { crossings } from "./science.mjs"
+import { intervals } from "./interval.mjs"
+test("interval screen enforces exact thresholds, earliest ties and last sample", () => {
+  const data = new Float32Array(width * rows).fill(1)
+  for (let t = 0; t < rows; t++) {
+    if (t < 72) data[t * width] = 1.25
+    if (t < 73 || t >= 200) data[t * width + 1] = 1.25
+    if (t >= 200) data[t * width + 2] = 1.25
+    if (t % 3 === 0) data[t * width + 3] = 10
+  }
+  const hits = intervals(data, 1, true)
+  assert.deepEqual(
+    hits.map((h) => [h.channel, h.first, h.last, h.bright]),
+    [
+      [257, 1, 91, 73],
+      [258, 183, 273, 73],
+    ],
+  )
+  assert.equal(hits[1].trace, "0".repeat(200) + "1".repeat(73))
+  assert.throws(() => intervals(data, 256))
+  data[0] = NaN
+  assert.throws(() => intervals(data, 0))
+})
+test("interval results agree with independent cumulative counts on all 65,536 channels", () => {
+  let countExtra = 0,
+    total = 0
+  for (let id = 0; id < count; id++) {
+    const data = slice(id)
+    const actual = intervals(data, id, true)
+    const medians = Array.from(
+      { length: rows },
+      (_, i) => data.slice(i * width, (i + 1) * width).sort()[128],
+    )
+    const sums = new Uint16Array(rows + 1)
+    let index = 0
+    for (let c = 0; c < width; c++) {
+      let best = 0,
+        last = 0
+      for (let t = 1; t <= rows; t++) {
+        sums[t] =
+          sums[t - 1] +
+          Number(data[(t - 1) * width + c] / medians[t - 1] >= 1.25)
+        if (t >= 91 && sums[t] - sums[t - 91] > best) {
+          best = sums[t] - sums[t - 91]
+          last = t
+        }
+      }
+      if (best < 73) continue
+      const h = actual[index++]
+      assert.equal(h.channel, id * width + c)
+      assert.equal(h.last, last)
+      assert.equal(h.bright, best)
+      assert.equal(
+        h.trace.slice(h.first - 1, h.last).split("1").length - 1,
+        best,
+      )
+    }
+    assert.equal(actual.length, index)
+    total += index
+    if (index) {
+      const existing = crossings(data, id).channels
+      for (const hit of actual)
+        if (!existing.includes(hit.channel)) {
+          assert.ok(id === 73 || id === 74)
+          countExtra++
+        }
+    }
+  }
+  assert.deepEqual([total, countExtra], [199, 89])
+})
 test("calibration isolates planted carriers, excludes existing crossings and leaves samples unchanged", async () => {
   const data = new Float32Array(rows * width).fill(1)
   for (let t = 0; t < rows; t++) data[t * width + 17] = 5
@@ -286,6 +355,14 @@ test("calibration isolates planted carriers, excludes existing crossings and lea
     summarize([report]).map((r) => r.recovered),
     [0, 3, 3, 3, 0, 0, 0, 0],
   )
+  assert.deepEqual(
+    summarize([report]).map((r) => r.intervalFound),
+    [0, 3, 3, 3, 0, 3, 3, 3],
+  )
+  const paired = summarize([simulate(slice(73), 73)])
+  assert.ok(paired.every((r) => r.attempts === 4 && r.paired === 3))
+  assert.equal(paired[7].intervalFound, 3)
+  assert.equal(paired[7].persistentFound, 0)
   await assert.rejects(calibrate(data.buffer, 0), /checksum/)
   const real = await calibrate(slice(2).buffer, 2)
   assert.deepEqual(

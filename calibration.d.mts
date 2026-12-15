@@ -6,6 +6,15 @@ export type Calibration = {
   window: number
   channels: number[]
   control: number[]
+  intervalMethod: string
+  intervalHits: {
+    channel: number
+    frequency: number
+    first: number
+    last: number
+    bright: number
+    trace: string
+  }[]
   originalHits: {
     channel: number
     frequency: number
@@ -17,16 +26,19 @@ export type Calibration = {
     duration: number
     percent: number
     recovered: boolean
+    interval: boolean | null
     strongest: boolean
   }[]
 }
 export function calibrate(bytes: ArrayBuffer, id: number): Promise<Calibration>
-export function summarize(
-  reports: Calibration[],
-): {
+export function summarize(reports: Calibration[]): {
   duration: number
   percent: number
   attempts: number
   recovered: number
   strongest: number
+  paired: number
+  persistentFound: number
+  intervalFound: number
+  either: number
 }[]
