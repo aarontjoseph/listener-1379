@@ -89,6 +89,19 @@ Choose any of the nine 100 MHz bands from 1026 to 1926 MHz. The default repeats 
 
 See the [TESS processing and known planet benchmarks](README.md#eclipse--stellar-dimming). The supplied orbital periods are inputs. Dimming is not evidence of an engineered structure.
 
+The tess-phase-1 comparison selects the deepest phase bin in sector 1, then uses that same zero-based bin and catalog period for two later observations. The control bin lies half an orbit away. The table reports median local contrasts rounded to parts per million. Counts are quality-filtered two-minute samples. Each sector links to its original NASA TESS SPOC light curve in MAST.
+
+| Target | Sector | Samples | Reference bin | Contrast | Opposite phase | Sampled cycles at reference |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| π Men c | [1](https://archive.stsci.edu/missions/tess/tid/s0001/0000/0002/6113/6679/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits) | 18,264 | 57 | 273 | −17 | 5 |
+| π Men c | [27](https://archive.stsci.edu/missions/tess/tid/s0027/0000/0002/6113/6679/tess2020186164531-s0027-0000000261136679-0189-s_lc.fits) | 16,155 | 57 | 223 | 18 | 4 |
+| π Men c | [28](https://archive.stsci.edu/missions/tess/tid/s0028/0000/0002/6113/6679/tess2020212050318-s0028-0000000261136679-0190-s_lc.fits) | 15,188 | 57 | 278 | −9 | 4 |
+| LHS 3844 b | [1](https://archive.stsci.edu/missions/tess/tid/s0001/0000/0004/1015/3553/tess2018206045859-s0001-0000000410153553-0120-s_lc.fits) | 18,275 | 34 | 3,188 | 7 | 53 |
+| LHS 3844 b | [27](https://archive.stsci.edu/missions/tess/tid/s0027/0000/0004/1015/3553/tess2020186164531-s0027-0000000410153553-0189-s_lc.fits) | 16,142 | 34 | 3,213 | −83 | 48 |
+| LHS 3844 b | [28](https://archive.stsci.edu/missions/tess/tid/s0028/0000/0004/1015/3553/tess2020212050318-s0028-0000000410153553-0190-s_lc.fits) | 15,207 | 34 | 2,887 | 112 | 45 |
+
+For LHS 3844 b, the largest sector 28 contrast occurs in bin 33. Keeping bin 34 avoids choosing a new maximum for each comparison. This is a repeatability check on known planets using the same instrument and pipeline. The controls do not establish significance. Period uncertainty, bin edges, activity and data gaps can change the measured contrast. No raw time series, account details or AI reviews are included in the comparison export.
+
 ## Open research
 
 Load an intensity sequence of 8–2,000 finite numbers, up to 100,000 bytes, without headers. Each sample is assigned its position in the file. The values run through the same local robust impulse calculation as Lighthouse. Inputs stay in memory and disappear on closing the panel. This interface accepts data only. New code goes through the [method proposal process](CONTRIBUTING.md) and cannot be executed from an uploaded file.

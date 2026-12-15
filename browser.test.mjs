@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 import { once } from "node:events"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { compare } from "./cadence.mjs"
 import { shared } from "./shared.mjs"
 
@@ -355,6 +355,50 @@ test(
           "3/3",
         ])
         assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
+      "Eclipse checks fixed phases across three sectors and exports only photometry",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Eclipse", { exact: true }).click()
+        await p
+          .locator(".tabs button")
+          .getByText("LHS 3844", { exact: true })
+          .click()
+        await p.getByText("Sector 28", { exact: true }).click()
+        await p.getByText(/Reference phase · 2887 ppm over 45/).waitFor()
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download three sectors · JSON").click()
+        const file = await saved
+        const data = JSON.parse(readFileSync(await file.path(), "utf8"))
+        assert.deepEqual(
+          data.observations.map((r) => r.sector),
+          [1, 27, 28],
+        )
+        assert.deepEqual(
+          data.observations.map((r) => r.peak),
+          [34, 34, 34],
+        )
+        assert.doesNotMatch(
+          JSON.stringify(data),
+          /pilot|tokens|session|password|review/i,
+        )
+        await p
+          .locator(".tabs button")
+          .getByText("HD 39091", { exact: true })
+          .click()
+        await p.getByText(/Reference phase · 273 ppm over 5/).waitFor()
+        await p.getByText("Sector 27", { exact: true }).click()
+        await p.getByText(/Reference phase · 223 ppm over 4/).waitFor()
+        assert.deepEqual(writes, [])
         await p.close()
       },
     )

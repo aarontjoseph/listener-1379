@@ -1,4 +1,5 @@
-import { dimming, fold, photometry } from "./dimming"
+import { useState } from "react"
+import { compareSectors, photometry, hasLightCurve } from "./dimming"
 
 export type Transit = {
   summary: string
@@ -13,56 +14,105 @@ export type Transit = {
   depth: number
   cycles: number
   planet: string
+  observations?: ReturnType<typeof compareSectors>
 }
 export async function analyzeLight(
   host: keyof typeof photometry,
 ): Promise<Transit> {
   const p = photometry[host]
-  const { default: curve } =
+  const files =
     host === "HD 39091"
-      ? await import("./tess-261136679.json")
-      : await import("./tess-410153553.json")
-  if (curve.host !== host || curve.tic !== p.tic)
-    throw Error("Wrong TESS target")
-  const { dips, depths } = dimming(curve, p.minutes)
-  const result = fold(depths, p.period, p.minutes)
+      ? await Promise.all([
+          import("./tess-261136679.json"),
+          import("./tess-261136679-s27.json"),
+          import("./tess-261136679-s28.json"),
+        ])
+      : await Promise.all([
+          import("./tess-410153553.json"),
+          import("./tess-410153553-s27.json"),
+          import("./tess-410153553-s28.json"),
+        ])
+  const observations = compareSectors(
+    host,
+    files.map((f) => f.default),
+  )
+  const [result, second, third] = observations
   return {
     ...p,
     ...result,
     host,
-    url: curve.url,
-    count: curve.time.length,
-    summary:
-      "TESS sector 1 · " +
-      dips.length +
-      " isolated " +
-      (dips.length === 1 ? "dip" : "dips") +
-      " above the screening threshold. Folding at the known " +
-      p.planet +
-      " period of " +
-      p.period +
-      " days gives a peak median contrast of " +
-      Math.round(result.depth) +
-      " ppm across " +
-      result.cycles +
-      " sampled cycles. Planet transit benchmark only.",
+    observations,
+    summary: `At the known ${p.planet} period of ${p.period} days, the deepest phase bin in TESS sector 1 measured ${Math.round(result.depth)} ppm. The same phase measured ${Math.round(second.depth)} and ${Math.round(third.depth)} ppm in sectors 27 and 28. Known transit benchmark only.`,
   }
 }
 
-export function Eclipse({ report: r }: { report: Transit }) {
-  const low = Math.min(0, ...r.bins.map((n) => n ?? 0)),
-    span = Math.max(1, r.depth - low)
+function saveComparison(report: Transit) {
+  const { tic, host, period, minutes, observations } = report
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(
+    new Blob(
+      [
+        JSON.stringify(
+          {
+            method: "tess-phase-1",
+            tic,
+            host,
+            periodDays: period,
+            durationMinutes: minutes,
+            unit: "ppm",
+            observations,
+          },
+          null,
+          2,
+        ),
+      ],
+      { type: "application/json" },
+    ),
+  )
+  a.download = "tess-phase-" + tic + ".json"
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+export function Eclipse({ report }: { report: Transit }) {
+  return <Comparison key={report.host} report={report} />
+}
+function Comparison({ report }: { report: Transit }) {
+  const [selected, select] = useState(0)
+  const [update, set] = useState<Transit | null>(null)
+  const [message, status] = useState("")
+  const r = update ?? report
+  const active = r.observations?.[selected]
+  const view = active ?? r
+  const values = (r.observations ?? [r]).flatMap((c) =>
+    c.bins.map((n) => n ?? 0),
+  )
+  const low = Math.min(0, ...values),
+    span = Math.max(1, Math.max(...values) - low)
   const y = (n: number) => 12 + (65 * (n - low)) / span
   return (
     <div className="eclipse">
-      <small>TESS · SECTOR 1</small>
+      <small>TESS · SECTOR {active?.sector ?? 1}</small>
       <h2>{r.planet} · Dimming</h2>
+      {r.observations && (
+        <div className="tabs">
+          {r.observations.map((s, i) => (
+            <button
+              key={s.sector}
+              aria-pressed={selected === i}
+              className={selected === i ? "active" : ""}
+              onClick={() => select(i)}
+            >
+              Sector {s.sector}
+            </button>
+          ))}
+        </div>
+      )}
       <svg
         viewBox="0 0 260 96"
         role="img"
         aria-label={
-          "Phase-folded dip contrast. Largest median dip " +
-          Math.round(r.depth) +
+          "Phase-folded dip contrast. Reference phase " +
+          Math.round(view.depth) +
           " parts per million."
         }
       >
@@ -74,14 +124,20 @@ export function Eclipse({ report: r }: { report: Transit }) {
           stroke="#66879d"
           strokeDasharray="2 3"
         />
-        {r.bins.map((v, i) =>
+        {view.bins.map((v, i) =>
           v === null ? null : (
             <circle
               key={i}
-              cx={5 + (250 * (i + 0.5)) / r.bins.length}
+              cx={5 + (250 * (i + 0.5)) / view.bins.length}
               cy={y(v)}
-              r={i === r.peak ? 3.4 : 1.7}
-              fill={i === r.peak ? "#ffbd54" : "#77ebdc"}
+              r={i === view.peak || i === active?.control ? 3.4 : 1.7}
+              fill={
+                i === view.peak
+                  ? "#ffbd54"
+                  : i === active?.control
+                    ? "#e0acff"
+                    : "#77ebdc"
+              }
             >
               <title>{Math.round(v)} ppm</title>
             </circle>
@@ -97,19 +153,57 @@ export function Eclipse({ report: r }: { report: Transit }) {
           1
         </text>
       </svg>
+      {active && (
+        <>
+          <p role="status">
+            Reference phase · {Math.round(active.depth)} ppm over{" "}
+            {active.cycles} sampled cycles. Half an orbit later ·{" "}
+            {active.opposite === null
+              ? "insufficient data"
+              : Math.round(active.opposite) + " ppm"}
+            .
+          </p>
+          <p>
+            Amber marks the phase chosen in sector 1. Violet marks the opposite
+            phase. All sectors use the same scale.
+          </p>
+        </>
+      )}
       <p>{r.summary}</p>
+      {active ? (
+        <button onClick={() => saveComparison(r)}>
+          Download three sectors · JSON
+        </button>
+      ) : (
+        <button
+          disabled={message === "Loading…"}
+          onClick={async () => {
+            if (!hasLightCurve(r.host)) return
+            status("Loading…")
+            try {
+              set(await analyzeLight(r.host))
+              status("")
+            } catch {
+              status("Could not load follow-up data. Try again.")
+            }
+          }}
+        >
+          Compare later sectors
+        </button>
+      )}
+      {message && <p>{message}</p>}
       <details>
         <summary>How the curve was measured</summary>
         <p>
-          {r.count.toLocaleString()} quality-filtered measurements. Each dot is
-          the median local contrast for a phase bin. Lower dots mean deeper
+          {view.count.toLocaleString()} quality-filtered measurements. Each dot
+          is the median local contrast for a phase bin. Lower dots mean deeper
           dips. We compare {r.minutes}-minute intervals with their surroundings
           and flag isolated dips above five robust deviations. The period comes
           from the planet catalog. Stellar activity and instrumental effects can
           mimic dimming.
         </p>
-        <a href={r.url} rel="noreferrer" target="_blank">
-          MAST · TIC {r.tic} · FITS ↗
+        <a href={view.url} rel="noreferrer" target="_blank">
+          MAST · TIC {r.tic} · Sector {active?.sector ?? 1} FITS ↗
         </a>
       </details>
     </div>

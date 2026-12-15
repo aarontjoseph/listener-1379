@@ -202,7 +202,49 @@ test("research lab benchmarks and negative controls", () => {
 })
 import piMen from "./tess-261136679.json" with { type: "json" }
 import lhs from "./tess-410153553.json" with { type: "json" }
-import { dimming, fold, photometry } from "./dimming.ts"
+import { dimming, fold, photometry, compareSectors } from "./dimming.ts"
+import pi27 from "./tess-261136679-s27.json" with { type: "json" }
+import pi28 from "./tess-261136679-s28.json" with { type: "json" }
+import lhs27 from "./tess-410153553-s27.json" with { type: "json" }
+import lhs28 from "./tess-410153553-s28.json" with { type: "json" }
+test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
+  const curves = [lhs, lhs27, lhs28]
+  const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
+  const red = compareSectors("LHS 3844", curves)
+  const metrics = (rows) =>
+    rows.map((r) => [
+      r.peak,
+      Math.round(r.depth),
+      Math.round(r.opposite),
+      r.cycles,
+      r.count,
+    ])
+  assert.deepEqual(metrics(pi), [
+    [57, 273, -17, 5, 18264],
+    [57, 223, 18, 4, 16155],
+    [57, 278, -9, 4, 15188],
+  ])
+  assert.deepEqual(metrics(red), [
+    [34, 3188, 7, 53, 18275],
+    [34, 3213, -83, 48, 16142],
+    [34, 2887, 112, 45, 15207],
+  ])
+  const { depths } = dimming(lhs28, 30)
+  assert.equal(fold(depths, photometry["LHS 3844"].period, 30).peak, 33)
+  assert.equal(fold([], 1, 30, 0).peak, -1)
+  assert.throws(() => fold([], 1, 30, 120), /phase/)
+  assert.throws(() => compareSectors("LHS 3844", [lhs, pi27, lhs28]), /target/)
+  assert.throws(() => compareSectors("LHS 3844", [lhs, lhs28, lhs27]), /sector/)
+  assert.throws(
+    () =>
+      compareSectors("LHS 3844", [
+        lhs,
+        lhs27,
+        { ...lhs28, time: [], flux: [] },
+      ]),
+    /sector/,
+  )
+})
 test("stellar dimming handles gaps, nulls and an injected transit", () => {
   const time = Array.from({ length: 1440 }, (_, i) => i / 720)
   const flux = time.map(() => 1)

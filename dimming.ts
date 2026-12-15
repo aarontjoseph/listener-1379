@@ -3,6 +3,7 @@ export function fold(
   depths: { time: number; depth: number }[],
   period: number,
   minutes: number,
+  fixed?: number,
 ) {
   if (
     !(period > 0) ||
@@ -19,17 +20,68 @@ export function fold(
   for (const d of depths)
     groups[Math.floor(((d.time / period) % 1) * count)].push(d.depth)
   const bins = groups.map((g) => (g.length >= 3 ? median(g) : null))
-  const peak = bins.reduce<number>(
-    (best, x, i) => (x !== null && (best < 0 || x > bins[best]!) ? i : best),
-    -1,
+  if (
+    fixed !== undefined &&
+    (!Number.isInteger(fixed) || fixed < 0 || fixed >= count)
   )
-  if (peak < 0) return { bins, peak, depth: 0, cycles: 0 }
+    throw Error("Invalid reference phase")
+  const peak =
+    fixed ??
+    bins.reduce<number>(
+      (best, x, i) => (x !== null && (best < 0 || x > bins[best]!) ? i : best),
+      -1,
+    )
+  if (peak < 0 || bins[peak] === null)
+    return { bins, peak: -1, depth: 0, cycles: 0 }
   const cycles = new Set(
     depths
       .filter((d) => Math.floor(((d.time / period) % 1) * count) === peak)
       .map((d) => Math.floor(d.time / period)),
   )
   return { bins, peak, depth: bins[peak]!, cycles: cycles.size }
+}
+
+type Observation = LightCurve & {
+  host: string
+  tic: number
+  sector: number
+  sha: string
+  url: string
+}
+export function compareSectors(
+  host: keyof typeof photometry,
+  curves: Observation[],
+) {
+  const p = photometry[host]
+  if (curves.length !== 3) throw Error("Missing TESS sector")
+  let phase: number | undefined
+  return curves.map((curve, i) => {
+    if (
+      curve.host !== host ||
+      curve.tic !== p.tic ||
+      curve.sector !== [1, 27, 28][i] ||
+      (i > 0 && !(curve.time[0] > curves[i - 1].time.at(-1)!))
+    )
+      throw Error("Unexpected TESS target or sector")
+    const { dips, depths } = dimming(curve, p.minutes)
+    const folded = fold(depths, p.period, p.minutes, phase)
+    if (folded.peak < 0)
+      throw Error("Insufficient measurements at the reference phase")
+    phase = folded.peak
+    const control = (phase + folded.bins.length / 2) % folded.bins.length
+    if (!Number.isInteger(control))
+      throw Error("Half-orbit control needs even bins")
+    return {
+      ...folded,
+      sector: curve.sector,
+      sha: curve.sha,
+      url: curve.url,
+      count: curve.time.length,
+      dips: dips.length,
+      control,
+      opposite: folded.bins[control],
+    }
+  })
 }
 export type LightCurve = { time: number[]; flux: number[] }
 export type Dip = { time: number; depth: number; score: number }

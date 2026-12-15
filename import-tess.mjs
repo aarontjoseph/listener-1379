@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 
 const catalog = [
@@ -17,11 +17,52 @@ const catalog = [
     sha: "8484c32c7ed43da7f8f190685b89f49b81369f56a42944b27371aa6936c11bdb",
   },
 ]
-// Pinned sector 1 SPOC light curves only. The FITS table offsets are specific to this release.
-for (const { host, tic, file, url, sha } of catalog) {
-  const raw = readFileSync(file)
+for (const [sector, timestamp, release, hashes] of [
+  [
+    27,
+    "2020186164531",
+    "0189",
+    [
+      "af73b86bf85138b9875ef7f410edd1cc96458b0924e0f480ff24958925679e60",
+      "f9e90d1ae6fa725b8701ae4d40b8a686c7eb70ef44d6a4c68fa924b69f2622ce",
+    ],
+  ],
+  [
+    28,
+    "2020212050318",
+    "0190",
+    [
+      "7578fb9b3211b6152943982f66c0588a70b160db238e836f1513e2ef59fa1033",
+      "b946f5c144ba27f2c9cab8a5132d6f77047b508d9a2b986a36d9895947f416f3",
+    ],
+  ],
+]) {
+  for (const [i, source] of catalog.slice(0, 2).entries()) {
+    catalog.push({
+      ...source,
+      sector,
+      file: source.file.replace(".fits", "-" + sector + ".fits"),
+      sha: hashes[i],
+      url: source.url
+        .replaceAll("s0001", "s00" + sector)
+        .replace("2018206045859", timestamp)
+        .replace("0120-s", release + "-s"),
+    })
+  }
+}
+// FITS table offsets are specific to these pinned SPOC products.
+for (const { host, tic, file, url, sha, sector = 1 } of catalog) {
+  const present = existsSync(file)
+  const raw = present
+    ? readFileSync(file)
+    : Buffer.from(
+        await (
+          await fetch(url, { signal: AbortSignal.timeout(60000) })
+        ).arrayBuffer(),
+      )
   if (createHash("sha256").update(raw).digest("hex") !== sha)
     throw Error("Unexpected FITS digest")
+  if (!present) writeFileSync(file, raw, { flag: "wx" })
   let offset = 0
   function header() {
     const fields = {}
@@ -42,7 +83,13 @@ for (const { host, tic, file, url, sha } of catalog) {
     table = header()
   if (
     +primary.TICID !== tic ||
-    primary.SECTOR !== "1" ||
+    +primary.SECTOR !== sector ||
+    Math.abs(Number(table.TIMEDEL) * 1440 - 2) > 1e-6 ||
+    !Number.isFinite(Number(table.TIMEDEL)) ||
+    table.TTYPE1 !== "TIME" ||
+    table.TFORM1 !== "D" ||
+    table.TFORM8 !== "E" ||
+    table.TFORM10 !== "J" ||
     table.EXTNAME !== "LIGHTCURVE" ||
     +table.NAXIS1 !== 100 ||
     table.TTYPE8 !== "PDCSAP_FLUX" ||
@@ -62,9 +109,9 @@ for (const { host, tic, file, url, sha } of catalog) {
     time.push(+t.toFixed(7))
     flux.push(f)
   }
-  console.log(host, time.length, flux[0], time[0])
+  console.log(host, sector, time.length, flux[0], time[0])
   writeFileSync(
-    "tess-" + tic + ".json",
-    JSON.stringify({ host, tic, url, sha, sector: 1, time, flux }),
+    "tess-" + tic + (sector === 1 ? "" : "-s" + sector) + ".json",
+    JSON.stringify({ host, tic, url, sha, sector, time, flux }),
   )
 }
