@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
+import { scope, contains } from "./campaigns.mjs"
 const digest = (value) => createHash("sha256").update(value).digest("hex")
 const random = () => randomBytes(24).toString("hex")
 class InputError extends Error {}
@@ -254,6 +255,11 @@ export async function respond(client, req, action, references, ip) {
       player,
     )
     if (action === "claim") {
+      const range = scope(body.campaign)
+      check(
+        range && (automatic || contains(range, id)),
+        "Invalid campaign or window.",
+      )
       check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid vessel.")
       check(
         (
@@ -276,6 +282,7 @@ export async function respond(client, req, action, references, ip) {
           )
           SELECT w.id FROM listener.windows w LEFT JOIN coverage c ON c.host=w.host
          WHERE ($1::text IS NULL OR w.host=$1)
+         AND w.id >= $5 AND w.id < $6
          AND NOT EXISTS(SELECT 1 FROM listener.reservations a WHERE a.id=w.id AND a.expires>$2 AND a.player=$3)
          AND NOT EXISTS(SELECT 1 FROM listener.measurements m WHERE m.id=w.id AND m.player=$3)
          AND CASE WHEN $4::boolean THEN
@@ -293,6 +300,8 @@ export async function respond(client, req, action, references, ip) {
           now,
           player,
           body.verify === true,
+          range.start,
+          range.end,
         )
         if (!candidate && body.next === true) {
           await query("COMMIT")

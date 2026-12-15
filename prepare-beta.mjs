@@ -4,6 +4,7 @@ import { slice } from "./data.mjs"
 import { caseIndex } from "./cases.mjs"
 import history from "./case-history.json" with { type: "json" }
 import { verifyBytes } from "./replay.mjs"
+import { verifyCampaigns, identity } from "./campaigns.mjs"
 import { analyze, count, band, source, sha } from "./science.mjs"
 import {
   archive,
@@ -60,5 +61,7 @@ for (let id = 0; id < total; id++) {
     })
   }
 }
+await verifyCampaigns(references)
+for (const r of references) r.release = identity(r.id)
 caseIndex(history, references)
 writeFileSync(".generated/references.json", JSON.stringify(references))

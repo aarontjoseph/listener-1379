@@ -1,4 +1,5 @@
 import { DriftPlot } from "./DriftPlot"
+import { identity } from "./campaigns.mjs"
 import { Interference } from "./InterferencePanel"
 import { caseIndex, reviewSheet } from "./cases.mjs"
 import historyEvents from "./case-history.json"
@@ -294,6 +295,8 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
           signal origin.
           <br />
           Window SHA-256 · <code>{hash}</code>
+          <br />
+          Campaign key · <code>{identity(id).key}</code>
         </p>
       )}
       {hash && submissions[0]?.result.hits > 0 && (
@@ -1379,6 +1382,10 @@ export function Expedition({
                   ·{" "}
                   <a href="/listener-source.tar.gz" download>
                     Download source code · AGPL v3
+                  </a>
+                  {" · "}
+                  <a href="/campaigns.json" download>
+                    Download campaign manifest
                   </a>
                 </p>
               </>

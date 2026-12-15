@@ -15,6 +15,7 @@ if (
   throw Error("Radio dataset mismatch")
 const cadences = JSON.parse(archiveData)
 import { connection } from "./chatgpt.mjs"
+import { identity, scope, contains } from "./campaigns.mjs"
 import { community } from "./community.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
@@ -141,6 +142,10 @@ export const server = createServer(async (req, res) => {
     if (path === "/auth/callback") return await chat(req, res, path, null, send)
     if (path.startsWith("/community/")) return await community(req,res,send)
     if (!path.startsWith("/api/")) {
+      if (path === "/campaigns.json") {
+        res.setHeader("Content-Type", "application/json")
+        return res.end(readFileSync("dist/campaigns.json"))
+      }
       if (path === "/listener-source.tar.gz") {
         res.setHeader("Content-Type", "application/gzip")
         res.setHeader(
@@ -235,6 +240,7 @@ export const server = createServer(async (req, res) => {
             }
       return send({
         schema: "listener-evidence-1",
+        release: identity(id),
         id,
         window: id + 1,
         host: hostFor(id),
@@ -378,6 +384,8 @@ export const server = createServer(async (req, res) => {
       return send({})
     }
     if (path === "/api/claim") {
+      const range = scope(body.campaign)
+      check(range && (automatic || contains(range,id)), "Invalid campaign or window.")
       check(typeof probe === "string" && probe.length <= 50, "Invalid vessel")
       // No awaits inside the transaction. A primary lease excludes all other primaries.
       db.exec("BEGIN IMMEDIATE")
@@ -389,7 +397,7 @@ export const server = createServer(async (req, res) => {
               .map((r) => r.id),
           )
           const matches = (i) =>
-            body.host === undefined || hostFor(i) === body.host
+            contains(range,i) && (body.host === undefined || hostFor(i) === body.host)
           if (body.verify === true) {
             const candidates = sql(`SELECT id, count(*)+(SELECT count(*) FROM leases l WHERE l.id=runs.id) checks FROM runs
               WHERE json_extract(result,'$.hits')>0
@@ -397,7 +405,7 @@ export const server = createServer(async (req, res) => {
               GROUP BY id HAVING count(*)+(SELECT count(*) FROM leases l WHERE l.id=runs.id)<4
               ORDER BY checks, min(at),id`).all(player, player)
             id = candidates.find((c) => matches(c.id))?.id
-          } else id = nextPrimary(assigned, body.host)
+          } else id = nextPrimary(assigned, body.host, range)
           if (id === undefined && body.next === true) {
             db.exec("COMMIT")
             return send({ player, id: null })

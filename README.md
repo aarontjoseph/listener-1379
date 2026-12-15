@@ -44,12 +44,24 @@ Use Network → Account to create or join a public group with a shared code. Gro
 
 Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare the standard detector with an experimental 91-sample screen, inspect a channel’s time history or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
 
+## Choose a radio campaign
+
+In the star cloud select Radio, Verify or Verify + radio, choose a campaign and start Auto scan. All radio data is the default. Radio requests new work, Verify repeats eligible flagged windows and Verify + radio starts with repeats. The filter applies to automatic work only. Selecting an individual star still targets that star. Automatic AI reviews require separate consent.
+
+| Campaign | Displayed windows | Work |
+| --- | --- | --- |
+| `hip35136-v1` | 1–256 | Search HIP 35136 power samples with persistent-1 |
+| `cadence-v1` | 257–400 | Compare target and control pointings across 16 stars with cadence-1 |
+
+Download `/campaigns.json` to map a window to a stable key, target, frequency band, input path and SHA-256 digest. The key combines the campaign, method and zero-based offset within that campaign. For example, displayed window 263 is `cadence-v1/cadence-1/6`. The manifest contains no participant information. Evidence replay checks release metadata when present and continues to support older records using their original IDs, provenance, measurements and verified input bytes.
+
 ## Volunteer CPU worker
 
 Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.
 
 - WINDOWS sets a bounded run of 1 to 400 windows. PROBES sets 1–3 concurrent assignments under the same pilot, with a one-second pause between batches. With multiple probes, each active window gets a Node worker thread for checksum verification and numerical analysis. Only the coordinator handles the pilot session. TEAM_CODE assigns future work to a public group. Use a separate private session path for each independent volunteer machine. Do not multiply identities to claim verification credit.
 - WAIT_FOR_WORK=1 polls an empty queue every 60 seconds until the window limit or Ctrl+C. It requires a persistent session. Otherwise the worker stops early when no windows are available.
+- Set CAMPAIGN to `hip35136-v1` or `cadence-v1` to dedicate a machine to that dataset. Leave it unset to accept either. TARGET_STAR must belong to the selected campaign. The filter also applies to independent repeats and priority fallback. The worker checks the assignment before downloading data and logs the campaign key for each validated submission.
 - The worker retries transient read failures and write conflicts twice with increasing delays. Each assignment carries a random public probe suffix. If a reply is lost, the worker checks the pilot and suffix against the server's active leases and validated measurements. It resends a measurement once only if its own lease is still listed and checks the returned result before counting credit. If an assignment cannot be identified safely, the worker stops and the lease expires. Restart with the same private session file to continue with available work.
 - TARGET_STAR restricts work to one exact radio hostname. Otherwise first passes favor stars with fewer distinct windows already measured or reserved. In an empty campaign, the first 17 sequential unrestricted assignments cover all 17 hosts. VERIFY=1 requests only other pilots' flagged windows. VERIFY=priority tries a repeat first and falls back to a new window when no eligible checks remain. VERIFY=0 is the default and requests first passes only. Repeat scheduling favors windows with fewer submissions and pending checks, then older flags. Never use additional identities to verify your own work.
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.

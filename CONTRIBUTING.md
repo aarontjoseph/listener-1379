@@ -4,7 +4,7 @@ Start with the [running instructions and research method](README.md). Use Node 2
 
 ## Propose a search method
 
-Open a change with a versioned method identifier, a falsifiable hypothesis, citations, instrument limits and a description of common false positives. Include a pinned source, byte digest, units, sampling, data transformation steps and any missing controls. Use a distinct task namespace and database migration for new observations or revised algorithms. The pilot database keys results by window in a single immutable campaign.
+Open a change with a versioned method identifier, a falsifiable hypothesis, citations, instrument limits and a description of common false positives. Include a pinned source, byte digest, units, sampling, data transformation steps and any missing controls. Use a distinct task namespace and database migration for new observations or revised algorithms. The database keys results by global window ID. Preserve all existing IDs, observation hashes and release digests.
 
 Implement pure deterministic numerical code separately from any model interpretation. Add automated tests for a synthetic null, a controlled injection, an interference example and a pinned real observation. Compare predictions against the reference implementation. Report false positives and resource costs. Keep exploratory thresholds separate from validated detections.
 
@@ -19,3 +19,9 @@ Maintainers record reviewed decisions by appending one event to `case-history.js
 Reviewers should verify the issue's evidence, independent review, privacy and disposition before merging. The beta build checks the window digest, threshold crossing, timestamp order and permitted transitions. It cannot verify scientific judgment or the identity of a reviewer. No status awards points or automatically publishes an external announcement.
 
 Use the investigation view for replication. Include the observation checksum, method ID, channel, window, time and reproduction steps. Repeating a computation does not provide independent telescope evidence. Escalation requires independent observations, on/off controls, checks against terrestrial and instrumental sources and qualified human review before a public claim.
+
+## Verify a campaign release
+
+Run `npm run build:beta` to regenerate the public manifest and validate both frozen campaigns. Each range in `campaigns.mjs` uses zero-based IDs with an exclusive end. The per-campaign SHA-256 digest covers the UTF-8 JSON.stringify encoding of the ordered array of pairs `[windowSha256, reference]` from prepare-beta.mjs, before adding the release field. Property order matters. This binds the input hashes, target, band, provenance and measurement to the release. Changes in any of these require investigation. Avoid replacing a digest simply to pass the build.
+
+New campaigns need a new name and a disjoint range, ingestion and replay support, server and database capacity checks, and primary and repeat assignment tests across all three backends. Check historical evidence replay and preserve the existing public manifest keys.

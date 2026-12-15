@@ -4,7 +4,7 @@ const fields = new Map([
   ["logout", []],
   ["team", ["team"]],
   ["account", ["name", "password", "register"]],
-  ["claim", ["id", "probe", "host", "next", "verify"]],
+  ["claim", ["id", "probe", "host", "next", "verify", "campaign"]],
   ["stop", ["id"]],
   ["submit", ["id", "result"]],
   ["review", ["id", "model", "provider", "followup"]],

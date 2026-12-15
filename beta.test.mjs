@@ -9,6 +9,51 @@ import { replay } from "./replay.mjs"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 import { createHash } from "node:crypto"
+import { manifest, verifyCampaigns, identity } from "./campaigns.mjs"
+
+test("release manifest binds every input to a stable campaign and frozen measurements", async () => {
+  const published = JSON.parse(readFileSync("dist/campaigns.json", "utf8"))
+  assert.deepEqual(published, manifest())
+  assert.equal(new Set(published.windows.map((w) => w.key)).size, 400)
+  const raw = references.map(({ release, ...r }) => {
+    assert.deepEqual(release, identity(r.id))
+    return structuredClone(r)
+  })
+  await verifyCampaigns(raw)
+  assert.throws(() => identity(400))
+  await assert.rejects(verifyCampaigns(raw.slice(1)), /Incomplete/)
+  raw[262].measurement.hits++
+  await assert.rejects(verifyCampaigns(raw), /changed: cadence-v1/)
+  raw[2].host = "51 Peg"
+  await assert.rejects(verifyCampaigns(raw), /metadata/)
+})
+async function campaignClaims(client) {
+  const probe = "Scoped"
+  assert.ok(
+    (await client("claim", { next: true, probe, campaign: "future" })).error,
+  )
+  assert.ok(
+    (await client("claim", { id: 12, probe, campaign: "cadence-v1" })).error,
+  )
+  assert.equal(
+    (
+      await client("claim", {
+        next: true,
+        probe,
+        campaign: "hip35136-v1",
+        verify: true,
+      })
+    ).id,
+    null,
+  )
+  const { id } = await client("claim", {
+    next: true,
+    probe,
+    campaign: "cadence-v1",
+  })
+  assert.equal(id, 265)
+  await client("stop", { id })
+}
 
 test("conditional network reads isolate pilots, recheck session and lease expiry, and observe writes", async (t) => {
   let now = 50000
@@ -264,6 +309,7 @@ test("atomic shared store retries collisions and never returns pilot credentials
   assert.ok((await winner("submit", { id: 262, result: {} })).error)
   const record = { id: 262, result: references[262].measurement }
   assert.equal((await winner("submit", record)).points, 10)
+  await campaignClaims(other)
   assert.equal(
     (await other("claim", { probe: "Probe", next: true, verify: true })).id,
     262,
@@ -387,6 +433,7 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   const record = { id: 262, result: references[262].measurement }
   assert.equal((await a("submit", record)).points, 10)
   assert.ok((await a("claim", job)).error)
+  await campaignClaims(b)
   assert.equal(
     (await b("claim", { probe: "test", verify: true, next: true })).id,
     262,

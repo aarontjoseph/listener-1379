@@ -14,4 +14,5 @@ export function replay(
   method: string
   hits: number
   windowSha256: string
+  key: string
 }>

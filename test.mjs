@@ -491,6 +491,16 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal(registry.provenance.pointings[0].hits, undefined)
   const cadenceBytes = await (await fetch(base + "cadence/262")).arrayBuffer()
   assert.equal((await replay(registry, cadenceBytes)).hits, 2)
+  assert.equal(registry.release.key, "cadence-v1/cadence-1/6")
+  const { release, ...legacy } = registry
+  assert.equal((await replay(legacy, cadenceBytes)).key, release.key)
+  await assert.rejects(
+    replay(
+      { ...registry, release: { ...release, key: "spoof" } },
+      cadenceBytes,
+    ),
+    /metadata/,
+  )
   const powerRecord = await b("evidence/2")
   const samples = slice(2).buffer
   assert.equal((await replay(powerRecord, samples)).window, 3)
@@ -580,6 +590,26 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal(new Set(distributed).size, 3)
   assert.equal((await a("state")).active.length, 0)
   await assert.rejects(work({ origin, verify: "invalid" }), /VERIFY/)
+  await assert.rejects(work({ origin, campaign: "unknown" }), /CAMPAIGN/)
+  await assert.rejects(
+    work({ origin, campaign: "cadence-v1", host: "HIP 35136" }),
+    /target/,
+  )
+  const scoped = []
+  await work({
+    origin,
+    campaign: "hip35136-v1",
+    slots: 2,
+    limit: 2,
+    log: (r) => scoped.push(r),
+  })
+  assert.equal(scoped.length, 2)
+  assert.ok(
+    scoped.every(
+      (r) =>
+        r.host === "HIP 35136" && r.key.startsWith("hip35136-v1/persistent-1/"),
+    ),
+  )
 })
 test("CPU fleet reconciles lost writes by probe, retries reads and rejects false receipts", async (t) => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))

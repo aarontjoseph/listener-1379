@@ -1,4 +1,5 @@
 import hashes from "./window-hashes.json" with { type: "json" }
+import { identity } from "./campaigns.mjs"
 import { analyze, band, count, source, sha } from "./science.mjs"
 import { archive, compare, hostFor, total, windowLabel } from "./cadence.mjs"
 
@@ -74,6 +75,7 @@ export async function replay(record, bytes, expectedId = record?.id) {
       }
   if (
     record?.schema !== "listener-evidence-1" ||
+    (Object.hasOwn(record,"release") && !same(record.release,identity(id))) ||
     record.id !== id ||
     record.window !== id + 1 ||
     record.host !== hostFor(id) ||
@@ -93,5 +95,6 @@ export async function replay(record, bytes, expectedId = record?.id) {
     method: result.method,
     hits: result.hits,
     windowSha256: hash,
+    key: identity(id).key,
   }
 }

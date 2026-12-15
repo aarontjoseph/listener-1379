@@ -24,6 +24,7 @@ export function hostFor(id: number): string
 export function nextPrimary(
   occupied: ReadonlySet<number> | ReadonlyMap<number, unknown>,
   host?: string,
+  range?: { start: number; end: number },
 ): number | undefined
 export function windowLabel(id: number): string
 export function rangeFor(id: number): number

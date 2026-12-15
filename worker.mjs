@@ -1,6 +1,7 @@
 import { count } from "./science.mjs"
 import { compute } from "./compute.mjs"
-import { hostFor, total, targets } from "./cadence.mjs"
+import { scope, contains, identity } from "./campaigns.mjs"
+import { hostFor, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
@@ -21,12 +22,22 @@ export async function work({
   team,
   continuous = false,
   host,
+  campaign,
   verify = false,
   sessionFile,
   signal,
   log = console.log,
 } = {}) {
   const target = new URL(origin)
+  const range = scope(campaign)
+  if (!range) throw Error("Unknown CAMPAIGN.")
+  if (
+    host &&
+    !Array.from({ length: range.end - range.start }, (_, i) =>
+      hostFor(i + range.start),
+    ).includes(host)
+  )
+    throw Error("Unknown radio target for this campaign.")
   if (
     target.origin !== origin.replace(/\/$/, "") ||
     (target.protocol !== "https:" &&
@@ -46,8 +57,6 @@ export async function work({
     throw Error("Continuous work requires a persistent session.")
   if (team && !/^[a-zA-Z0-9_-]{3,20}$/.test(team))
     throw Error("Invalid team code.")
-  if (host && !["HIP 35136", ...targets].includes(host))
-    throw Error("Unknown radio target.")
   let cookie = ""
   if (sessionFile && existsSync(sessionFile)) {
     const saved = JSON.parse(readFileSync(sessionFile, "utf8"))
@@ -134,6 +143,7 @@ export async function work({
       try {
         return await request("claim", {
           next: true,
+          campaign,
           host: host || undefined,
           verify: repeat,
           probe,
@@ -151,7 +161,11 @@ export async function work({
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
     try {
-      if (lease.player !== pilot.player || (host && hostFor(id) !== host))
+      if (
+        !contains(range, id) ||
+        lease.player !== pilot.player ||
+        (host && hostFor(id) !== host)
+      )
         throw Error("Assignment does not match the current pilot or target.")
       const bytes = await request((id < count ? "data/" : "cadence/") + id)
       const result = await compute(id, bytes, slots > 1, signal)
@@ -180,6 +194,7 @@ export async function work({
         player: pilot.player,
         host: hostFor(id),
         window: id + 1,
+        key: identity(id).key,
         points,
         hits: result.hits,
       })
@@ -219,6 +234,7 @@ if (
       continuous: process.env.WAIT_FOR_WORK === "1",
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
+      campaign: process.env.CAMPAIGN,
       verify:
         process.env.VERIFY === "1"
           ? true

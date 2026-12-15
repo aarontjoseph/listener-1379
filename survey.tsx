@@ -1,4 +1,5 @@
 import { targets, hostFor, describe } from "./cadence.mjs"
+import { campaigns, contains, scope } from "./campaigns.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
@@ -285,6 +286,17 @@ export function useSurvey(
   const [reviewing, busy] = useState(false)
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
+  const [campaign, setCampaign] = useState("")
+  const range = scope(campaign || undefined)!
+  const campaignHosts = useMemo(
+    () =>
+      new Set(
+        Array.from({ length: range.end - range.start }, (_, i) =>
+          hostFor(i + range.start),
+        ),
+      ),
+    [range.start, range.end],
+  )
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const autoTasks = useRef(new Map<Star, AutoMode>())
@@ -430,6 +442,7 @@ export function useSurvey(
           autoTasks.current.get(s) === "Verify" || manualChecks.current.has(s)
         const { id } = await api("claim", {
           host: s.hostname,
+          campaign: automatic && campaign ? campaign : undefined,
           probe,
           ...(automatic || verify ? { next: true, verify } : {}),
         })
@@ -446,6 +459,8 @@ export function useSurvey(
           return
         }
         try {
+          if (hostFor(id) !== s.hostname || (automatic && !contains(range, id)))
+            throw Error("Assignment outside the selected campaign or target.")
           misses.current = 0
           const measurement = await measure(id)
           const { points } = await api("submit", {
@@ -641,7 +656,8 @@ export function useSurvey(
         ].filter((id) => verificationIds.includes(id)),
       )
   }, [network.network, network.ready])
-  const verifyHosts = [...new Set(verificationIds.map(hostFor))]
+  const scopedChecks = verificationIds.filter((id) => contains(range, id))
+  const verifyHosts = [...new Set(scopedChecks.map(hostFor))]
   const verifyChoices = verifyHosts
     .map((host) => stars.find((s) => s.hostname === host))
     .filter((s): s is Star => !!s)
@@ -657,7 +673,13 @@ export function useSurvey(
           : auto === "Priority"
             ? [...new Set([...verifyChoices, ...radioChoices])]
             : radioChoices
-    const next = pool.filter((t) => !waiting.current.includes(t)).slice(0, room)
+    const next = pool
+      .filter(
+        (t) =>
+          (auto === "Planets" || campaignHosts.has(t.hostname)) &&
+          !waiting.current.includes(t),
+      )
+      .slice(0, room)
     if (!next.length) {
       if (!waiting.current.length) stopAuto("No available targets left")
       return
@@ -670,7 +692,7 @@ export function useSurvey(
       waiting.current.push(target)
     }
     dispatch()
-  }, [auto, slots, queue, network.network])
+  }, [auto, slots, queue, network.network, campaignHosts])
   useEffect(() => {
     paths.done = [
       ...new Set([
@@ -695,7 +717,9 @@ export function useSurvey(
     outcome,
     radioChoices,
     openHosts,
-    checks: verificationIds.length,
+    checks: scopedChecks.length,
+    campaign,
+    setCampaign,
     alerts,
     dismissAlerts: () => setAlerts([]),
     startAuto: (mode: AutoMode, includeAI: boolean) => {
@@ -918,6 +942,7 @@ export function Survey({
               <button
                 onClick={() => {
                   scanType("Verify")
+                  a.setCampaign("")
                   setAutoAI(false)
                   open("")
                   a.dismissAlerts()
@@ -959,6 +984,25 @@ export function Survey({
               Auto scan
             </button>
           </div>
+          {scanMode !== "Planets" && (
+            <label>
+              Campaign
+              <select
+                aria-label="Radio campaign"
+                style={{ flex: 1 }}
+                disabled={!!a.queue.length}
+                value={a.campaign}
+                onChange={(e) => a.setCampaign(e.target.value)}
+              >
+                <option value="">All radio data</option>
+                {campaigns.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.method} · {c.end - c.start} windows
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {a.credits > 0 && (
             <label>
               <input
@@ -994,6 +1038,7 @@ export function Survey({
             <strong>
               Auto · {a.auto === "Priority" ? "Verify + radio" : a.auto} ·{" "}
               {a.scanned}
+              {a.auto !== "Planets" && a.campaign && " · " + a.campaign}
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>

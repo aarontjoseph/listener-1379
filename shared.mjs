@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { setTimeout as wait } from "node:timers/promises"
 import { nextPrimary } from "./cadence.mjs"
+import { scope, contains } from "./campaigns.mjs"
 const digest = (v) => createHash("sha256").update(v).digest("hex")
 const random = () => randomBytes(24).toString("hex")
 const valid = (value, regex) => typeof value === "string" && regex.test(value)
@@ -300,6 +301,11 @@ export async function shared(store, request, action, refs, ip, cache) {
           check(active.filter(mine).length < 3, "All three probes are busy.")
           const automatic =
             id === undefined && (typeof host === "string" || body.next === true)
+          const range = scope(body.campaign)
+          check(
+            range && (automatic || contains(range, id)),
+            "Invalid campaign or window.",
+          )
           const candidates = new Map()
           for (const r of [...runs, ...active]) {
             const entry = candidates.get(r.id) || {
@@ -317,6 +323,7 @@ export async function shared(store, request, action, refs, ip, cache) {
           if (automatic && body.verify === true) {
             const window = refs
               .filter((w) => {
+                if (!contains(range, w.id)) return false
                 if (host !== undefined && w.host !== host) return false
                 const c = candidates.get(w.id)
                 return c?.hits && !c.mine && c.count < 4
@@ -328,7 +335,7 @@ export async function shared(store, request, action, refs, ip, cache) {
                   a.id - b.id,
               )[0]
             id = window?.id
-          } else if (automatic) id = nextPrimary(candidates, host)
+          } else if (automatic) id = nextPrimary(candidates, host, range)
           if (id === undefined && body.next === true && playerName)
             return send({ player, id: null })
           if (id === undefined && body.next === true)
