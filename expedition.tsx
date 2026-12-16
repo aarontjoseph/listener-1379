@@ -1,5 +1,10 @@
 import { DriftPlot } from "./DriftPlot"
-import { RequestRefused, submitMeasurement } from "./submission"
+import {
+  RequestRefused,
+  claimWindow,
+  probeLabel,
+  submitMeasurement,
+} from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
 import { Interference } from "./InterferencePanel"
 import { caseIndex, reviewSheet } from "./cases.mjs"
@@ -108,18 +113,21 @@ export async function api(action: string, body?: unknown) {
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(path, {
       ...options,
-      signal: ["state", "submit", "stop"].includes(action)
-        ? AbortSignal.timeout(action === "submit" ? 30000 : 15000)
+      signal: ["state", "submit", "stop", "claim", "pilot"].includes(action)
+        ? AbortSignal.timeout(
+            ["submit", "claim"].includes(action) ? 30000 : 15000,
+          )
         : undefined,
     })
     if (
       res.status >= 400 &&
       res.status < 500 &&
       ![408, 409].includes(res.status) &&
-      action === "submit"
+      (action === "submit" || action === "claim")
     )
       throw new RequestRefused(
-        (await res.json().catch(() => null))?.error || "Submission rejected.",
+        (await res.json().catch(() => null))?.error ||
+          "Research request rejected.",
       )
     if (!res.headers.get("Content-Type")?.includes("application/json"))
       throw Error(
@@ -877,7 +885,13 @@ export function Expedition({
     const reservation =
       mine?.id === id
         ? mine
-        : { ...(await api("claim", { id, probe })), probe, id }
+        : await claimWindow(
+            api,
+            n.player || (await api("pilot", {})).player,
+            probe,
+            { id },
+          )
+    if (!reservation) throw Error("Window unavailable.")
     try {
       await refresh()
       if (id >= count) {
@@ -1050,8 +1064,8 @@ export function Expedition({
                   )
                   .map((r) => (
                     <button key={r.id} onClick={() => inspect(r)}>
-                      {r.probe} · {hostFor(r.id)} · Window {r.id + 1} ·{" "}
-                      {r.points} pts
+                      {probeLabel(r.probe)} · {hostFor(r.id)} · Window{" "}
+                      {r.id + 1} · {r.points} pts
                     </button>
                   ))}
               </>
@@ -1518,7 +1532,7 @@ export function Expedition({
                     {!n.active.length && <p>No active reservations.</p>}
                     {n.active.map((r) => (
                       <p key={r.player + ":" + r.id}>
-                        {r.player} · {r.probe} · #{r.id + 1}
+                        {r.player} · {probeLabel(r.probe)} · #{r.id + 1}
                       </p>
                     ))}
                   </>
@@ -1588,8 +1602,8 @@ export function Expedition({
                           key={r.id + r.player}
                           onClick={() => inspect(r)}
                         >
-                          {hostFor(r.id)} · #{r.id + 1} · {r.probe} · {r.player}{" "}
-                          · {new Date(r.at).toLocaleString()}
+                          {hostFor(r.id)} · #{r.id + 1} · {probeLabel(r.probe)}{" "}
+                          · {r.player} · {new Date(r.at).toLocaleString()}
                         </button>
                       ))}
                   </>

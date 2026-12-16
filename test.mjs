@@ -1197,7 +1197,81 @@ test("leased window, validation, verification, session recovery and concurrency"
     ),
   )
 })
-import { submitMeasurement, RequestRefused } from "./submission.ts"
+import {
+  claimWindow,
+  probeLabel,
+  submitMeasurement,
+  RequestRefused,
+} from "./submission.ts"
+test("lost browser launch replies recover only one exact assignment without claiming twice", async () => {
+  const player = "Pilot",
+    name = "Leviathan / " + "V".repeat(18)
+  const host = "HIP 35136",
+    campaign = "hip35136-v1"
+  const request = { host, campaign, next: true }
+  const expires = Date.now() + 120000
+  async function launch(change, target = request) {
+    const actions = []
+    let probe
+    const api = async (action, body) => {
+      actions.push(action)
+      if (action === "claim") {
+        probe = body.probe
+        assert.equal(probeLabel(probe), name)
+        assert.ok(probe.length <= 50)
+        throw new TypeError("Disconnected")
+      }
+      const lease = { id: 4, expires, player, probe }
+      return change(lease)
+    }
+    try {
+      return await claimWindow(api, player, name, target)
+    } finally {
+      assert.deepEqual(actions, ["claim", "state"])
+    }
+  }
+  const recover = (lease) => ({
+    player,
+    active: [{ ...lease, probe: name, id: 3 }, lease],
+  })
+  assert.equal((await launch(recover)).id, 4)
+  assert.equal((await launch(recover, { id: 4 })).id, 4)
+  await assert.rejects(launch(recover, { id: 3 }), /match/)
+  await assert.rejects(
+    launch(recover, { host, campaign: "cadence-v1" }),
+    /match/,
+  )
+  await assert.rejects(launch(recover, { host: "51 Peg" }), /match/)
+  await assert.rejects(
+    launch((l) => ({ player: "Other", active: [l] })),
+    /Pilot changed/,
+  )
+  for (const change of [
+    (l) => [],
+    (l) => [l, l],
+    (l) => [{ ...l, player: "Other" }],
+    (l) => [{ ...l, probe: name }],
+  ]) {
+    await assert.rejects(
+      launch((l) => ({ player, active: change(l) })),
+      /confirm/,
+    )
+  }
+  let count = 0
+  await assert.rejects(
+    claimWindow(
+      async () => {
+        count++
+        throw new RequestRefused("Denied")
+      },
+      player,
+      name,
+      request,
+    ),
+    /Denied/,
+  )
+  assert.equal(count, 1)
+})
 test("browser submissions require an exact lease and matching measurement receipt", async () => {
   const lease = {
     player: "Pilot",

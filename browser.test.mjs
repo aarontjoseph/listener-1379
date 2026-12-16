@@ -1410,6 +1410,14 @@ test(
         })
         const ids = []
         let sends = 0
+        const launches = []
+        await p.route(origin + "/api/claim", async (route) => {
+          launches.push(route.request().postDataJSON().probe)
+          // Lose every assignment reply after the server commits it.
+          const response = await route.fetch()
+          assert.equal(response.status(), 200)
+          return route.abort()
+        })
         await p.route(origin + "/api/submit", async (route) => {
           const attempt = ++sends
           if (attempt <= 3) ids.push(route.request().postDataJSON().id)
@@ -1438,11 +1446,17 @@ test(
           const { active } = await (await fetch(origin + "/api/state")).json()
           assert.deepEqual(new Set(active.map((row) => row.id)), new Set(ids))
           assert.equal(new Set(active.map((row) => row.player)).size, 1)
+          assert.equal(new Set(launches).size, 3)
+          assert.deepEqual(
+            new Set(active.map((row) => row.probe)),
+            new Set(launches),
+          )
         } finally {
           release()
         }
         await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
         assert.equal(sends, 4)
+        assert.equal(launches.length, 3)
         const state = await (await fetch(origin + "/api/state")).json()
         assert.equal(state.active.length, 0)
         assert.equal(state.runs.filter((r) => ids.includes(r.id)).length, 3)

@@ -6,6 +6,7 @@ import references from "./.generated/references.json" with { type: "json" }
 import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
 import { replay } from "./replay.mjs"
+import { claimWindow, submitMeasurement } from "./submission.ts"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 import { createHash } from "node:crypto"
@@ -689,18 +690,22 @@ test("atomic shared store retries collisions and never returns pilot credentials
   const { player } = await relay("pilot", {})
   assert.match(player, /^Pilot-/)
   assert.equal((await relay("state")).player, player)
-  assert.equal(
-    (
-      await relay("claim", {
-        host: "51 Peg",
-        probe: "Relay",
-        next: true,
-        verify: true,
-      })
-    ).id,
-    262,
-  )
-  assert.equal((await relay("submit", record)).points, 25)
+  const calls = []
+  const interrupted = async (action, body) => {
+    calls.push(action)
+    const reply = await relay(action, body)
+    if (action !== "state") throw new TypeError("Lost relay response")
+    return reply
+  }
+  const recovered = await claimWindow(interrupted, player, "Relay", {
+    host: "51 Peg",
+    campaign: "cadence-v1",
+    next: true,
+    verify: true,
+  })
+  assert.equal(recovered.id, 262)
+  assert.equal(await submitMeasurement(interrupted, recovered, record.result), 25)
+  assert.deepEqual(calls, ["claim", "state", "submit", "state"])
   assert.equal((await relay("evidence/262")).submissions.length, 3)
   const relayed = await relay("claim", { id: 0, probe: "Relay" })
   assert.equal(relayed.id, 0)

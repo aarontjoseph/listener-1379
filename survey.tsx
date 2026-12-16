@@ -4,7 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { submitMeasurement } from "./submission"
+import { claimWindow, submitMeasurement } from "./submission"
 import { RadioChecks, radioContext } from "./RadioChecks"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
@@ -655,7 +655,7 @@ export function useSurvey(
   )
   const running = useRef(new Set<ScanTask>())
   const reviewChain = useRef(Promise.resolve())
-  const joining = useRef<Promise<unknown> | null>(null)
+  const joining = useRef<Promise<{ player: string }> | null>(null)
   function dispatch() {
     for (const target of waiting.current) {
       if (running.current.size >= slots) break
@@ -675,7 +675,7 @@ export function useSurvey(
     const ship: Ship =
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
       factory
-    const probe = hulls[ship.id] + " / " + ship.name
+    const vessel = hulls[ship.id] + " / " + ship.name
     const started = performance.now()
     const land = launch(s.hostname, {
       started,
@@ -687,20 +687,20 @@ export function useSurvey(
       let radioMeasurement: Awaited<ReturnType<typeof measure>> | undefined
       if (radio(s)) {
         // Parallel first claims must all use the same guest cookie.
-        if (!network.network.player) {
+        let player = network.network.player
+        if (!player) {
           joining.current ??= api("pilot", {}).finally(() => {
             joining.current = null
           })
-          await joining.current
+          player = (await joining.current).player
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
-        const { id, expires, player } = await api("claim", {
+        const reservation = await claimWindow(api, player, vessel, {
           host: s.hostname,
           campaign: automatic && campaign ? campaign : undefined,
-          probe,
           ...(automatic || verify ? { next: true, verify } : {}),
         })
-        if (id === null) {
+        if (!reservation) {
           if (automatic) remainingScans.current++
           if (!(await network.refresh()))
             throw Error("Could not refresh assignments.")
@@ -713,15 +713,14 @@ export function useSurvey(
           // Another pilot took the last slot. Refill from the updated map.
           return
         }
+        const { id, expires, probe } = reservation
         try {
-          if (hostFor(id) !== s.hostname || (automatic && !contains(range, id)))
-            throw Error("Assignment outside the selected campaign or target.")
           misses.current = 0
           const measurement = await measure(id)
           radioMeasurement = measurement
           const points = await submitMeasurement(
             api,
-            { id, expires, probe, player },
+            reservation,
             measurement.result,
           )
           if ("thirds" in measurement) {
