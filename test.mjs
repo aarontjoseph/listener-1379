@@ -1399,7 +1399,7 @@ test("three independent time bins preserve peak counts", () => {
     peak = analyze(data, 2)
   assert.deepEqual(stability(data, peak.channel), [91, 91, 91])
 })
-test("local ChatGPT registration, callback validation and streamed inference", async () => {
+test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
   let auth,
     duringExchange,
@@ -1641,6 +1641,16 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     }
   }
   duringExchange = undefined
+  // A valid catalog may arrive after the original grant has expired.
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.match(await call(callbackPath()), /connected/)
+  const later = Date.now() + 301000
+  duringCatalog = async () => {
+    t.mock.method(Date, "now", () => later)
+    return Response.json({ data: [{ id: "late-model" }] })
+  }
+  assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  Date.now.mock.restore()
   auth = new URL((await call("/api/chat/start")).url).searchParams
   assert.match(await call(callbackPath()), /connected/)
   duringCatalog = async () => {
