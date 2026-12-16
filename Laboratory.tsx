@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Interference, loadBand } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
 import type { Band } from "./interference.mjs"
-import { fetchWindow } from "./replay.mjs"
+import { fetchWindow, replayPacket, packetLimit } from "./replay.mjs"
 import {
   screenInfrared,
   wiseExample,
@@ -32,6 +32,7 @@ const methods = [
   "Lighthouse",
   "Calibration",
   "Archive",
+  "Replay file",
   "Eclipse",
   "Open research",
 ]
@@ -1002,6 +1003,70 @@ function Search({ mode }: { mode: string }) {
     </>
   )
 }
+function LocalReplay() {
+  const [result, setResult] = useState<Awaited<
+    ReturnType<typeof replayPacket>
+  > | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, warn] = useState("")
+  async function read(file: File) {
+    setBusy(true)
+    setResult(null)
+    warn("")
+    try {
+      if (file.size > packetLimit) throw Error("Replay file exceeds 2 MiB.")
+      setResult(await replayPacket(await file.text()))
+    } catch (e) {
+      warn(e instanceof Error ? e.message : "Unable to read replay file.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <h1>Replay a radio measurement</h1>
+      <p>
+        Choose a file saved with Download replay file after a successful
+        measurement replay. Listener checks the observation against this release
+        and runs both calculations locally. The file stays on your device.
+      </p>
+      <input
+        type="file"
+        aria-label="Local replay JSON"
+        accept=".json"
+        disabled={busy}
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ""
+          if (file) void read(file)
+        }}
+      />
+      {busy && <p role="status">Checking observation…</p>}
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <section className="evidenceCheck">
+          <h2>
+            {result.host} · Window #{result.window}
+          </h2>
+          <p role="status">
+            Verified locally · {result.hits}{" "}
+            {result.hits === 1 ? "hit" : "hits"}
+          </p>
+          <p>
+            Campaign key · <code>{result.key}</code>
+            <br />
+            Window SHA-256 · <code>{result.windowSha256}</code>
+          </p>
+          <p>
+            Both implementations agree on the same archived input. This check
+            cannot establish signal origin, contributor identity or independent
+            observation.
+          </p>
+        </section>
+      )}
+    </>
+  )
+}
 export function Laboratory() {
   const [mode, choose] = useState(methods[0])
   return (
@@ -1018,7 +1083,9 @@ export function Laboratory() {
         ))}
       </div>
       <p>Local research exercises · no model usage or leaderboard points</p>
-      {mode === "Calibration" ? (
+      {mode === "Replay file" ? (
+        <LocalReplay />
+      ) : mode === "Calibration" ? (
         <CalibrationPanel />
       ) : mode === "Atmosphere" ? (
         <Atmosphere />

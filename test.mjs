@@ -66,7 +66,15 @@ test("verification fleet ignores own work, non-hits, busy windows and full check
 import test from "node:test"
 import { Readable } from "node:stream"
 import { community } from "./community.mjs"
-import { replay, checkedPower, checkedCadence } from "./replay.mjs"
+import {
+  replay,
+  checkedPower,
+  checkedCadence,
+  createPacket,
+  replayPacket,
+  packetLimit,
+} from "./replay.mjs"
+import { execFileSync } from "node:child_process"
 import { byColumn, byFrequency } from "./crosscheck.mjs"
 
 test("local beta relay keeps discovery, credentials and private fields separate", async () => {
@@ -989,6 +997,49 @@ test("leased window, validation, verification, session recovery and concurrency"
   const powerRecord = await b("evidence/2")
   const samples = slice(2).buffer
   assert.equal((await replay(powerRecord, samples)).window, 3)
+  for (const [record, bytes] of [
+    [registry, cadenceBytes],
+    [powerRecord, samples],
+  ]) {
+    const { verified, packet } = await createPacket(
+      { ...record, notes: "PRIVATE REVIEW" },
+      bytes,
+      record.id,
+    )
+    assert.deepEqual(await replayPacket(packet), verified)
+    assert.doesNotMatch(packet, /PRIVATE REVIEW|"submissions"|"player"/)
+    const obj = JSON.parse(packet)
+    assert.deepEqual(
+      Buffer.from(obj.observationBase64, "base64"),
+      Buffer.from(bytes),
+    )
+    const bad = (data) => replayPacket(JSON.stringify({ ...obj, ...data }))
+    await assert.rejects(bad({ observationBase64: "!" }), /encoding/)
+    await assert.rejects(bad({ observationBase64: "AAAA" }), /checksum/)
+    await assert.rejects(
+      bad({ evidence: { ...obj.evidence, measurement: {} } }),
+      /measurement/,
+    )
+    await assert.rejects(
+      bad({ evidence: { ...obj.evidence, release: null } }),
+      /Choose/,
+    )
+  }
+  await assert.rejects(replayPacket("x".repeat(packetLimit + 1)), /2 MiB/)
+  await assert.rejects(replayPacket("{"), /Invalid replay JSON/)
+  const temp = mkdtempSync(join(tmpdir(), "listener-replay-"))
+  const file = join(temp, "packet.json")
+  writeFileSync(file, (await createPacket(registry, cadenceBytes, 262)).packet)
+  t.after(() => {
+    unlinkSync(file)
+    rmdirSync(temp)
+  })
+  assert.match(
+    execFileSync(process.execPath, ["verify-evidence.mjs", file], {
+      encoding: "utf8",
+    }),
+    /cadence-v1\/cadence-1\/6/,
+  )
   await assert.rejects(replay(powerRecord, cadenceBytes), /checksum/)
   await assert.rejects(replay(registry, cadenceBytes, 263), /checksum/)
   await assert.rejects(

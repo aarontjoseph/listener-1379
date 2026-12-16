@@ -197,9 +197,12 @@ Open **Research lab → Archive** to compare any of nine frequency bands across 
 
 Open Network → Investigations to find flagged windows awaiting their first repeat, windows already repeated, or checks available to your account. Open a window and select **Replay measurement**. Listener downloads the input again, checks its SHA-256 fingerprint against the release manifest, verifies the telescope, target, frequency range and input provenance, then recalculates every measurement field. The check uses no model, sends no result and awards no points.
 
-For an offline check, use a trusted copy of this release and Node 24. Save the evidence JSON and the corresponding unmodified samples or hit lists from the same window. Run one of the following commands from the project directory, substituting your actual filenames.
+After a successful check, choose **Download replay file**. This JSON combines the verified input bytes, public source metadata and measurement without pilot names, submissions or AI text. In **Research lab → Replay file**, select the saved file to check it locally against this release. The check uses the embedded observation and never follows links in the file. The 2 MiB limit covers both campaigns. Normal multiplayer status polling can continue independently.
+
+For an offline check, use a trusted copy of this release and Node 24. Supply either the single replay file or the evidence JSON and corresponding unmodified samples or hit lists. Run one of the following commands from the project directory, substituting your actual filenames.
 
 ```sh
+node verify-evidence.mjs listener-replay-263.json
 node verify-evidence.mjs evidence-3.json hip-2.f32
 node verify-evidence.mjs evidence-263.json window-262.json
 ```

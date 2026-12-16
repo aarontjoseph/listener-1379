@@ -11,6 +11,16 @@ export function fetchWindow(
   id: number,
   signal?: AbortSignal,
 ): Promise<ArrayBuffer>
+export const packetLimit: number
+export function createPacket(
+  record: unknown,
+  bytes: ArrayBuffer,
+  expectedId: number,
+): Promise<{
+  packet: string
+  verified: Awaited<ReturnType<typeof replay>>
+}>
+export function replayPacket(text: string): ReturnType<typeof replay>
 export function replay(
   record: unknown,
   bytes: ArrayBuffer,

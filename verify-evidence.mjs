@@ -1,15 +1,23 @@
-import { readFileSync } from "node:fs"
-import { replay } from "./replay.mjs"
+import { readFileSync, statSync } from "node:fs"
+import { replay, replayPacket, packetLimit } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (!recordFile || !observationFile) {
-  console.error("Usage: node verify-evidence.mjs EVIDENCE.json OBSERVATION")
+if (!recordFile || process.argv.length > 4) {
+  console.error(
+    "Usage: node verify-evidence.mjs REPLAY.json or node verify-evidence.mjs EVIDENCE.json OBSERVATION",
+  )
   process.exitCode = 2
 } else {
   try {
-    const record = JSON.parse(readFileSync(recordFile, "utf8"))
-    const bytes = Uint8Array.from(readFileSync(observationFile)).buffer
-    const result = await replay(record, bytes)
+    if (!observationFile && statSync(recordFile).size > packetLimit)
+      throw Error("Replay file exceeds 2 MiB.")
+    const text = readFileSync(recordFile, "utf8")
+    const result = observationFile
+      ? await replay(
+          JSON.parse(text),
+          Uint8Array.from(readFileSync(observationFile)).buffer,
+        )
+      : await replayPacket(text)
     console.log(JSON.stringify(result, null, 2))
     console.log(
       "Input, provenance and measurement match. Two implementations agree on the same recording. Attribution and signal origin remain unverified.",

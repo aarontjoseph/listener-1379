@@ -67,7 +67,7 @@ export function checkedCadence(scans, id) {
 }
 
 // Only campaign metadata and numerical measurements can be checked offline.
-export async function replay(record, bytes, expectedId = record?.id) {
+async function validate(record, bytes, expectedId) {
   const path = observationPath(expectedId)
   const id = expectedId
   const hash = await verifyBytes(id, bytes)
@@ -103,7 +103,7 @@ export async function replay(record, bytes, expectedId = record?.id) {
     : checkedCadence(scans, id)
   if (!same(result, record.measurement))
     throw Error("Published measurement does not match the replay.")
-  return {
+  const verified = {
     window: id + 1,
     host: hostFor(id),
     method: result.method,
@@ -111,4 +111,66 @@ export async function replay(record, bytes, expectedId = record?.id) {
     windowSha256: hash,
     key: identity(id).key,
   }
+  // Build a fresh public document. Never forward extra server fields,
+  // pilot attribution, or private annotations in a portable replay.
+  const evidence = {
+    schema: "listener-evidence-1",
+    release: identity(id),
+    id,
+    window: verified.window,
+    host: verified.host,
+    telescope: "Green Bank Telescope",
+    band: power ? band(id) : windowLabel(id),
+    provenance,
+    measurement: result,
+  }
+  return { verified, evidence }
+}
+
+export async function replay(record, bytes, expectedId = record?.id) {
+  return (await validate(record, bytes, expectedId)).verified
+}
+
+export const packetLimit = 2 * 1024 * 1024
+export async function createPacket(record, bytes, expectedId) {
+  const { verified, evidence } = await validate(record, bytes, expectedId)
+  const view = new Uint8Array(bytes)
+  let binary = ""
+  for (let i = 0; i < view.length; i += 8192)
+    binary += String.fromCharCode(...view.subarray(i, i + 8192))
+  const packet = JSON.stringify({
+    schema: "listener-replay-1",
+    evidence,
+    observationBase64: btoa(binary),
+  })
+  if (packet.length > packetLimit) throw Error("Replay file exceeds 2 MiB.")
+  return { verified, packet }
+}
+export async function replayPacket(text) {
+  if (typeof text !== "string" || text.length > packetLimit)
+    throw Error("Replay file exceeds 2 MiB.")
+  let packet
+  try {
+    packet = JSON.parse(text)
+  } catch {
+    throw Error("Invalid replay JSON.")
+  }
+  if (
+    packet?.schema !== "listener-replay-1" ||
+    !packet.evidence?.release ||
+    typeof packet.observationBase64 !== "string"
+  )
+    throw Error(
+      "Choose a Listener replay file with evidence and observation data.",
+    )
+  let binary
+  try {
+    binary = atob(packet.observationBase64)
+  } catch {
+    throw Error("Invalid observation encoding.")
+  }
+  if (btoa(binary) !== packet.observationBase64)
+    throw Error("Invalid observation encoding.")
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer
+  return replay(packet.evidence, bytes)
 }

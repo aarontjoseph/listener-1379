@@ -20,7 +20,7 @@ function saveSheet(id: number, hash: string) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
-import { fetchWindow, replay, observationPath } from "./replay.mjs"
+import { fetchWindow, createPacket, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
 import { RadioChecks, radioContext } from "./RadioChecks"
 import { rankContributions, standings, type Metric } from "./standings"
@@ -228,7 +228,20 @@ async function pointings(id: number): Promise<Scan[]> {
 }
 function EvidenceCheck({ id, network }: { id: number; network: Network }) {
   const [checking, setChecking] = useState(false)
-  const [hash, setHash] = useState("")
+  const [checked, setChecked] = useState<Awaited<
+    ReturnType<typeof createPacket>
+  > | null>(null)
+  const hash = checked?.verified.windowSha256
+  function downloadReplay() {
+    if (!checked) return
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob([checked.packet], { type: "application/json" }),
+    )
+    link.download = "listener-replay-" + checked.verified.window + ".json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   const [error, fail] = useState("")
   const submissions = network.runs
     .filter((r) => r.id === id)
@@ -241,7 +254,7 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
   async function check() {
     setChecking(true)
     fail("")
-    setHash("")
+    setChecked(null)
     try {
       const [record, response] = await Promise.all([
         api("evidence/" + id),
@@ -251,8 +264,7 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
         }),
       ])
       if (!response.ok) throw Error("Could not retrieve the original input.")
-      const verified = await replay(record, await response.arrayBuffer(), id)
-      setHash(verified.windowSha256)
+      setChecked(await createPacket(record, await response.arrayBuffer(), id))
     } catch (e) {
       fail(String(e))
     } finally {
@@ -318,6 +330,15 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
           <br />
           Campaign key · <code>{identity(id).key}</code>
         </p>
+      )}
+      {checked && (
+        <div>
+          <button onClick={downloadReplay}>Download replay file</button>
+          <p>
+            Includes the verified observation and measurement. Excludes pilot
+            names and AI reviews. Open it in Research lab → Replay file.
+          </p>
+        </div>
       )}
       {hash && submissions[0]?.result.hits > 0 && (
         <div>

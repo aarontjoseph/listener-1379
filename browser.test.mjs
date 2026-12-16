@@ -430,6 +430,36 @@ test(
         await p.getByText(/Input, provenance and measurement match/).waitFor()
         await p.getByText(/Two implementations agree/).waitFor()
         await p.getByText("cadence-v1/cadence-1/6", { exact: true }).waitFor()
+        const savedReplay = p.waitForEvent("download")
+        await p.getByText("Download replay file", { exact: true }).click()
+        const replayFile = await savedReplay
+        assert.equal(replayFile.suggestedFilename(), "listener-replay-263.json")
+        const packet = JSON.parse(readFileSync(await replayFile.path(), "utf8"))
+        assert.equal(packet.evidence.submissions, undefined)
+        const lab = await page(390, 844)
+        await lab.goto(origin)
+        await lab.getByText(/Open research lab/).click()
+        await lab.getByText("Replay file", { exact: true }).click()
+        const input = lab.getByLabel("Local replay JSON")
+        const requests = []
+        lab.on("request", (r) => {
+          if (!r.url().endsWith("/api/state")) requests.push(r.url())
+        })
+        await input.setInputFiles(await replayFile.path())
+        await lab
+          .getByText("Verified locally · 2 hits", { exact: true })
+          .waitFor()
+        await lab.getByText(/51 Peg · Window #263/).waitFor()
+        packet.evidence.measurement.hits = 0
+        await input.setInputFiles({
+          name: "changed.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(packet)),
+        })
+        await lab.getByText(/Published measurement does not match/).waitFor()
+        assert.equal(await lab.getByText(/Verified locally/).count(), 0)
+        assert.deepEqual(requests, [])
+        await lab.close()
         const sheet = p.waitForEvent("download")
         await p.getByText("Download review worksheet", { exact: true }).click()
         assert.equal((await sheet).suggestedFilename(), "review-263.md")
