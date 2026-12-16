@@ -10,7 +10,7 @@ import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 import { createHash } from "node:crypto"
 import { unzipSync } from "fflate"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   mkdtempSync,
   mkdirSync,
@@ -51,6 +51,7 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     },
   })
   assert.match(output, /sign-in route passed/)
+  assert.match(output, /single-use callback checks passed/)
   assert.match(output, /Two CPU probes validated separate radio windows/)
   assert.match(
     execFileSync(
@@ -66,6 +67,29 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   )
   assert.equal(existsSync(join(root, "listener-worker.session")), false)
   assert.doesNotMatch(output, /authorize\?|state=|cookie|code_challenge/)
+  const run = (...args) =>
+    spawnSync(process.execPath, ["listener.mjs", ...args], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10000,
+    })
+  assert.equal(run("--chek").status, 2)
+  // Simulate an incomplete extraction only in this test's temporary ZIP copy.
+  const index = join(root, "dist", "index.html")
+  writeFileSync(
+    index,
+    readFileSync(index, "utf8").replace(
+      /src="\/assets\/index-[\w-]+\.js"/,
+      'src="/assets/index-missing.js"',
+    ),
+  )
+  const failed = run("--check")
+  assert.equal(failed.status, 1)
+  assert.match(failed.stderr, /AI setup page/)
+  assert.doesNotMatch(
+    failed.stderr,
+    /authorize\?|state=|cookie|code_challenge|127\.0\.0\.1/,
+  )
   assert.equal(existsSync(join(root, "hip.fil")), false)
   assert.equal(existsSync(join(root, "listener.sqlite")), false)
 })

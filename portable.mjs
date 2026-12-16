@@ -57,7 +57,8 @@ Open http://127.0.0.1:5190/?setup=ai on this computer.
 To contribute radio results, use Network > Join public beta before enabling reviews.
 Only enable AI after checking your plan and daily token allowance.
 To check the installation without signing in, run node listener.mjs --check.
-This also verifies two radio windows in memory using parallel CPU workers.
+This checks the setup page, simulates a cancelled local sign-in and verifies
+two radio windows in memory. It cannot confirm ChatGPT plan access.
 For local CPU research leave the local server running and open a second terminal
 in this directory. Run node worker.mjs to process one window. The worker uses
 a separate pilot. Keep listener-worker.session private. See README.md for
