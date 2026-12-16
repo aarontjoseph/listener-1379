@@ -85,6 +85,14 @@ export function connection(db, request = fetch, jwks = keys) {
       name + "=" + value + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + age
     const session = cookie("discovery"),
       active = sessions.get(session)
+    // Keep a consumed flow identifiable until verification finishes. A second
+    // tab can disconnect or replace it while the token exchange is pending.
+    function cancelAuthorization() {
+      const bind = cookie("authorize")
+      if (!bind) return
+      for (const [state, flow] of pending)
+        if (flow.bind === bind) pending.delete(state)
+    }
     const redirect = origin + "/auth/callback"
     res.setHeader("Referrer-Policy", "no-referrer")
     if (path === "/auth/callback") {
@@ -98,14 +106,16 @@ export function connection(db, request = fetch, jwks = keys) {
       if (
         !flow ||
         flow.bind !== cookie("authorize") ||
-        flow.expires < Date.now()
+        flow.claimed ||
+        flow.expires <= Date.now()
       )
         return back("expired")
-      pending.delete(state)
-      if (params.has("error"))
+      if (params.has("error")) {
+        pending.delete(state)
         return back(
           params.get("error") === "access_denied" ? "denied" : "authorization",
         )
+      }
       const client = params.get("client_id") || flow.saved?.client,
         code = params.get("code")
       if (
@@ -113,8 +123,11 @@ export function connection(db, request = fetch, jwks = keys) {
         !client ||
         client === "dynamic_agent_client" ||
         (flow.saved && flow.saved.client !== client)
-      )
+      ) {
+        pending.delete(state)
         return back("invalid")
+      }
+      flow.claimed = true
       let step = "exchange"
       try {
         const exchange = await request(issuer + "/api/accounts/oauth/token", {
@@ -145,6 +158,8 @@ export function connection(db, request = fetch, jwks = keys) {
           (flow.saved && flow.saved.subject !== digest(payload.sub))
         )
           return back("invalid")
+        if (pending.get(state) !== flow || flow.expires <= Date.now())
+          return back("expired")
         const reg = flow.saved?.id || nonce()
         db.prepare("INSERT OR REPLACE INTO registrations VALUES(?,?,?)").run(
           reg,
@@ -174,11 +189,14 @@ export function connection(db, request = fetch, jwks = keys) {
         return back("connected")
       } catch {
         return back(step)
+      } finally {
+        pending.delete(state)
       }
     }
     if (req.headers.origin !== origin)
       return send({ error: "Open Listener on its local origin." }, 403)
     if (path === "/api/chat/start") {
+      cancelAuthorization()
       const saved = body.newAccount
         ? null
         : db
@@ -221,7 +239,7 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (path === "/api/chat/ready") {
       const flow = pending.get(body.state)
-      if (!flow || flow.expires <= Date.now())
+      if (!flow || flow.claimed || flow.expires <= Date.now())
         return send({ error: "Sign-in expired. Start again." }, 400)
       if (flow.bind !== cookie("authorize"))
         return send(
@@ -234,6 +252,7 @@ export function connection(db, request = fetch, jwks = keys) {
       return send({ ready: true })
     }
     if (path === "/api/chat/disconnect") {
+      cancelAuthorization()
       sessions.delete(session)
       res.setHeader("Set-Cookie", [
         stamp("discovery", "", 0),
@@ -258,6 +277,8 @@ export function connection(db, request = fetch, jwks = keys) {
     const ctl = new AbortController()
     res.once("close", () => ctl.abort())
     const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)])
+    // Late responses from a previous session must not clear a new cookie.
+    const replaced = () => sessions.get(session) !== active
     try {
       if (path === "/api/chat/status") {
         if (!active.models) {
@@ -266,6 +287,7 @@ export function connection(db, request = fetch, jwks = keys) {
             signal,
             redirect: "error",
           })
+          if (replaced()) return send({ connected: false })
           if (!catalog.ok) {
             if (catalog.status === 401) {
               sessions.delete(session)
@@ -283,7 +305,9 @@ export function connection(db, request = fetch, jwks = keys) {
               502,
             )
           }
-          active.labels = modelChoices(await catalog.json())
+          const models = await catalog.json()
+          if (replaced()) return send({ connected: false })
+          active.labels = modelChoices(models)
           active.models = Object.keys(active.labels)
           if (!active.models.length) {
             delete active.models
@@ -339,7 +363,7 @@ export function connection(db, request = fetch, jwks = keys) {
           stream: true,
         }),
       })
-      if (response.status === 401) {
+      if (response.status === 401 && !replaced()) {
         sessions.delete(session)
         res.setHeader("Set-Cookie", stamp("discovery", "", 0))
         return send(

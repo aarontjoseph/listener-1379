@@ -247,7 +247,7 @@ type Config = {
   connectionId?: string
   expiresAt?: number
 }
-import { loopback, publicMode, workspaceKey } from "./workspace"
+import { chatChanges, loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
 const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
 async function interpret(
@@ -1106,6 +1106,7 @@ export function Survey({
     wait(true)
     try {
       const { url, checkCookie } = await api("chat/start", { newAccount })
+      chatChanges?.postMessage(null)
       if (checkCookie)
         await api("chat/ready", {
           state: new URL(url).searchParams.get("state"),
@@ -1117,19 +1118,35 @@ export function Survey({
     }
   }
   async function disconnect() {
+    wait(true)
     a.stopAI()
     try {
       await api("chat/disconnect", {})
+      chatChanges?.postMessage(null)
       setModels([])
       a.configure(defaults)
       notify("")
     } catch (e) {
       notify(String(e))
+    } finally {
+      wait(false)
     }
   }
   useEffect(() => {
+    if (!chatChanges || c.provider !== "ChatGPT") return
+    const changed = () => {
+      a.stopAI()
+      a.configure(defaults)
+      setModels([])
+      reloadModels((n) => n + 1)
+    }
+    chatChanges.addEventListener("message", changed)
+    return () => chatChanges?.removeEventListener("message", changed)
+  }, [c.provider])
+  useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
     if (callback) {
+      if (callback === "connected") chatChanges?.postMessage(null)
       history.replaceState(null, "", location.pathname)
       const failures: Record<string, string> = {
         denied: "Authorization cancelled. Continue with ChatGPT to try again.",
@@ -1546,7 +1563,9 @@ export function Survey({
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
-                <button onClick={disconnect}>Disconnect ChatGPT</button>
+                <button disabled={loading} onClick={disconnect}>
+                  Disconnect ChatGPT
+                </button>
               </>
             ) : (
               <>

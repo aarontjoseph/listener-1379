@@ -33,11 +33,14 @@ test(
     const errors = [],
       blocked = [],
       reviews = []
-    async function page(width, height) {
-      const p = await browser.newPage({
+    async function page(width, height, sharedTabs = false) {
+      const options = {
         viewport: { width, height },
         serviceWorkers: "block",
-      })
+      }
+      const p = sharedTabs
+        ? await (await browser.newContext(options)).newPage()
+        : await browser.newPage(options)
       p.setDefaultTimeout(15000)
       p.on("pageerror", (e) => errors.push(e.message))
       await p.context().route("**/*", async (route) => {
@@ -136,6 +139,51 @@ test(
         )
         assert.equal(reviews.length, 0)
         await p.close()
+      },
+    )
+    await t.test(
+      "disconnecting in another tab disarms AI without erasing the budget or sending reviews",
+      async () => {
+        const p = await page(1440, 900, true)
+        const other = await p.context().newPage()
+        let connected = true
+        for (const tab of [p, other]) {
+          await tab.route("**/api/chat/status", (r) =>
+            r.fulfill({
+              json: connected
+                ? {
+                    connected: true,
+                    connectionId: "shared",
+                    models: ["mock-model"],
+                  }
+                : { connected: false },
+            }),
+          )
+          await tab.goto(origin + "/?setup=ai")
+          await tab.getByText(/ChatGPT connected/).waitFor()
+        }
+        await p.getByPlaceholder("Enter your total").fill("25000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByText(/AI · .*tokens/).waitFor()
+        await other.route("**/api/chat/disconnect", (r) => {
+          connected = false
+          return r.fulfill({ json: {} })
+        })
+        await other.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "25000",
+        )
+        assert.equal(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isDisabled(),
+          true,
+        )
+        assert.equal(reviews.length, 0)
+        await p.context().close()
       },
     )
     await t.test(

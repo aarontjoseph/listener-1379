@@ -1,5 +1,11 @@
 export const loopback =
   location.hostname === "127.0.0.1" && location.protocol === "http:"
+// Notify other local tabs without sharing identities, models or credentials.
+// The server still checks the connection ID before every paid request.
+export const chatChanges =
+  loopback && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("listener-chat-session")
+    : null
 const key = "listener-public"
 export const publicMode = loopback && sessionStorage.getItem(key) === "yes"
 export function switchNetwork() {

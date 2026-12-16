@@ -88,6 +88,7 @@ const empty: Network = {
   leaderboard: [],
 }
 import {
+  chatChanges,
   loopback,
   publicMode,
   networkPath,
@@ -390,6 +391,12 @@ function Review({
   }
   useEffect(() => {
     if (provider !== "ChatGPT") return
+    const changed = () => {
+      controller.current?.abort()
+      clearConnection()
+      retryConnection((n) => n + 1)
+    }
+    chatChanges?.addEventListener("message", changed)
     let current = true
     setChecking(true)
     api("chat/status", {})
@@ -410,6 +417,7 @@ function Review({
       })
     return () => {
       current = false
+      chatChanges?.removeEventListener("message", changed)
     }
   }, [provider, retry])
   useEffect(() => {

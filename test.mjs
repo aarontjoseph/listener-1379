@@ -1045,6 +1045,8 @@ test("three independent time bins preserve peak counts", () => {
 test("local ChatGPT registration, callback validation and streamed inference", async () => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
   let auth,
+    duringExchange,
+    duringCatalog,
     calls = 0,
     exchanges = 0,
     denied = false
@@ -1053,6 +1055,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     async (url, options) => {
       if (url.endsWith("/token")) {
         exchanges++
+        await duringExchange?.()
         assert.equal(options.body.get("client_id"), "oaiapp_test")
         assert.equal(
           createHash("sha256")
@@ -1076,7 +1079,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
         })
       }
       assert.equal(options.headers.Authorization, "Bearer test")
-      if (url.endsWith("/models"))
+      if (url.endsWith("/models")) {
+        if (duringCatalog) return duringCatalog()
         return Response.json({
           models: [
             { slug: "hidden", visibility: "hide" },
@@ -1087,6 +1091,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
             },
           ],
         })
+      }
       const body = JSON.parse(options.body)
       calls++
       assert.equal(body.connectionId, undefined)
@@ -1241,6 +1246,39 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     await call("/auth/callback?state=" + auth.get("state") + "&code=test"),
     /permission/,
   )
+  denied = false
+  const callbackPath = () =>
+    "/auth/callback?state=" + auth.get("state") + "&code=test"
+  for (const action of ["disconnect", "start"]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    let replacement
+    const previous = cookies.registration
+    duringExchange = async () => {
+      assert.match(await call(callbackPath()), /expired/)
+      replacement = await call("/api/chat/" + action)
+    }
+    assert.match(await call(callbackPath()), /expired/)
+    assert.equal(cookies.registration, previous)
+    assert.equal((await call("/api/chat/status")).connected, false)
+    if (action === "start") {
+      const state = new URL(replacement.url).searchParams.get("state")
+      assert.deepEqual(await call("/api/chat/ready", { state }), {
+        ready: true,
+      })
+    }
+  }
+  duringExchange = undefined
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.match(await call(callbackPath()), /connected/)
+  duringCatalog = async () => {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    assert.match(await call(callbackPath()), /connected/)
+    return new Response(null, { status: 401 })
+  }
+  assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  duringCatalog = undefined
+  assert.equal((await call("/api/chat/status")).connected, true)
+  assert.equal(calls, 2)
   await assert.rejects(
     readReview(new Response('data: {"type":"response.failed"}\n').body),
   )
