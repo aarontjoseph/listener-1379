@@ -841,6 +841,57 @@ test(
       },
     )
     await t.test(
+      "Drifter compares hypothetical paths at the selected angle and exports only orbit measurements",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByRole("button", { name: "Drifter", exact: true }).click()
+        await p
+          .getByText("JPL solution · 0.563296 AU", { exact: true })
+          .waitFor()
+        await p
+          .getByRole("button", { name: "Parabolic limit", exact: true })
+          .click()
+        await p.getByText(/No finite semimajor axis/).waitFor()
+        await p
+          .getByRole("slider", { name: "Angle from perihelion" })
+          .press("Home")
+        await p.getByText(/Angle from perihelion · -120°/).waitFor()
+        await p
+          .getByRole("button", { name: "Bound comparison", exact: true })
+          .click()
+        assert.ok(
+          await p
+            .locator(".console")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+        )
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download orbit checks").click()
+        const report = JSON.parse(
+          readFileSync(await (await saved).path(), "utf8"),
+        )
+        assert.equal(report.method, "drifter-geometry-1")
+        assert.equal(report.angleDeg, -120)
+        assert.equal(report.input.solution, 16)
+        assert.equal(report.checks[1].corners.length, 4)
+        assert.deepEqual(
+          report.hypothetical.map((p) => p.e),
+          [1, 0.75],
+        )
+        assert.doesNotMatch(
+          JSON.stringify(report),
+          /pilot|tokens|session|password|review/i,
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile Afterglow screens local CSV, preserves valid results on failure and omits private fields",
       async () => {
         const p = await page(390, 844)
@@ -854,13 +905,11 @@ test(
         await p.getByText(/Range 0.309 to 0.463 mag/).waitFor()
         await p.getByText("Screen a local AllWISE CSV").click()
         const load = (csv) =>
-          p
-            .getByLabel("AllWISE CSV", { exact: true })
-            .setInputFiles({
-              name: "private-pilot.csv",
-              mimeType: "text/csv",
-              buffer: Buffer.from(csv),
-            })
+          p.getByLabel("AllWISE CSV", { exact: true }).setInputFiles({
+            name: "private-pilot.csv",
+            mimeType: "text/csv",
+            buffer: Buffer.from(csv),
+          })
         const [header, row] = wiseExample.split("\n")
         await load(
           [

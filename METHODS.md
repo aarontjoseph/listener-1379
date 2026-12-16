@@ -51,6 +51,10 @@ This publication makes use of data products from the Wide-field Infrared Survey 
 
 ## Drifter
 
+In the Drifter panel, use **Angle from perihelion** to compare all three paths at the same angle, in whole degrees from −120° to 120°. The parabolic comparison uses e = 1 with the same q. Use reciprocal semimajor axis (1−e)/q so this boundary is represented by zero. The comparisons are hypothetical. The positions do not correspond to equal elapsed times.
+
+`drifter-geometry-1` separately tests one and three times the published uncertainties. For each multiplier, combine the lower and upper eccentricities with both limits on q. Evaluate radius and reciprocal semimajor axis at each corner. At 90° the nominal radius is 0.563296 AU. At three times the uncertainties, the radius spans 0.563235 to 0.563356 AU and the reciprocal semimajor axis spans −0.786259 to −0.785642 AU⁻¹. This is a sensitivity check without covariance or confidence levels. Download the inputs, selected angle, comparison coordinates and all eight evaluations as JSON.
+
 [JPL Small-Body Database, 1I](https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=1I&full-prec=true), accessed 2026-12-14. Orbit solution 16 at JD 2458080.5 gives e = 1.201133796102373 with reported uncertainty 0.000021064 and perihelion q = 0.2559115812959116 AU with uncertainty 0.0000066635 AU. Plot the orbital-plane conic r = q(1+e)/(1+e cos θ) for positive r below 4 AU at one-degree steps. The signed semimajor axis is q/(1−e). The comparison orbit uses a hypothetical e of 0.75. This geometry ignores perturbations and is not an ephemeris or an origin classification.
 
 ## Calibration · injection-1

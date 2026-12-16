@@ -216,6 +216,19 @@ export function screenInfrared(csv: string) {
       "Three independent-error units either side of W3 minus W4. No stellar model, origin inference or contamination correction.",
   }
 }
+export const originalOrbit = Object.freeze({
+  object: "1I",
+  solution: 16,
+  epochJD: 2458080.5,
+  source: "https://ssd-api.jpl.nasa.gov/sbdb.api?sstr=1I&full-prec=true",
+  e: 1.201133796102373,
+  eError: 0.000021064,
+  qAU: 0.2559115812959116,
+  qErrorAU: 0.0000066635,
+})
+function radius(e: number, q: number, theta: number) {
+  return (q * (1 + e)) / (1 + e * Math.cos(theta))
+}
 export function trajectory(e: number, q: number) {
   if (!Number.isFinite(e) || !Number.isFinite(q) || e < 0 || q <= 0)
     throw Error("Invalid orbit")
@@ -224,10 +237,56 @@ export function trajectory(e: number, q: number) {
   const track = []
   for (let i = -180; i <= 180; i++) {
     const theta = (i * Math.PI) / 180,
-      r = (q * (1 + e)) / (1 + e * Math.cos(theta))
+      r = radius(e, q, theta)
     if (r > 0 && r < 4) track.push([r * Math.cos(theta), r * Math.sin(theta)])
   }
   return { track, a, bound }
+}
+
+export function orbitChecks(angleDeg: number) {
+  if (!Number.isInteger(angleDeg) || Math.abs(angleDeg) > 120)
+    throw Error("Choose a whole angle from −120 to 120 degrees.")
+  const theta = (angleDeg * Math.PI) / 180
+  const { e, qAU, eError, qErrorAU } = originalOrbit
+  function sample(e: number, qAU: number) {
+    const r = radius(e, qAU, theta)
+    return {
+      e,
+      qAU,
+      inverseAxisPerAU: (1 - e) / qAU,
+      radiusAU: r,
+      xAU: r * Math.cos(theta),
+      yAU: r * Math.sin(theta),
+    }
+  }
+  const checks = [1, 3].map((multiplier) => {
+    const corners = [-1, 1].flatMap((i) =>
+      [-1, 1].map((j) =>
+        sample(e + i * multiplier * eError, qAU + j * multiplier * qErrorAU),
+      ),
+    )
+    const range = (key: "inverseAxisPerAU" | "radiusAU" | "e") => {
+      const values = corners.map((c) => c[key])
+      return [Math.min(...values), Math.max(...values)]
+    }
+    return {
+      multiplier,
+      corners,
+      eccentricity: range("e"),
+      inverseAxisPerAU: range("inverseAxisPerAU"),
+      radiusAU: range("radiusAU"),
+    }
+  })
+  return {
+    method: "drifter-geometry-1",
+    input: originalOrbit,
+    angleDeg,
+    nominal: sample(e, qAU),
+    hypothetical: [sample(1, qAU), sample(0.75, qAU)],
+    checks,
+    limits:
+      "Two-body geometry at a common angle from perihelion. Independent parameter bounds without covariance or perturbations. No time prediction or origin inference.",
+  }
 }
 export function pulse(values: number[]) {
   if (values.length < 8 || !values.every(Number.isFinite))

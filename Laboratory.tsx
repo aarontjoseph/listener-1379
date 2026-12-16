@@ -8,6 +8,7 @@ import {
   wiseExample,
   wiseHeader,
   trajectory,
+  orbitChecks,
   spectrum,
   spectralChecks,
   timeSeries,
@@ -369,29 +370,52 @@ function Afterglow() {
   )
 }
 function Drifter() {
-  const [e, change] = useState(1.201133796102373)
-  const { track, a, bound } = trajectory(e, 0.2559115812959116)
+  const [angle, setAngle] = useState(90)
+  const [index, change] = useState(0)
+  const report = orbitChecks(angle)
+  const positions = [report.nominal, ...report.hypothetical]
+  const labels = ["JPL solution", "Parabolic limit", "Bound comparison"]
+  const point = positions[index]
+  const { track, a } = useMemo(
+    () => trajectory(point.e, point.qAU),
+    [point.e, point.qAU],
+  )
+  const reference = useMemo(
+    () => trajectory(report.input.e, report.input.qAU).track,
+    [report.input],
+  )
+  function download() {
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+    )
+    link.download = report.method + ".json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   return (
     <>
       <small>JPL / SOLUTION 16 / JD 2458080.5</small>
       <h1>1I / ‘Oumuamua</h1>
       <p>
-        Compare the published hyperbolic orbit with a hypothetical bound orbit
-        at the same closest approach.
+        Compare the published orbit with two hypothetical paths at the same
+        closest approach. Move the marker to compare distances at the same angle
+        from perihelion.
       </p>
       <div className="tabs">
-        {[1.201133796102373, 0.75].map((n) => (
+        {labels.map((label, n) => (
           <button
             key={n}
-            className={e === n ? "active" : ""}
+            className={index === n ? "active" : ""}
+            aria-pressed={index === n}
             onClick={() => change(n)}
           >
-            {n > 1 ? "JPL solution" : "Bound comparison"}
+            {label}
           </button>
         ))}
       </div>
       <svg
-        viewBox="-4 -2 6 4"
+        viewBox="-4 -3.2 7.2 6.4"
         role="img"
         aria-label="Orbit in the orbital plane with the Sun at the origin"
         style={{ background: "#050d16", width: "100%", height: 210 }}
@@ -405,22 +429,87 @@ function Drifter() {
             fill="none"
           />
         ))}
-        <polyline
-          points={track.map((p) => p.join(",")).join(" ")}
-          stroke="#75eadc"
-          strokeWidth=".02"
-          fill="none"
-        />
-        <circle r=".065" fill="#ffd071" />
+        <g transform="scale(1 -1)">
+          {index !== 0 && (
+            <polyline
+              points={reference.map((p) => p.join(",")).join(" ")}
+              stroke="#a0b7d0"
+              strokeDasharray=".09 .06"
+              strokeWidth=".024"
+              fill="none"
+            />
+          )}
+          <polyline
+            points={track.map((p) => p.join(",")).join(" ")}
+            stroke="#75eadc"
+            strokeWidth=".02"
+            fill="none"
+          />
+          <line
+            x1="0"
+            y1="0"
+            x2={point.xAU}
+            y2={point.yAU}
+            stroke="#ffd071"
+            strokeWidth=".025"
+          />
+          <circle cx={point.xAU} cy={point.yAU} r=".09" fill="#75eadc" />
+          <circle r=".065" fill="#ffd071" />
+        </g>
       </svg>
+      <label>
+        Angle from perihelion · {angle}°
+        <input
+          aria-label="Angle from perihelion"
+          type="range"
+          min="-120"
+          max="120"
+          step="1"
+          value={angle}
+          onChange={(e) => setAngle(Number(e.target.value))}
+        />
+      </label>
       <h2>
-        {bound ? "Bound" : "Unbound"} · e = {e.toFixed(6)} · a = {a?.toFixed(3)}{" "}
-        AU
+        {labels[index]} · {point.radiusAU.toFixed(6)} AU
       </h2>
       <p>
+        e = {point.e.toFixed(6)} ·{" "}
+        {a === null
+          ? "No finite semimajor axis"
+          : "a = " + a.toFixed(3) + " AU"}
+        {index !== 0 && " · Dashed line shows the JPL solution."}
+      </p>
+      {positions.map((p, i) => (
+        <div className="record" key={i}>
+          {labels[i]}
+          <span>{p.radiusAU.toFixed(6)} AU</span>
+        </div>
+      ))}
+      <h2>JPL solution sensitivity</h2>
+      <p>
+        Vary eccentricity and closest approach together by one or three times
+        their reported uncertainties in all four directions. The reciprocal
+        semimajor axis stays negative throughout, so the published orbit remains
+        hyperbolic under these changes.
+      </p>
+      {report.checks.map((c) => (
+        <div className="record" key={c.multiplier}>
+          <strong>{c.multiplier}× uncertainty</strong>
+          <span>e {c.eccentricity.map((n) => n.toFixed(6)).join(" to ")}</span>
+          <span>
+            1/a {c.inverseAxisPerAU.map((n) => n.toFixed(6)).join(" to ")} AU⁻¹
+          </span>
+          <span>
+            Distance {c.radiusAU.map((n) => n.toFixed(6)).join(" to ")} AU
+          </span>
+        </div>
+      ))}
+      <button onClick={download}>Download orbit checks</button>
+      <p>
         Solar two-body approximation in the orbital plane. Rings are spaced by 1
-        AU. An eccentricity above one describes a hyperbola. This geometric test
-        says nothing about composition or engineering.
+        AU. These ranges omit correlations and perturbations. They do not
+        predict position at a particular time or establish composition or
+        engineering.
       </p>
       <a
         href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=1I"

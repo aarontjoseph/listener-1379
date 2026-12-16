@@ -182,6 +182,7 @@ import {
   wiseExample,
   wiseHeader,
   trajectory,
+  orbitChecks,
   pulse,
   timeSeries,
   coincidences,
@@ -322,6 +323,40 @@ test("Afterglow ranks conservative color bounds and rejects ambiguous or incompl
     wiseHeader + "\n" + (example + "\n").repeat(5001),
   ])
     assert.throws(() => screenInfrared(text))
+})
+test("Drifter brackets the archived orbit and keeps the parabolic comparison finite", () => {
+  const ref = orbitChecks(90)
+  assert.equal(ref.nominal.radiusAU.toFixed(6), "0.563296")
+  assert.equal(ref.hypothetical[0].inverseAxisPerAU, 0)
+  assert.equal(trajectory(1, ref.input.qAU).a, null)
+  assert.ok(ref.hypothetical[1].inverseAxisPerAU > 0)
+  assert.deepEqual(
+    ref.checks[1].inverseAxisPerAU.map((n) => n.toFixed(6)),
+    ["-0.786259", "-0.785642"],
+  )
+  assert.ok(
+    [orbitChecks(0).nominal, ...orbitChecks(0).hypothetical].every(
+      (p) => Math.abs(p.radiusAU - ref.input.qAU) < 1e-14,
+    ),
+  )
+  for (let angle = 0; angle <= 120; angle++) {
+    const { nominal, checks } = orbitChecks(angle)
+    const opposite = orbitChecks(-angle).nominal
+    assert.equal(nominal.xAU, opposite.xAU)
+    assert.equal(nominal.yAU, -opposite.yAU)
+    for (const c of checks) {
+      assert.equal(c.corners.length, 4)
+      assert.ok(
+        c.radiusAU[0] < nominal.radiusAU && c.radiusAU[1] > nominal.radiusAU,
+      )
+      assert.ok(c.inverseAxisPerAU[1] < 0)
+      assert.ok(c.eccentricity[0] > 1)
+    }
+    assert.ok(checks[0].radiusAU[0] > checks[1].radiusAU[0])
+    assert.ok(checks[0].radiusAU[1] < checks[1].radiusAU[1])
+  }
+  for (const bad of [121, -121, 1.2, Infinity, NaN])
+    assert.throws(() => orbitChecks(bad))
 })
 test("research lab benchmarks and negative controls", () => {
   assert.equal(wasp.length, 120)
