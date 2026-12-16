@@ -172,9 +172,12 @@ export function connection(db, request = fetch, jwks = keys) {
         ]
         res.setHeader("Set-Cookie", cookies)
         if (
-          !tokens.access_token ||
-          !(tokens.expires_in > 0) ||
-          !tokens.scope?.split(" ").includes("chatgpt.tokens.use.direct")
+          typeof tokens.access_token !== "string" ||
+          !tokens.access_token.trim() ||
+          !Number.isFinite(tokens.expires_in) ||
+          tokens.expires_in < 1 ||
+          typeof tokens.scope !== "string" ||
+          !tokens.scope.split(/\s+/).includes("chatgpt.tokens.use.direct")
         )
           return back("permission")
         const id = nonce(),
@@ -278,7 +281,8 @@ export function connection(db, request = fetch, jwks = keys) {
     res.once("close", () => ctl.abort())
     const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)])
     // Late responses from a previous session must not clear a new cookie.
-    const replaced = () => sessions.get(session) !== active
+    const replaced = () =>
+      sessions.get(session) !== active || active.expires <= Date.now()
     try {
       if (path === "/api/chat/status") {
         if (!active.models) {

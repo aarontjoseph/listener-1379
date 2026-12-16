@@ -1406,6 +1406,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     duringCatalog,
     calls = 0,
     exchanges = 0,
+    tokenOverrides = {},
     denied = false
   const chat = connection(
     new DatabaseSync(":memory:"),
@@ -1433,6 +1434,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
           access_token: "test",
           scope: denied ? "openid" : "chatgpt.tokens.use.direct",
           expires_in: 300,
+          ...tokenOverrides,
         })
       }
       assert.equal(options.headers.Authorization, "Bearer test")
@@ -1604,6 +1606,20 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     /permission/,
   )
   denied = false
+  for (tokenOverrides of [
+    { expires_in: 0.5 },
+    { expires_in: true },
+    { access_token: " " },
+    { scope: [] },
+  ]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    assert.match(
+      await call("/auth/callback?state=" + auth.get("state") + "&code=test"),
+      /permission/,
+    )
+    assert.equal((await call("/api/chat/status")).connected, false)
+  }
+  tokenOverrides = {}
   const callbackPath = () =>
     "/auth/callback?state=" + auth.get("state") + "&code=test"
   for (const action of ["disconnect", "start"]) {
