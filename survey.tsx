@@ -198,6 +198,7 @@ function LifeSearch({ target }: { target: Star }) {
 import { AllocationPanel } from "./AllocationPanel"
 import {
   allocation,
+  budgetUnsaved,
   available,
   dayKey,
   preference,
@@ -626,10 +627,12 @@ export function useSurvey(
       else arm(left)
     }
     window.addEventListener("storage", refreshBudget)
+    window.addEventListener("listener-budget", refreshBudget)
     const timer = setInterval(refreshBudget, 15000)
     return () => {
       clearInterval(timer)
       window.removeEventListener("storage", refreshBudget)
+      window.removeEventListener("listener-budget", refreshBudget)
     }
   }, [credits])
   const capacity = Math.min(
@@ -1126,7 +1129,14 @@ export function Survey({
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
     [loading, wait] = useState(false)
+  const [, refreshSettings] = useState(0)
+  useEffect(() => {
+    const update = () => refreshSettings((n) => n + 1)
+    window.addEventListener("listener-budget", update)
+    return () => window.removeEventListener("listener-budget", update)
+  }, [])
   const unavailable =
+    budgetUnsaved(c.provider) ||
     !!a.queue.length ||
     !c.model ||
     (c.provider === "ChatGPT"

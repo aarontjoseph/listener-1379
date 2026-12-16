@@ -20,7 +20,22 @@ export function allocation({ daily, percent }: Allowance) {
 }
 export const preferenceKey = (provider: string) => "allocation:" + provider
 export const ledgerKey = (provider: string) => "ledger:" + provider
+// A failed reduction must not silently fall back to an older, larger budget.
+const unsaved = new Set<string>()
+export function budgetUnsaved(provider: string) {
+  return unsaved.has(provider)
+}
+export function savePreference(provider: string, next: Allowance) {
+  try {
+    localStorage.setItem(preferenceKey(provider), JSON.stringify(next))
+    unsaved.delete(provider)
+  } catch {
+    unsaved.add(provider)
+  }
+  window.dispatchEvent(new Event("listener-budget"))
+}
 export function preference(provider: string): Allowance {
+  if (unsaved.has(provider)) return { daily: 0, percent: 20 }
   try {
     const saved = JSON.parse(
       localStorage.getItem(preferenceKey(provider)) || "null",
@@ -31,20 +46,31 @@ export function preference(provider: string): Allowance {
   }
   return { daily: 0, percent: 20 }
 }
+function calendarDay(value: string) {
+  if (typeof value !== "string" || !/^\d{4}-\d{1,2}-\d{1,2}$/.test(value))
+    throw Error()
+  const [year, month, date] = value.split("-").map(Number)
+  const stamp = new Date(Date.UTC(year, month - 1, date))
+  if (
+    stamp.getUTCFullYear() !== year ||
+    stamp.getUTCMonth() !== month - 1 ||
+    stamp.getUTCDate() !== date
+  )
+    throw Error()
+  return stamp.getTime()
+}
 export function ledger(provider: string, day = dayKey()) {
   const empty = { day, used: 0, held: 0, invalid: false }
   try {
     const raw = localStorage.getItem(ledgerKey(provider))
     if (raw == null) return empty
     const record = JSON.parse(raw)
-    if (
-      typeof record?.day !== "string" ||
-      !/^\d{4}-\d{1,2}-\d{1,2}$/.test(record.day)
-    )
-      throw Error()
+    const recorded = calendarDay(record?.day)
+    const requested = calendarDay(day)
+    if (recorded > requested) throw Error()
     for (const n of [record.used, record.held])
       if (!Number.isSafeInteger(n) || n < 0) throw Error()
-    return record.day !== day
+    return recorded < requested
       ? empty
       : { ...empty, used: Number(record.used), held: Number(record.held) }
   } catch {

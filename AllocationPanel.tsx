@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import {
   allocation,
+  budgetUnsaved,
+  savePreference,
   dayKey,
   ledger,
   ledgerKey,
@@ -23,8 +25,9 @@ export function AllocationPanel({
   const [, update] = useState(0)
   useEffect(() => {
     const refresh = (e: StorageEvent) => {
-      if (e.key === preferenceKey(provider)) change(preference(provider))
-      if (e.key === ledgerKey(provider)) update((n) => n + 1)
+      if (e.key === null || e.key === preferenceKey(provider))
+        change(preference(provider))
+      if (e.key === null || e.key === ledgerKey(provider)) update((n) => n + 1)
     }
     window.addEventListener("storage", refresh)
     const timer = setInterval(() => update((n) => n + 1), 30000)
@@ -34,22 +37,28 @@ export function AllocationPanel({
     }
   }, [provider])
   function set(next: typeof setting) {
-    localStorage.setItem(preferenceKey(provider), JSON.stringify(next))
+    savePreference(provider, next)
     change(next)
   }
   const { used, held, invalid } = ledger(provider, dayKey()),
-    cap = allocation(setting),
+    cap = budgetUnsaved(provider) ? 0 : allocation(setting),
     left = Math.max(0, cap - used - held)
   if (invalid)
     return (
       <p role="alert">
-        Cannot read today's {provider} usage. AI reviews are paused. Numerical
-        scans remain available.
+        Cannot verify today's {provider} usage. Check the device date and time
+        zone. AI reviews are paused. Numerical scans remain available.
       </p>
     )
   return (
     <fieldset className="allocation" disabled={locked}>
       <legend>Today's {provider} research</legend>
+      {budgetUnsaved(provider) && (
+        <p role="alert">
+          Budget could not be saved. Reviews are paused in this tab. Check
+          browser storage and edit the budget again.
+        </p>
+      )}
       <label>
         Daily token budget
         <input

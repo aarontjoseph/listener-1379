@@ -188,6 +188,39 @@ test(
       },
     )
     await t.test(
+      "a failed budget reduction blocks the previous allowance until a successful edit",
+      async () => {
+        const p = await page(1440, 900)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const daily = p.getByPlaceholder("Enter your total")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await daily.fill("50000")
+        await p.evaluate(() => {
+          const save = Storage.prototype.setItem
+          Storage.prototype.setItem = function (k, v) {
+            if (k === "allocation:ChatGPT" && JSON.parse(v).daily === 10000)
+              throw new DOMException("Full", "QuotaExceededError")
+            return save.call(this, k, v)
+          }
+        })
+        await daily.fill("10000")
+        await p.getByText(/Budget could not be saved/).waitFor()
+        assert.ok(await enable.isDisabled())
+        assert.equal(
+          await p.evaluate(
+            () => JSON.parse(localStorage.getItem("allocation:ChatGPT")).daily,
+          ),
+          50000,
+        )
+        await daily.fill("15000")
+        await enable.click()
+        await p.getByText(/AI · 3,000 tokens/).waitFor()
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "AI defaults off, autonomous scans need separate consent and stop cleanly",
       async () => {
         const p = await page(1440, 900)

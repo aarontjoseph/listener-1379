@@ -1875,17 +1875,32 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   assert.equal(ledger(provider).held, reserve * 2)
   await assert.rejects(send(review), /reserve/)
   assert.equal(calls, 1)
-  assert.equal(ledger(provider, "tomorrow").used, 0)
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  assert.deepEqual(ledger(provider, dayKey(tomorrow)), {
+    day: dayKey(tomorrow),
+    used: 0,
+    held: 0,
+    invalid: false,
+  })
   storage.set(
     preferenceKey(provider),
     JSON.stringify({ daily: 50000, percent: 20 }),
   )
   await send(async () => ({ tokens: 12000 }), { ...approval, limit: 10000 })
   assert.equal(available({ ...approval, limit: 10000 }), 0)
+  const storedDay = (day) => JSON.stringify({ day, used: 44, held: 2 })
+  storage.set("ledger:" + provider, storedDay("2024-02-29"))
+  assert.equal(ledger(provider, "2024-2-29").used, 44)
+  assert.equal(ledger(provider, "2024-2-28").invalid, true)
   for (const bad of [
     "{",
     "null",
     "{}",
+    storedDay("2023-2-29"),
+    storedDay("2026-13-1"),
+    storedDay("2026-1-0"),
+    storedDay(dayKey(tomorrow)),
     JSON.stringify({ day: dayKey(), used: -1, held: 0 }),
   ]) {
     storage.set("ledger:" + provider, bad)
