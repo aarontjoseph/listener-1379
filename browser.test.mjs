@@ -91,6 +91,60 @@ test(
       },
     )
     await t.test(
+      "model lookup failure keeps local sign-out and retry separate from review consent",
+      async () => {
+        const p = await page(1440, 900)
+        let signedIn = true
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({
+            json: signedIn
+              ? {
+                  connected: false,
+                  expiresAt: Date.now() + 120000,
+                  modelError: "Model lookup timed out.",
+                }
+              : { connected: false },
+          }),
+        )
+        await p.route("**/api/chat/disconnect", (r) => {
+          signedIn = false
+          return r.fulfill({ json: {} })
+        })
+        await p.goto(origin + "/?discovery=connected")
+        const failed = p.getByText(/Signed in · Model access unavailable/)
+        await failed.waitFor()
+        await p.getByText(/Model lookup timed out/).waitFor()
+        assert.equal(await p.getByText(/without a local session/).count(), 0)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        assert.ok(await enable.isDisabled())
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(signedIn, false)
+        signedIn = true
+        await p.goto(origin + "/?discovery=connected")
+        await failed.waitFor()
+        await p.unroute("**/api/chat/status")
+        await p.getByText("Retry connection").click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.ok(await enable.isEnabled())
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "50000",
+        )
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "blocked sign-in cookie stops navigation before authorization",
       async () => {
         const p = await page(1440, 900)
@@ -532,6 +586,22 @@ test(
         const send = p.getByText("Send for review", { exact: true })
         await retry.waitFor()
         assert.ok(await send.isDisabled())
+        await p.route(
+          origin + "/api/chat/status",
+          (r) =>
+            r.fulfill({
+              json: {
+                connected: false,
+                expiresAt: Date.now() + 120000,
+                modelError: "No visible models.",
+              },
+            }),
+          { times: 1 },
+        )
+        await retry.click()
+        await p.getByText(/Signed in. No visible models/).waitFor()
+        assert.ok(await send.isDisabled())
+        assert.equal(reviews.length, initial)
         await retry.click()
         await p.getByLabel("Evidence review model").waitFor()
         await p.getByText("Preview review prompt").click()

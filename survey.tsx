@@ -931,6 +931,9 @@ export function useSurvey(
     .filter((s): s is Star => !!s)
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
+    // Sibling probes can both finish between a render and its effect.
+    // Wait for the latest reports before refilling from the target list.
+    if (records !== current.current) return
     if (remainingScans.current === 0) {
       if (!waiting.current.some((t) => t.automatic))
         stopAuto("Scan limit reached")
@@ -1154,6 +1157,8 @@ export function Survey({
     wait(true)
     try {
       const { url, checkCookie } = await api("chat/start", { newAccount })
+      setModels([])
+      a.configure(defaults)
       chatChanges?.postMessage(null)
       if (checkCookie)
         await api("chat/ready", {
@@ -1227,6 +1232,12 @@ export function Survey({
           if (!live) return
           setModels(data.models || [])
           setLabels(data.labels || {})
+          if (data.modelError) {
+            a.stopAI()
+            a.configure({ ...defaults, expiresAt: data.expiresAt })
+            notify(data.modelError)
+            return
+          }
           if (callback === "connected" && !data.connected)
             notify(
               "Returned from sign-in without a local session. Allow cookies and reconnect in this browser.",
@@ -1651,16 +1662,26 @@ export function Survey({
           )}
           {c.provider === "ChatGPT" &&
             loopback &&
-            (models.length ? (
+            (models.length || c.expiresAt ? (
               <>
-                <p className="completeKey">
-                  ChatGPT connected · Local session
+                <p className={models.length ? "completeKey" : undefined}>
+                  {models.length
+                    ? "ChatGPT connected · Local session"
+                    : "Signed in · Model access unavailable · Local session"}
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
                 <button disabled={loading} onClick={disconnect}>
                   Disconnect ChatGPT
                 </button>
+                {!models.length && (
+                  <button
+                    disabled={loading || !!a.queue.length}
+                    onClick={() => connect(true)}
+                  >
+                    Use another account
+                  </button>
+                )}
               </>
             ) : (
               <>

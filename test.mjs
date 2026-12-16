@@ -1659,8 +1659,41 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     return new Response(null, { status: 401 })
   }
   assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  for (const [lookup, reason] of [
+    [() => new Response("PRIVATE", { status: 403 }), /permissions/],
+    [() => new Response("PRIVATE", { status: 503 }), /503/],
+    [() => Response.json({ models: [] }), /No visible models/],
+    [() => new Response("PRIVATE"), /Could not load/],
+    [
+      () => {
+        throw new DOMException("PRIVATE", "TimeoutError")
+      },
+      /timed out/,
+    ],
+  ]) {
+    duringCatalog = lookup
+    const status = await call("/api/chat/status")
+    assert.equal(status.connected, false)
+    assert.ok(status.expiresAt > Date.now())
+    assert.match(status.modelError, reason)
+    assert.doesNotMatch(JSON.stringify(status), /PRIVATE|connectionId/)
+    assert.equal(
+      (
+        await call("/api/chat/review", {
+          model: "model-test",
+          input: "example",
+        })
+      ).notSent,
+      true,
+    )
+  }
   duringCatalog = undefined
   assert.equal((await call("/api/chat/status")).connected, true)
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.match(await call(callbackPath()), /connected/)
+  duringCatalog = () => new Response(null, { status: 401 })
+  assert.match((await call("/api/chat/status")).error, /Session expired/)
+  assert.deepEqual(await call("/api/chat/status"), { connected: false })
   assert.equal(calls, 2)
   await assert.rejects(
     readReview(new Response('data: {"type":"response.failed"}\n').body),

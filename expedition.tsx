@@ -392,6 +392,7 @@ function Review({
   const [retry, retryConnection] = useState(0)
   const [checking, setChecking] = useState(false)
   const [expiresAt, setExpiresAt] = useState<number>()
+  const [modelError, setModelError] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
   const input =
     "host" in result
@@ -400,6 +401,7 @@ function Review({
       : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
         JSON.stringify(result)
   function clearConnection() {
+    setModelError("")
     setConnectionId("")
     setModels([])
     setExpiresAt(undefined)
@@ -424,6 +426,7 @@ function Review({
       .then((status) => {
         if (current) {
           setConnectionId(status.connectionId || "")
+          setModelError(status.modelError || "")
           setExpiresAt(status.expiresAt)
           setModels(status.models || [])
           setLabels(status.labels || {})
@@ -600,10 +603,17 @@ function Review({
           <p>Checking local session…</p>
         ) : (
           <>
-            <p>
-              Connect ChatGPT in AI setup on the star cloud. If you signed in
-              from another tab, check again here.
-            </p>
+            {modelError ? (
+              <p role="alert">
+                Signed in. {modelError} You can disconnect in AI setup on the
+                star cloud.
+              </p>
+            ) : (
+              <p>
+                Connect ChatGPT in AI setup on the star cloud. If you signed in
+                from another tab, check again here.
+              </p>
+            )}
             <button
               disabled={busy}
               onClick={() => {

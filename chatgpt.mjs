@@ -283,12 +283,18 @@ export function connection(db, request = fetch, jwks = keys) {
     // Late responses from a previous session must not clear a new cookie.
     const replaced = () =>
       sessions.get(session) !== active || active.expires <= Date.now()
+    // Authorization and model access are separate. Keep the session
+    // disconnectable without offering a model or a review connection ID.
+    const unavailable = (modelError) =>
+      replaced()
+        ? send({ connected: false })
+        : send({ connected: false, expiresAt: active.expires, modelError })
     try {
       if (path === "/api/chat/status") {
         if (!active.models) {
           const catalog = await request(resource + "/models", {
             headers,
-            signal,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
             redirect: "error",
           })
           if (replaced()) return send({ connected: false })
@@ -296,17 +302,17 @@ export function connection(db, request = fetch, jwks = keys) {
             if (catalog.status === 401) {
               sessions.delete(session)
               res.setHeader("Set-Cookie", stamp("discovery", "", 0))
+              return send(
+                { error: "Session expired. Connect ChatGPT again." },
+                401,
+              )
             }
-            return send(
-              {
-                error:
-                  catalog.status === 401
-                    ? "Session expired. Connect ChatGPT again."
-                    : "Signed in, but ChatGPT couldn't list models (" +
-                      catalog.status +
-                      "). Check plan and workspace access or retry.",
-              },
-              502,
+            return unavailable(
+              catalog.status === 403
+                ? "Check plan and workspace permissions, then retry or switch accounts."
+                : "ChatGPT could not list models (" +
+                    catalog.status +
+                    "). Retry the connection.",
             )
           }
           const models = await catalog.json()
@@ -315,12 +321,8 @@ export function connection(db, request = fetch, jwks = keys) {
           active.models = Object.keys(active.labels)
           if (!active.models.length) {
             delete active.models
-            return send(
-              {
-                error:
-                  "Signed in, but no visible models are available. Check plan access or switch accounts.",
-              },
-              403,
+            return unavailable(
+              "No visible models. Check plan access or switch accounts.",
             )
           }
         }
@@ -386,7 +388,13 @@ export function connection(db, request = fetch, jwks = keys) {
           response.status,
         )
       return send(await readReview(response.body))
-    } catch {
+    } catch (error) {
+      if (path === "/api/chat/status")
+        return unavailable(
+          error?.name === "TimeoutError"
+            ? "Model lookup timed out. Retry the connection."
+            : "Could not load ChatGPT models. Check the network and retry.",
+        )
       return send(
         { error: "ChatGPT connection failed. Check access or reconnect." },
         502,
