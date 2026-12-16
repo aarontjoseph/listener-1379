@@ -57,9 +57,15 @@ export async function work({
     (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440)
   )
     throw Error("Set RUN_MINUTES to 1–1440 or leave it unset.")
-  const deadline =
-    minutes === undefined ? Infinity : performance.now() + minutes * 60000
-  const remainingMs = () => Math.max(0, deadline - performance.now())
+  // Some platforms pause the monotonic clock during system sleep.
+  const duration = minutes === undefined ? Infinity : minutes * 60000
+  const deadline = performance.now() + duration
+  const wallDeadline = Date.now() + duration
+  const remainingMs = () =>
+    Math.max(
+      0,
+      Math.min(deadline - performance.now(), wallDeadline - Date.now()),
+    )
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   if (continuous && !sessionFile)
@@ -68,9 +74,18 @@ export async function work({
     throw Error("Invalid team code.")
   let cookie = ""
   if (sessionFile && existsSync(sessionFile)) {
-    const saved = JSON.parse(readFileSync(sessionFile, "utf8"))
+    let saved
+    try {
+      saved = JSON.parse(readFileSync(sessionFile, "utf8"))
+    } catch {
+      // Node's JSON diagnostics can include fragments of the private session.
+      throw Error(
+        "Cannot read the private worker session. Check WORKER_SESSION.",
+      )
+    }
     if (
-      saved.origin !== target.origin ||
+      saved?.origin !== target.origin ||
+      typeof saved.cookie !== "string" ||
       !/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(saved.cookie)
     )
       throw Error("Worker session belongs to a different origin or is invalid.")
@@ -91,7 +106,19 @@ export async function work({
       await res.body?.cancel().catch(() => {})
       throw new Rejection(action, res.status)
     }
+    if (action.startsWith("data/") || action.startsWith("cadence/"))
+      return res.arrayBuffer()
+    let payload
+    try {
+      payload = await res.json()
+    } catch (error) {
+      if (error instanceof SyntaxError)
+        throw new SyntaxError("Invalid JSON response from the research server.")
+      throw error
+    }
     if (action === "pilot") {
+      if (typeof payload?.player !== "string" || !payload.player.trim())
+        throw Error("Invalid pilot response.")
       const issued = res.headers.get("set-cookie")?.split(";")[0]
       if (issued) {
         if (!/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(issued))
@@ -108,9 +135,7 @@ export async function work({
       }
       if (!cookie) throw Error("No worker session.")
     }
-    if (action.startsWith("data/") || action.startsWith("cadence/"))
-      return res.arrayBuffer()
-    return res.json()
+    return payload
   }
   async function request(action, body, cleanup = false) {
     for (let n = 0; ; n++) {

@@ -1283,6 +1283,76 @@ test("CPU cancellation recovers an unacknowledged lease without stopping another
   await assert.rejects(work({ signal: ctl.signal }), { name: "AbortError" })
   assert.deepEqual(actions, ["pilot", "claim", "state", "stop", lease])
 })
+test("worker rejects unreadable sessions without revealing their contents or contacting the server", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-session-"))
+  const sessionFile = join(dir, "pilot.session")
+  t.after(() => {
+    unlinkSync(sessionFile)
+    rmdirSync(dir)
+  })
+  let calls = 0
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++
+    throw Error("Unexpected request")
+  })
+  for (const text of [
+    "private-test-value",
+    "null",
+    JSON.stringify({
+      origin: "http://127.0.0.1:5190",
+      cookie: ["listener=" + "b".repeat(48)],
+    }),
+  ]) {
+    writeFileSync(sessionFile, text)
+    await assert.rejects(work({ sessionFile }), (error) => {
+      assert.match(error.message, /worker session/i)
+      assert.doesNotMatch(
+        error.message,
+        /private-test-value|listener=|pilot\.session/,
+      )
+      return true
+    })
+    assert.equal(readFileSync(sessionFile, "utf8"), text)
+  }
+  assert.equal(calls, 0)
+})
+test("worker excludes server payload fragments from malformed response errors", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("private-response-value"),
+  )
+  await assert.rejects(work(), {
+    name: "SyntaxError",
+    message: "Invalid JSON response from the research server.",
+  })
+})
+test("worker time limit counts system sleep and ignores a clock rollback", async (t) => {
+  let wall = Date.now(),
+    elapsed = 100,
+    claims = 0
+  t.mock.method(Date, "now", () => wall)
+  t.mock.method(performance, "now", () => elapsed)
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url.endsWith("/pilot"))
+      return Response.json(
+        { player: "Timer" },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    assert.ok(url.endsWith("/claim"))
+    claims++
+    if (claims === 1) wall += 61000
+    else {
+      wall -= 61000
+      elapsed += 61000
+    }
+    return Response.json({ id: null })
+  })
+  for (const expected of [1, 2]) {
+    assert.equal(await work({ minutes: 1, verify: "priority" }), 0)
+    assert.equal(claims, expected)
+  }
+})
 test("CPU time budget drains assigned windows and prevents late priority fallback", async (t) => {
   for (const minutes of [0, -1, 1.1, 1441, NaN])
     await assert.rejects(work({ minutes }), /RUN_MINUTES/)
