@@ -4,6 +4,7 @@ dist/
 
 .playwright-mcp/
 hip.fil
+hip.fil.*.tmp
 *.sqlite*
 *.gz
 *.fits

@@ -554,6 +554,7 @@ import {
 } from "./timing-cluster.mjs"
 import {
   mkdtempSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
   unlinkSync,
@@ -561,6 +562,55 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
+test("recording cache publishes complete bytes once and preserves competing files", async (t) => {
+  const prior = process.env.LISTENER_RECORDING
+  const raw = readFileSync(prior || "hip.fil")
+  const dir = mkdtempSync(join(tmpdir(), "listener-recording-"))
+  const file = join(dir, "hip.fil")
+  process.env.LISTENER_RECORDING = file
+  t.after(() => {
+    if (prior === undefined) delete process.env.LISTENER_RECORDING
+    else process.env.LISTENER_RECORDING = prior
+    for (const name of readdirSync(dir)) unlinkSync(join(dir, name))
+    rmdirSync(dir)
+  })
+  let downloads = 0
+  const warnings = []
+  t.mock.method(console, "warn", (message) => warnings.push(message))
+  t.mock.method(globalThis, "fetch", async () => {
+    downloads++
+    return {
+      ok: true,
+      arrayBuffer: async () =>
+        raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength),
+    }
+  })
+  const [a, b, c, d] = await Promise.all(
+    ["a", "b", "c", "d"].map((s) => import("./power.mjs?cache=" + s)),
+  )
+  const readers = await Promise.all([a.loadRecording(), b.loadRecording()])
+  for (const read of readers) assert.deepEqual(read(2), slice(2))
+  assert.equal(downloads, 2)
+  if (warnings.length) {
+    assert.equal(warnings.length, 2)
+    for (const message of warnings)
+      assert.match(message, /Using verified data in memory/)
+    assert.deepEqual(readdirSync(dir), [])
+    // A filesystem without hard links can still use a pre-seeded recording.
+    writeFileSync(file, raw, { flag: "wx" })
+  }
+  assert.deepEqual(readdirSync(dir), ["hip.fil"])
+  assert.deepEqual((await c.loadRecording())(3), slice(3))
+  assert.equal(downloads, 2)
+  const second = join(dir, "other.fil")
+  process.env.LISTENER_RECORDING = second
+  const pending = d.loadRecording()
+  writeFileSync(second, "preserve this file", { flag: "wx" })
+  await assert.rejects(pending, /Observation hash failed/)
+  assert.equal(readFileSync(second, "utf8"), "preserve this file")
+  assert.deepEqual(readdirSync(dir).sort(), ["hip.fil", "other.fil"])
+})
 
 test("all start positions match direct float32 injection and full interval scans", () => {
   const sample = slice(2)

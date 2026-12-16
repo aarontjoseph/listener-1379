@@ -10,10 +10,12 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/jose ./node_modules/jose
 COPY campaigns.mjs replay.mjs verify-evidence.mjs compute.mjs crosscheck.mjs window-hashes.json power.mjs ./
 COPY timing-cluster.mjs cluster-hashes.json calibration.mjs interval.mjs methods.ts ./
-COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs ./
-RUN mkdir /state && chown node:node /state /app
+COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs listener.mjs ./
+RUN mkdir /state && chown node:node /state
 USER node
 ENV HOST=0.0.0.0 PORT=5190 LISTENER_DB=/state/listener.sqlite
+ENV LISTENER_RECORDING=/state/hip.fil WORKER_SESSION=/state/listener-worker.session
+RUN node listener.mjs --check
 VOLUME /state
 EXPOSE 5190
 CMD ["node","server.mjs"]
