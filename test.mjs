@@ -538,6 +538,8 @@ import { intervals } from "./interval.mjs"
 import { timing, plantedBright } from "./calibration.mjs"
 import {
   assignments,
+  clusterStatus,
+  recover,
   runShard,
   merge,
   pulseVersion,
@@ -610,6 +612,7 @@ test("distributed pulse checks restore cross-machine coincidences and reject alt
     .digest("hex")
   writeFileSync(files[0], JSON.stringify(part))
   assert.throws(() => merge(dir, 3, pulseVersion), /published reference/)
+  assert.deepEqual(clusterStatus(dir, 3, pulseVersion).invalid, [2])
 })
 test("cluster partitions every window once and rejects missing, misplaced and changed outputs", async (t) => {
   for (const size of [1, 3, 8, 256]) {
@@ -655,6 +658,45 @@ test("cluster partitions every window once and rejects missing, misplaced and ch
     .digest("hex")
   writeFileSync(files[0], JSON.stringify(part))
   assert.throws(() => merge(dir, 3), /published reference/)
+  assert.deepEqual(clusterStatus(dir, 3).invalid, [3])
+})
+test("cluster recovery reuses verified ranks and preserves missing and malformed inputs", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-recover-"))
+  const out = join(dir, "repaired")
+  const original = await runShard(dir, 1, 3, pulseVersion)
+  const bad = join(dir, pulseVersion + "-2-of-3.json")
+  const outputs = [1, 2, 3].map((rank) =>
+    join(out, pulseVersion + "-" + rank + "-of-3.json"),
+  )
+  t.after(() => {
+    for (const file of [...outputs, original.file, bad]) unlinkSync(file)
+    rmdirSync(out)
+    rmdirSync(dir)
+  })
+  const payload = JSON.parse(readFileSync(original.file, "utf8"))
+  payload.notes = "private metadata"
+  writeFileSync(original.file, JSON.stringify(payload))
+  writeFileSync(bad, "{")
+  const status = clusterStatus(dir, 3, pulseVersion)
+  assert.deepEqual(status, {
+    version: pulseVersion,
+    size: 3,
+    verifiedWindows: 86,
+    remainingWindows: 170,
+    missing: [3],
+    invalid: [2],
+  })
+  await assert.rejects(recover(dir, 3, out), /No verified shards/)
+  const recovered = await recover(dir, 3, out, pulseVersion)
+  assert.equal(recovered.recomputedWindows, 170)
+  assert.equal(recovered.mergedWindows, 256)
+  assert.equal(recovered.sha256, merge(out, 3, pulseVersion).sha256)
+  assert.equal(clusterStatus(out, 3, pulseVersion).remainingWindows, 0)
+  assert.doesNotMatch(readFileSync(outputs[0], "utf8"), /private metadata/)
+  assert.equal(readFileSync(bad, "utf8"), "{")
+  assert.equal(readFileSync(original.file, "utf8"), JSON.stringify(payload))
+  assert.deepEqual(clusterStatus(dir, 3, pulseVersion), status)
+  await assert.rejects(recover(dir, 3, out, pulseVersion), /EEXIST/)
 })
 test("interval screen enforces exact thresholds, earliest ties and last sample", () => {
   const data = new Float32Array(width * rows).fill(1)

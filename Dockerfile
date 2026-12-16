@@ -9,7 +9,7 @@ WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/jose ./node_modules/jose
 COPY campaigns.mjs replay.mjs verify-evidence.mjs compute.mjs crosscheck.mjs window-hashes.json power.mjs ./
-COPY timing-cluster.mjs calibration.mjs interval.mjs methods.ts ./
+COPY timing-cluster.mjs cluster-hashes.json calibration.mjs interval.mjs methods.ts ./
 COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs ./
 RUN mkdir /state && chown node:node /state /app
 USER node

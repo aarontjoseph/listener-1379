@@ -75,6 +75,18 @@ Collect the four `onset-1-*-of-4.json` files in one directory named `results`, t
 
 This is an unscored, offline calibration exercise for a trusted research group. It needs no pilot sessions, AI accounts or keys. It neither provisions machines nor sends results to the public network. Use the volunteer worker below for credited radio analysis.
 
+### Recover interrupted cluster runs
+
+Check the collected files without downloading telescope data. The status report lists missing and invalid machine numbers and counts the windows in verified files. Each window must match the published calculation even when a machine has recomputed its own file checksum.
+
+```sh
+node timing-cluster.mjs status 4 results
+node timing-cluster.mjs recover 4 results repaired
+node timing-cluster.mjs merge 4 repaired
+```
+
+Recovery requires at least one valid machine file and a new destination directory. It copies verified measurements, recomputes only the missing or invalid machine assignments locally and checks the complete experiment digest. It leaves the original files untouched. Place the verified recording in the working directory first for offline recovery. Use `pulse-status`, `pulse-recover` and `pulse-merge` for Lighthouse, with the original machine count. Matching hashes show reproducibility and cannot establish who performed the work.
+
 ## Distribute Lighthouse pulse checks
 
 Use the portable ZIP or the source checkout with Node 24. In a private writable folder run the following commands, assigning the first two to different machines if available. Each machine needs the same verified HIP 35136 recording. The first run downloads about 72 MB if the file is absent.
