@@ -1828,7 +1828,7 @@ test("drift diagnostic handles clean, ambiguous and missing repeat tracks", () =
   assert.equal(first().residuals, null)
 })
 test("dotted paths appear only for the active target", async (t) => {
-  const { drawNetwork, paths, arcPose } = await import("./routes.ts")
+  const { drawNetwork, paths, arcPose, launch } = await import("./routes.ts")
   assert.equal(arcPose(200, 80, 0).x, 0)
   assert.equal(arcPose(200, 80, 0.5).y, 40)
   assert.equal(arcPose(200, 80, 1).y, 0)
@@ -1841,6 +1841,7 @@ test("dotted paths appear only for the active target", async (t) => {
     Object.assign(paths, { done: [], queued: [] })
     paths.flights.clear()
   })
+  const bends = []
   let dashes = 0,
     arcs = 0,
     clears = 0
@@ -1854,6 +1855,7 @@ test("dotted paths appear only for the active target", async (t) => {
         assert.equal(x, end / 2)
         assert.notEqual(y, 0)
         assert.equal(h, 0)
+        bends.push(y)
         arcs++
       },
       clearRect: () => clears++,
@@ -1881,19 +1883,29 @@ test("dotted paths appear only for the active target", async (t) => {
   draw()
   assert.equal(dashes, 0)
   const ship = { started: 0, paint: "#ffffff", engine: "#ffaa00" }
-  paths.flights.set("c", ship)
-  paths.flights.set("b", ship)
+  const first = launch("c", ship)
+  const other = launch("b", ship)
   draw()
   assert.equal(dashes, 2)
-  paths.flights.delete("b")
+  other()
   draw()
   assert.equal(dashes, 3)
-  paths.flights.clear()
+  const second = launch("c", ship),
+    third = launch("c", ship)
+  draw()
+  const lanes = bends.slice(-3)
+  assert.equal(new Set(lanes).size, 3)
+  first()
+  draw()
+  assert.deepEqual(bends.slice(-2), lanes.slice(1))
+  second()
+  third()
+  assert.equal(paths.flights.size, 0)
   paths.done.push("c")
   draw()
-  assert.equal(dashes, 3)
-  assert.equal(clears, 4)
-  assert.equal(arcs, 3)
+  assert.equal(dashes, 8)
+  assert.equal(clears, 6)
+  assert.equal(arcs, 8)
 })
 test("campaign ranks separate first passes from checks and share tied places", async () => {
   const { rankContributions } = await import("./standings.ts")

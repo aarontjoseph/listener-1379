@@ -9,12 +9,13 @@ import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
 import planets from "./planets.json"
-import { paths } from "./routes"
+import { launch, paths } from "./routes"
 import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const usesRadio = (mode: AutoMode) =>
@@ -357,7 +358,7 @@ export function useSurvey(
   )
   const current = useRef(records)
   const [queue, list] = useState<Star[]>([]),
-    waiting = useRef<Star[]>([])
+    waiting = useRef<ScanTask[]>([])
   const [reviewing, busy] = useState(false)
   const [batchStatus, showBatch] = useState("")
   const savedBatch = useRef<AbortController | null>(null)
@@ -377,7 +378,6 @@ export function useSurvey(
   )
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
-  const autoTasks = useRef(new Map<Star, AutoMode>())
   const [scanLimit, setScanLimit] = useState(0)
   const [minutes, setMinutes] = useState(0)
   const [endTime, setEndTime] = useState(0)
@@ -388,7 +388,6 @@ export function useSurvey(
   const [includeEstimates, setIncludeEstimates] = useState(false)
   // Reserve capacity on dispatch, before several probes can finish together.
   const remainingScans = useRef(Infinity)
-  const manualChecks = useRef(new Set<Star>())
   const autoConsent = useRef(false)
   const [reviewLimit, setReviewLimit] = useState(0)
   const autoReviews = useRef<{
@@ -446,15 +445,23 @@ export function useSurvey(
     if (r.windowId !== undefined && last?.windowId !== undefined) {
       const { previous = [], ...latest } = last
       // Updating a window with its AI review replaces only that entry.
+      if (
+        last.windowId !== r.windowId &&
+        previous.some((old) => old.windowId === r.windowId)
+      ) {
+        const { previous: _, ...review } = r
+        persist(s, {
+          ...latest,
+          previous: previous.map((old) =>
+            old.windowId === r.windowId ? review : old,
+          ),
+        })
+        return
+      }
       r = {
         ...r,
         previous:
-          last.windowId === r.windowId
-            ? previous
-            : [
-                latest,
-                ...previous.filter((old) => old.windowId !== r.windowId),
-              ],
+          last.windowId === r.windowId ? previous : [latest, ...previous],
       }
     }
     persist(s, r)
@@ -645,7 +652,7 @@ export function useSurvey(
       Math.min(capacity, Number(localStorage.getItem("probes")) || capacity),
     ),
   )
-  const running = useRef(new Set<Star>())
+  const running = useRef(new Set<ScanTask>())
   const reviewChain = useRef(Promise.resolve())
   const joining = useRef<Promise<unknown> | null>(null)
   function dispatch() {
@@ -658,18 +665,18 @@ export function useSurvey(
     sync()
   }
   function sync() {
-    list([...waiting.current])
-    paths.queued = waiting.current.map((s) => s.hostname)
+    list(waiting.current.map((t) => t.target))
+    paths.queued = waiting.current.map((t) => t.target.hostname)
   }
-  async function run(s: Star) {
+  async function run(task: ScanTask) {
+    const { target: s, automatic, verify } = task
     const approval = budget.current
-    const automatic = autoTasks.current.has(s)
     const ship: Ship =
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
       factory
     const probe = hulls[ship.id] + " / " + ship.name
     const started = performance.now()
-    paths.flights.set(s.hostname, {
+    const land = launch(s.hostname, {
       started,
       paint: ship.paint,
       engine: ship.light,
@@ -686,8 +693,6 @@ export function useSurvey(
           await joining.current
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
-        const verify =
-          autoTasks.current.get(s) === "Verify" || manualChecks.current.has(s)
         const { id, expires } = await api("claim", {
           host: s.hostname,
           campaign: automatic && campaign ? campaign : undefined,
@@ -842,18 +847,16 @@ export function useSurvey(
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     } finally {
-      autoTasks.current.delete(s)
-      manualChecks.current.delete(s)
-      waiting.current = waiting.current.filter((t) => t !== s)
-      paths.flights.delete(s.hostname)
-      running.current.delete(s)
+      waiting.current = waiting.current.filter((t) => t !== task)
+      land()
+      running.current.delete(task)
       dispatch()
     }
   }
   function add(targets: Star[], verify = false) {
     warn("")
     for (const t of targets) {
-      if (waiting.current.includes(t)) continue
+      if (waiting.current.some((q) => q.target === t)) continue
       if (radio(t)) {
         if (!network.ready || network.offline) {
           warn("Waiting for radio assignments. Try again once connected.")
@@ -861,7 +864,6 @@ export function useSurvey(
         }
         if (verify) {
           if (!coverage.get(t.hostname)?.eligible) continue
-          manualChecks.current.add(t)
         } else if (!openHosts.has(t.hostname)) continue
       }
       if (
@@ -871,7 +873,7 @@ export function useSurvey(
         (!budget.current || current.current[t.hostname].ai)
       )
         continue
-      waiting.current.push(t)
+      waiting.current.push({ target: t, verify })
     }
     dispatch()
   }
@@ -890,14 +892,15 @@ export function useSurvey(
     const row = coverage.get(star.hostname)!
     return row.windows - row.free
   }
-  const radioChoices = stars
-    .filter((t) => openHosts.has(t.hostname) && !queue.includes(t))
+  const radioPool = stars
+    .filter((t) => openHosts.has(t.hostname))
     .sort(
       (a, b) =>
         assigned(a) - assigned(b) ||
         Number(!!records[a.hostname]) - Number(!!records[b.hostname]) ||
         a.sy_dist - b.sy_dist,
     )
+  const radioChoices = radioPool.filter((t) => !queue.includes(t))
   useEffect(() => {
     paths.coverage = network.ready && !network.offline ? coverage : new Map()
     paths.revision++
@@ -929,7 +932,8 @@ export function useSurvey(
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
     if (remainingScans.current === 0) {
-      if (!autoTasks.current.size) stopAuto("Scan limit reached")
+      if (!waiting.current.some((t) => t.automatic))
+        stopAuto("Scan limit reached")
       return
     }
     const room = Math.min(
@@ -937,37 +941,41 @@ export function useSurvey(
       remainingScans.current,
     )
     if (room < 1) return
-    const pool =
-      auto === "Matches"
-        ? matchTargets
-        : auto === "TESS"
-          ? tessTargets
-          : auto === "Planets"
-            ? suggestions.filter((t) => !radio(t))
-            : auto === "Verify"
-              ? verifyChoices
-              : auto === "Priority"
-                ? [...new Set([...verifyChoices, ...radioChoices])]
-                : radioChoices
-    const next = pool
-      .filter(
-        (t) =>
-          (!usesRadio(auto) || campaignHosts.has(t.hostname)) &&
-          !waiting.current.includes(t),
-      )
-      .slice(0, room)
+    const next: ScanTask[] = []
+    // Prefer different hosts within each tier, then fill idle probes with
+    // distinct windows. The server grants the actual window leases.
+    function fill(pool: Star[], verify = false) {
+      for (let round = 0; round < slots && next.length < room; round++) {
+        for (const target of pool) {
+          if (next.length >= room) return
+          const radioTarget = radio(target)
+          if (radioTarget && !campaignHosts.has(target.hostname)) continue
+          const row = coverage.get(target.hostname)
+          const available = radioTarget
+            ? verify
+              ? row?.eligible
+              : row?.free
+            : 1
+          const reserved = [...waiting.current, ...next].filter(
+            (q) => q.target === target && q.verify === verify,
+          ).length
+          if (reserved !== round || reserved >= (available ?? 0)) continue
+          next.push({ target, automatic: auto!, verify })
+        }
+        if (!usesRadio(auto!)) break
+      }
+    }
+    if (auto === "Verify" || auto === "Priority") fill(verifyChoices, true)
+    if (auto === "Radio" || auto === "Priority") fill(radioPool)
+    if (auto === "Matches") fill(matchTargets)
+    if (auto === "TESS") fill(tessTargets)
+    if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
     if (!next.length) {
       if (!waiting.current.length) stopAuto("No available targets left")
       return
     }
-    for (const target of next) {
-      remainingScans.current--
-      autoTasks.current.set(
-        target,
-        auto === "Priority" && verifyChoices.includes(target) ? "Verify" : auto,
-      )
-      waiting.current.push(target)
-    }
+    remainingScans.current -= next.length
+    waiting.current.push(...next)
     dispatch()
   }, [
     auto,
@@ -1087,8 +1095,6 @@ export function useSurvey(
     stopAI,
     clear: () => {
       if (activeAuto.current) stopAuto()
-      for (const t of manualChecks.current)
-        if (!running.current.has(t)) manualChecks.current.delete(t)
       waiting.current = waiting.current.filter((t) => running.current.has(t))
       sync()
       stopAI()
@@ -1541,7 +1547,14 @@ export function Survey({
               time.
             </p>
           )}
-          <p>{a.queue.map((t) => name(t)).join(" · ") || "Finding targets…"}</p>
+          <p>
+            {[...new Set(a.queue)]
+              .map((t) => {
+                const n = a.queue.filter((q) => q === t).length
+                return name(t) + (n > 1 ? " × " + n : "")
+              })
+              .join(" · ") || "Finding targets…"}
+          </p>
         </div>
       )}
       {!a.auto && a.queue.length > 0 && (

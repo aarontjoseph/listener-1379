@@ -1,11 +1,21 @@
 import type { Coverage } from "./standings"
+type Flight = { started: number; paint: string; engine: string; lane: number }
+export function launch(host: string, ship: Omit<Flight, "lane">) {
+  const group = paths.flights.get(host) ?? []
+  let lane = 0
+  while (group.some((f) => f.lane === lane)) lane++
+  const flight = { ...ship, lane }
+  paths.flights.set(host, [...group, flight])
+  return () => {
+    const remaining = paths.flights.get(host)?.filter((f) => f !== flight)
+    if (remaining?.length) paths.flights.set(host, remaining)
+    else paths.flights.delete(host)
+  }
+}
 export const paths = {
   coverage: new Map<string, Coverage>(),
   revision: 0,
-  flights: new Map<
-    string,
-    { started: number; paint: string; engine: string }
-  >(),
+  flights: new Map<string, Flight[]>(),
   done: [] as string[],
   top: [] as string[],
   queued: [] as string[],
@@ -82,57 +92,60 @@ export function drawNetwork(
   }
   g.restore()
   for (let i = 0; i < hosts.length; i++) {
-    const flight = paths.flights.get(hosts[i])
-    if (!flight) continue
+    const group = paths.flights.get(hosts[i])
+    if (!group) continue
     const dx = coords[3 * i] - x,
       dy = coords[3 * i + 1] - y,
       length = Math.hypot(dx, dy)
     if (length < 0.5) continue
-    const bend =
-      (i % 2 === 0 ? -1 : 1) *
-      Math.min(length * (0.36 + 0.045 * (i % 4)), Math.min(w, h) * 0.32)
-    g.save()
-    g.translate(x, y)
-    g.rotate(Math.atan2(dy, dx))
-    g.beginPath()
-    g.setLineDash([1.5, 5])
-    g.lineCap = "round"
-    g.strokeStyle = "#ffc470"
-    g.lineWidth = 2
-    g.moveTo(0, 0)
-    g.quadraticCurveTo(length / 2, bend, length, 0)
-    g.stroke()
-    {
-      const t = Math.max(0, Math.min(1, (time - flight.started) / 1150))
-      const progress = t * (0.55 + 0.45 * t)
-      const pose = arcPose(length, bend, progress)
-      g.setLineDash([])
-      g.fillStyle = flight.engine
-      for (let j = 1; j <= 15; j++) {
-        const u = progress - (j * 3 + 6) / length
-        if (u < 0) break
-        const dot = arcPose(length, bend, u)
-        g.globalAlpha = 0.65 * (1 - j / 16)
+    for (const flight of group) {
+      const bend =
+        [1, -1, 0.4][flight.lane] *
+        (i % 2 === 0 ? -1 : 1) *
+        Math.min(length * (0.36 + 0.045 * (i % 4)), Math.min(w, h) * 0.32)
+      g.save()
+      g.translate(x, y)
+      g.rotate(Math.atan2(dy, dx))
+      g.beginPath()
+      g.setLineDash([1.5, 5])
+      g.lineCap = "round"
+      g.strokeStyle = "#ffc470"
+      g.lineWidth = 2
+      g.moveTo(0, 0)
+      g.quadraticCurveTo(length / 2, bend, length, 0)
+      g.stroke()
+      {
+        const t = Math.max(0, Math.min(1, (time - flight.started) / 1150))
+        const progress = t * (0.55 + 0.45 * t)
+        const pose = arcPose(length, bend, progress)
+        g.setLineDash([])
+        g.fillStyle = flight.engine
+        for (let j = 1; j <= 15; j++) {
+          const u = progress - (j * 3 + 6) / length
+          if (u < 0) break
+          const dot = arcPose(length, bend, u)
+          g.globalAlpha = 0.65 * (1 - j / 16)
+          g.beginPath()
+          g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)
+          g.fill()
+        }
+        g.globalAlpha = 1
+        g.translate(pose.x, pose.y)
+        g.rotate(pose.heading)
+        g.shadowColor = flight.engine
+        g.shadowBlur = 8
+        g.fillStyle = flight.engine
+        g.fillRect(-17, -1.2, 12, 2.4)
+        g.fillStyle = flight.paint
         g.beginPath()
-        g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)
+        g.moveTo(9, 0)
+        g.lineTo(-7, 6)
+        g.lineTo(-4, 0)
+        g.lineTo(-7, -6)
         g.fill()
       }
-      g.globalAlpha = 1
-      g.translate(pose.x, pose.y)
-      g.rotate(pose.heading)
-      g.shadowColor = flight.engine
-      g.shadowBlur = 8
-      g.fillStyle = flight.engine
-      g.fillRect(-17, -1.2, 12, 2.4)
-      g.fillStyle = flight.paint
-      g.beginPath()
-      g.moveTo(9, 0)
-      g.lineTo(-7, 6)
-      g.lineTo(-4, 0)
-      g.lineTo(-7, -6)
-      g.fill()
+      g.restore()
     }
-    g.restore()
   }
   const light = g.createRadialGradient(x, y, 0, x, y, 35)
   light.addColorStop(0, "#ffffed")

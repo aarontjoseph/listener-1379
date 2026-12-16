@@ -9,7 +9,7 @@ import { wiseExample } from "./methods.ts"
 
 test(
   "isolated desktop and mobile research flows",
-  { timeout: 120000 },
+  { timeout: 160000 },
   async (t) => {
     assert.ok(
       existsSync("hip.fil") && existsSync("dist/index.html"),
@@ -1322,6 +1322,54 @@ test(
         assert.equal(
           await p.getByLabel("Include enabled AI reviews").count(),
           0,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
+      "three probes hold distinct simultaneous windows on HIP 35136",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let release
+        const gate = new Promise((resolve) => {
+          release = resolve
+        })
+        const ids = []
+        await p.route(origin + "/api/submit", async (route) => {
+          ids.push(route.request().postDataJSON().id)
+          await gate
+          await route.continue()
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await p.getByLabel("Scan limit").selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        try {
+          await p.getByText(/HIP 35136 × 3/).waitFor()
+          const until = Date.now() + 12000
+          while (ids.length < 3 && Date.now() < until)
+            await new Promise((r) => setTimeout(r, 50))
+          assert.equal(new Set(ids).size, 3)
+          assert.ok(ids.every((id) => id >= 0 && id < 256))
+          const { active } = await (await fetch(origin + "/api/state")).json()
+          assert.deepEqual(new Set(active.map((row) => row.id)), new Set(ids))
+          assert.equal(new Set(active.map((row) => row.player)).size, 1)
+        } finally {
+          release()
+        }
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        const report = await p.evaluate(
+          () => JSON.parse(localStorage.getItem("survey1"))["HIP 35136"],
+        )
+        assert.equal(report.previous.length, 2)
+        assert.deepEqual(
+          new Set([report, ...report.previous].map((r) => r.windowId)),
+          new Set(ids),
         )
         await p.close()
       },
