@@ -160,6 +160,29 @@ export async function work({
           probe,
         })
       } catch (error) {
+        if (signal?.aborted) {
+          // The server may have committed before cancellation hid the reply.
+          // A fresh probe tag identifies this task among the pilot's slots.
+          try {
+            const state = await request("state", undefined, true)
+            const found = state.active.filter(mine)
+            if (
+              state.player === pilot.player &&
+              found.length === 1 &&
+              contains(range, found[0].id) &&
+              Number.isSafeInteger(found[0].expires)
+            ) {
+              await request(
+                "stop",
+                { id: found[0].id, probe, expires: found[0].expires },
+                true,
+              )
+            }
+          } catch {
+            // Unreachable servers still expire abandoned leases.
+          }
+          throw error
+        }
         const matches = (await reconcile(error)).active.filter(mine)
         if (matches.length !== 1) throw error
         return matches[0]
@@ -168,6 +191,7 @@ export async function work({
     let lease = await claim(verify !== false)
     if (lease.id === null && verify === "priority") lease = await claim(false)
     const { id } = lease
+    const reservation = { id, probe, expires: lease.expires }
     if (id === null) return false
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
@@ -185,7 +209,7 @@ export async function work({
       const matches = (row) => mine(row) && row.id === id
       for (let n = 0; n < 2; n++) {
         try {
-          receipt = await request("submit", { id, result })
+          receipt = await request("submit", { ...reservation, result })
           break
         } catch (error) {
           const state = await reconcile(error)
@@ -210,7 +234,7 @@ export async function work({
         hits: result.hits,
       })
     } catch (error) {
-      await request("stop", { id }, true).catch(() => {})
+      await request("stop", reservation, true).catch(() => {})
       throw error
     }
     return true

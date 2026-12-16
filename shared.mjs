@@ -167,11 +167,16 @@ function applyWork(data, pilot, action, body, refs) {
   const player = pilot.name
   const mine = (r) => r.player === player
   let { id, probe, host } = body
+  // Older clients have no expiry. New clients echo the lease they received
+  // so a delayed write cannot consume another probe's replacement lease.
+  const matches = (r) =>
+    body.expires === undefined ||
+    (r.expires === body.expires && r.probe === probe && r.id === id)
   let result = {}
   if (action === "stop") {
     check(id === undefined || Number.isInteger(id), "Invalid window.")
     data.active = active.filter(
-      (r) => !mine(r) || (id !== undefined && id !== r.id),
+      (r) => !mine(r) || (id !== undefined && id !== r.id) || !matches(r),
     )
   } else if (action === "claim") {
     check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid probe.")
@@ -224,12 +229,13 @@ function applyWork(data, pilot, action, body, refs) {
         !c || (!c.mine && c.hits && c.count < 4),
         "Window already assigned or complete.",
       )
-      active.push({ id, player, probe, expires: Date.now() + 120000 })
-      result = { player, id }
+      const expires = Date.now() + 120000
+      active.push({ id, player, probe, expires })
+      result = { player, id, expires }
     }
   } else if (action === "submit") {
     const lease = active.find((r) => mine(r) && r.id === id)
-    check(lease, "Reservation expired.")
+    check(lease && matches(lease), "Reservation expired or replaced.")
     const value = refs[id].measurement
     check(isDeepStrictEqual(body.result, value), "Measurement mismatch.")
     const points = runs.some((r) => r.id === id) ? 25 : 10

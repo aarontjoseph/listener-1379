@@ -826,14 +826,16 @@ export function Expedition({
     }
   }
   async function launch(id: number) {
-    const resumed = mine?.id === id
-    if (!resumed) await api("claim", { id, probe })
+    const reservation =
+      mine?.id === id
+        ? { id, probe: mine.probe, expires: mine.expires }
+        : { id, probe, expires: (await api("claim", { id, probe })).expires }
     try {
       await refresh()
       if (id >= count) {
         const scans = await pointings(id),
           result = compare(scans, id)
-        const response = await api("submit", { id, result })
+        const response = await api("submit", { ...reservation, result })
         display({ id, result, scans })
         nav("Cadence")
         say("Measurement validated · +" + response.points + " points")
@@ -842,12 +844,12 @@ export function Expedition({
       const data = await samples(id)
       const result = analyze(data, id)
       await new Promise((resolve) => setTimeout(resolve, 1250))
-      const response = await api("submit", { id, result })
+      const response = await api("submit", { ...reservation, result })
       view({ id, result, data })
       nav("Evidence")
       say("Measurement validated  ·  +" + response.points + " points")
     } catch (e) {
-      await api("stop", { id })
+      await api("stop", reservation)
       throw e
     }
   }
@@ -1110,7 +1112,13 @@ export function Expedition({
                         </button>
                         <button
                           onClick={() =>
-                            perform(() => api("stop", { id: mine.id }))
+                            perform(() =>
+                              api("stop", {
+                                id: mine.id,
+                                expires: mine.expires,
+                                probe: mine.probe,
+                              }),
+                            )
                           }
                         >
                           Release window

@@ -341,7 +341,17 @@ export const server = createServer(async (req, res) => {
       return send({})
     }
     if (path === "/api/stop") {
-      if (body.id === undefined)
+      if (body.expires !== undefined) {
+        check(
+          Number.isSafeInteger(body.expires) &&
+            Number.isInteger(body.id) &&
+            typeof body.probe === "string",
+          "Invalid reservation.",
+        )
+        sql(
+          "DELETE FROM leases WHERE player=? AND id=? AND expires=? AND probe=?",
+        ).run(player, body.id, body.expires, body.probe)
+      } else if (body.id === undefined)
         sql("DELETE FROM leases WHERE player=?").run(player)
       else
         sql("DELETE FROM leases WHERE player=? AND id=?").run(player, body.id)
@@ -450,7 +460,7 @@ export const server = createServer(async (req, res) => {
         db.exec("ROLLBACK")
         throw e
       }
-      return send({ player, id })
+      return send({ player, id, expires: now + 120000 })
     }
     if (path === "/api/submit") {
       // Finish I/O before checking the live lease and committing synchronously.
@@ -460,8 +470,11 @@ export const server = createServer(async (req, res) => {
         player,
       )
       check(
-        lease && lease.expires > Date.now(),
-        "Reservation expired. Please try again.",
+        lease &&
+          lease.expires > Date.now() &&
+          (body.expires === undefined ||
+            (lease.expires === body.expires && lease.probe === probe)),
+        "Reservation expired or replaced. Please try again.",
       )
       const result = reference(id,slice)
       check(

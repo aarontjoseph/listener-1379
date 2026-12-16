@@ -113,6 +113,10 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 - TARGET_STAR restricts work to one exact radio hostname. Otherwise first passes favor stars with fewer distinct windows already measured or reserved. In an empty campaign, the first 17 sequential unrestricted assignments cover all 17 hosts. VERIFY=1 requests only other pilots' flagged windows. VERIFY=priority tries a repeat first and falls back to a new window when no eligible checks remain. VERIFY=0 is the default and requests first passes only. Repeat scheduling favors windows with fewer submissions and pending checks, then older flags. Never use additional identities to verify your own work.
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
 
+If cancellation interrupts a claim, the CPU worker checks for a matching reservation under its pilot and unique probe tag. It attempts to release only that reservation. The status check and release each have a five-second timeout. A claim that commits after the check or during an outage can remain busy until the two-minute lease expires.
+
+Updated clients echo the claim's expiry and probe name when submitting or releasing a window. An updated server ignores a stale release and rejects a stale submission if either field differs from the current reservation. These fields supplement the pilot session. Older clients that omit the expiry retain the previous pilot-and-window behavior.
+
 ## Lighthouse · Simultaneous pulse checks
 
 In **Research lab → Lighthouse**, select **209–212** and scan the four windows. Sample 75 crosses the threshold in all four. Inspect each frequency window and download the numerical results. You can also choose a different starting window and compare up to 16 consecutive windows. Each run stays local and unscored. See [the detector and its limits](METHODS.md#lighthouse).

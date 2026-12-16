@@ -674,7 +674,7 @@ export function useSurvey(
         if (automatic && (checkTime() || !activeAuto.current)) return
         const verify =
           autoTasks.current.get(s) === "Verify" || manualChecks.current.has(s)
-        const { id } = await api("claim", {
+        const { id, expires } = await api("claim", {
           host: s.hostname,
           campaign: automatic && campaign ? campaign : undefined,
           probe,
@@ -701,6 +701,8 @@ export function useSurvey(
           radioMeasurement = measurement
           const { points } = await api("submit", {
             id,
+            expires,
+            probe,
             result: measurement.result,
           })
           if ("thirds" in measurement) {
@@ -733,7 +735,7 @@ export function useSurvey(
           if (!(await network.refresh()) && automatic)
             stopAuto("Paused until the network reconnects")
         } catch (e) {
-          await api("stop", { id })
+          await api("stop", { id, expires, probe })
           throw e
         }
       } else if (hasLightCurve(s.hostname)) {

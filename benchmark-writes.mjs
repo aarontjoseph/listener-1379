@@ -97,11 +97,14 @@ async function benchmark(label, instances, windows, concurrency) {
     assert.equal(new Set(leases.map((l) => l.id)).size, group.length)
     await Promise.all(
       group.map(async (i, j) => {
-        const { player, id } = leases[j]
+        const { player, id, expires } = leases[j]
         assert.equal(player, pilots[i].name)
         assert.ok(Number.isInteger(id))
+        assert.ok(Number.isSafeInteger(expires))
         const receipt = await send(i, "submit", {
           id,
+          expires,
+          probe: "Bench",
           result: refs[id].measurement,
         })
         assert.equal(receipt.points, 10)

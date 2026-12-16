@@ -5,8 +5,8 @@ const fields = new Map([
   ["team", ["team"]],
   ["account", ["name", "password", "register"]],
   ["claim", ["id", "probe", "host", "next", "verify", "campaign"]],
-  ["stop", ["id"]],
-  ["submit", ["id", "result"]],
+  ["stop", ["id", "expires", "probe"]],
+  ["submit", ["id", "result", "expires", "probe"]],
   ["review", ["id", "model", "provider", "followup"]],
 ])
 const measurements = [

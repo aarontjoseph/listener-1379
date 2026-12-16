@@ -202,6 +202,22 @@ export async function respond(client, req, action, references, ip) {
     }
     if (action === "stop") {
       check(id === undefined || Number.isInteger(id), "Invalid window.")
+      if (body.expires !== undefined) {
+        check(
+          Number.isSafeInteger(body.expires) &&
+            Number.isInteger(id) &&
+            typeof probe === "string",
+          "Invalid reservation.",
+        )
+        await query(
+          "DELETE FROM listener.reservations WHERE player=$1 AND id=$2 AND expires=$3 AND probe=$4",
+          player,
+          id,
+          body.expires,
+          probe,
+        )
+        return send({})
+      }
       await query(
         "DELETE FROM listener.reservations WHERE player=$1 AND ($2::int IS NULL OR id=$2)",
         player,
@@ -324,7 +340,7 @@ export async function respond(client, req, action, references, ip) {
       id,
     )
     const leases = await query(
-      "SELECT player,probe FROM listener.reservations WHERE id=$1",
+      "SELECT player,probe,expires FROM listener.reservations WHERE id=$1 FOR UPDATE",
       id,
     )
     check(
@@ -353,9 +369,14 @@ export async function respond(client, req, action, references, ip) {
         current + 120000,
         probe,
       )
-      response = { id, player }
+      response = { id, player, expires: current + 120000 }
     } else {
-      check(lease, "Reservation expired.")
+      check(
+        lease &&
+          (body.expires === undefined ||
+            (Number(lease.expires) === body.expires && lease.probe === probe)),
+        "Reservation expired or replaced.",
+      )
       const result = references[id].measurement
       check(isDeepStrictEqual(body.result, result), "Measurement mismatch.")
       const points = prior.length ? 25 : 10

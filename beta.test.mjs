@@ -484,12 +484,21 @@ test("coalesced writes isolate pilots, retry against new leases and never acknow
     call(0, "claim", claim),
     call(1, "claim", claim),
   ])
-  assert.deepEqual(pair, [
-    { player: "Aster", id: 1 },
-    { player: "Orion", id: 2 },
-  ])
+  assert.ok(pair.every((r) => Number.isSafeInteger(r.expires)))
+  assert.deepEqual(
+    pair.map(({ player, id }) => ({ player, id })),
+    [
+      { player: "Aster", id: 1 },
+      { player: "Orion", id: 2 },
+    ],
+  )
   assert.equal(writes, 2)
-  const run = { id: 1, result: references[1].measurement }
+  const run = {
+    id: 1,
+    result: references[1].measurement,
+    probe: claim.probe,
+    expires: pair[0].expires,
+  }
   const replies = await Promise.all([
     call(1, "submit", run),
     call(0, "submit", { id: 1, result: {} }),
@@ -497,10 +506,18 @@ test("coalesced writes isolate pilots, retry against new leases and never acknow
     call(0, "submit", run),
     call(1, "stop", { id: 2 }),
     call(2, "claim", { id: 2, probe: "Replacement" }),
+    call(2, "stop", { id: 2, probe: "Test", expires: pair[1].expires }),
+    call(2, "submit", {
+      id: 2,
+      probe: "Test",
+      expires: pair[1].expires,
+      result: references[2].measurement,
+    }),
   ])
   assert.ok(replies[0].error && replies[1].error && replies[3].error)
   assert.equal(replies[2].points, 10)
   assert.equal(replies[5].id, 2)
+  assert.match(replies[7].error, /replaced/)
   assert.equal(writes, 3)
   assert.equal(state.runs.length, 1)
   assert.equal(state.runs[0].player, "Aster")
@@ -661,9 +678,18 @@ test("atomic shared store retries collisions and never returns pilot credentials
   )
   assert.equal((await relay("submit", record)).points, 25)
   assert.equal((await relay("evidence/262")).submissions.length, 3)
-  assert.equal((await relay("claim", { id: 0, probe: "Relay" })).id, 0)
+  const relayed = await relay("claim", { id: 0, probe: "Relay" })
+  assert.equal(relayed.id, 0)
+  const guard = { id: 0, probe: "Relay", expires: relayed.expires }
+  const stale = { ...guard, expires: guard.expires - 1 }
+  await relay("stop", stale)
+  assert.match(
+    (await relay("submit", { ...stale, result: references[0].measurement }))
+      .error,
+    /replaced/,
+  )
   assert.equal(
-    (await relay("submit", { id: 0, result: references[0].measurement }))
+    (await relay("submit", { ...guard, result: references[0].measurement }))
       .points,
     10,
   )
@@ -734,13 +760,25 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   assert.equal((await a("account", credential)).player, "Alpha")
   await a("team", { team: "team1" })
   const job = { probe: "test", id: 262 }
-  assert.equal((await a("claim", job)).id, 262)
+  const reservation = await a("claim", job)
+  assert.equal(reservation.id, 262)
+  const oldLease = { ...job, expires: reservation.expires - 1 }
+  await a("stop", oldLease)
+  assert.match(
+    (await a("submit", { ...oldLease, result: references[262].measurement }))
+      .error,
+    /replaced/,
+  )
   assert.ok((await b("claim", job)).error)
   assert.equal((await a("claim", { probe: "test", host: "51 Peg" })).id, 256)
   await a("stop", { id: 256 })
   assert.ok((await a("submit", { id: 262, result: {} })).error)
   const record = { id: 262, result: references[262].measurement }
-  assert.equal((await a("submit", record)).points, 10)
+  assert.equal(
+    (await a("submit", { ...record, ...job, expires: reservation.expires }))
+      .points,
+    10,
+  )
   assert.ok((await a("claim", job)).error)
   await campaignClaims(b)
   assert.equal(

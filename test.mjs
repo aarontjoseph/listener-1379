@@ -835,7 +835,15 @@ test("leased window, validation, verification, session recovery and concurrency"
     id: 2,
     result: analyze(new Float32Array(await response.arrayBuffer()), 2),
   }
-  assert.equal((await first("submit", task)).points, 10)
+  const expires = contenders.find((r) => !r.error).expires
+  assert.ok(Number.isSafeInteger(expires))
+  const oldLease = { ...job, expires: expires - 1 }
+  await first("stop", oldLease)
+  assert.match(
+    (await first("submit", { ...task, ...oldLease })).error,
+    /replaced/,
+  )
+  assert.equal((await first("submit", { ...task, ...job, expires })).points, 10)
   assert.ok((await first("claim", job)).error)
   assert.ok((await first("submit", task)).error)
   assert.equal((await second("claim", job)).id, 2)
@@ -1056,6 +1064,46 @@ test("CPU fleet reconciles lost writes by probe, retries reads and rejects false
   const state = await (await real(origin + "/api/state")).json()
   assert.equal(state.active.length, 0)
   assert.equal(state.runs.filter((r) => r.player === logs[0].player).length, 3)
+})
+test("CPU cancellation recovers an unacknowledged lease without stopping another probe", async (t) => {
+  const ctl = new AbortController()
+  const player = "Pilot"
+  let lease
+  const actions = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.split("/").at(-1)
+    actions.push(action)
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (action === "claim") {
+      lease = {
+        id: 4,
+        probe: JSON.parse(options.body).probe,
+        expires: Date.now() + 120000,
+      }
+      ctl.abort()
+      throw ctl.signal.reason
+    }
+    options.signal.throwIfAborted()
+    if (action === "state")
+      return Response.json({
+        player,
+        active: [
+          { ...lease, player, probe: "Other", id: 3 },
+          { ...lease, player },
+        ],
+      })
+    if (action === "stop") {
+      actions.push(JSON.parse(options.body))
+      return Response.json({})
+    }
+    throw Error("Unexpected request")
+  })
+  await assert.rejects(work({ signal: ctl.signal }), { name: "AbortError" })
+  assert.deepEqual(actions, ["pilot", "claim", "state", "stop", lease])
 })
 test("CPU time budget drains assigned windows and prevents late priority fallback", async (t) => {
   for (const minutes of [0, -1, 1.1, 1441, NaN])
