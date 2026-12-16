@@ -1,4 +1,5 @@
 import { DriftPlot } from "./DriftPlot"
+import { RequestRefused, submitMeasurement } from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
 import { Interference } from "./InterferencePanel"
 import { caseIndex, reviewSheet } from "./cases.mjs"
@@ -105,7 +106,21 @@ export async function api(action: string, body?: unknown) {
       }
     : {}
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(path, options)
+    const res = await fetch(path, {
+      ...options,
+      signal: ["state", "submit", "stop"].includes(action)
+        ? AbortSignal.timeout(action === "submit" ? 30000 : 15000)
+        : undefined,
+    })
+    if (
+      res.status >= 400 &&
+      res.status < 500 &&
+      ![408, 409].includes(res.status) &&
+      action === "submit"
+    )
+      throw new RequestRefused(
+        (await res.json().catch(() => null))?.error || "Submission rejected.",
+      )
     if (!res.headers.get("Content-Type")?.includes("application/json"))
       throw Error(
         "Research requires the Node server. Open the shared preview on port 5190.",
@@ -119,7 +134,9 @@ export async function api(action: string, body?: unknown) {
       !["claim", "submit", "stop"].includes(action) ||
       attempt >= 2
     )
-      throw Error(data.error)
+      throw res.status === 409
+        ? new RequestRefused(data.error)
+        : Error(data.error)
     await new Promise((resolve) =>
       setTimeout(resolve, 400 * 2 ** attempt + Math.random() * 250),
     )
@@ -859,28 +876,32 @@ export function Expedition({
   async function launch(id: number) {
     const reservation =
       mine?.id === id
-        ? { id, probe: mine.probe, expires: mine.expires }
-        : { id, probe, expires: (await api("claim", { id, probe })).expires }
+        ? mine
+        : { ...(await api("claim", { id, probe })), probe, id }
     try {
       await refresh()
       if (id >= count) {
         const scans = await pointings(id),
           result = compare(scans, id)
-        const response = await api("submit", { ...reservation, result })
+        const points = await submitMeasurement(api, reservation, result)
         display({ id, result, scans })
         nav("Cadence")
-        say("Measurement validated · +" + response.points + " points")
+        say("Measurement validated · +" + points + " points")
         return
       }
       const data = await samples(id)
       const result = analyze(data, id)
       await new Promise((resolve) => setTimeout(resolve, 1250))
-      const response = await api("submit", { ...reservation, result })
+      const points = await submitMeasurement(api, reservation, result)
       view({ id, result, data })
       nav("Evidence")
-      say("Measurement validated  ·  +" + response.points + " points")
+      say("Measurement validated  ·  +" + points + " points")
     } catch (e) {
-      await api("stop", reservation)
+      await api("stop", {
+        id,
+        probe: reservation.probe,
+        expires: reservation.expires,
+      }).catch(() => {})
       throw e
     }
   }

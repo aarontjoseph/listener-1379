@@ -1197,6 +1197,85 @@ test("leased window, validation, verification, session recovery and concurrency"
     ),
   )
 })
+import { submitMeasurement, RequestRefused } from "./submission.ts"
+test("browser submissions require an exact lease and matching measurement receipt", async () => {
+  const lease = {
+    player: "Pilot",
+    probe: "Voyager",
+    id: 2,
+    expires: Date.now() + 120000,
+  }
+  const result = analyze(slice(2), 2)
+  const receipt = { ...lease, points: 10, result }
+  const lost = new TypeError("Network interruption")
+  for (const changed of [
+    { expires: lease.expires + 1 },
+    { player: "Other" },
+    { probe: "Other" },
+    { id: 1 },
+  ]) {
+    const requests = []
+    const api = async (action) => {
+      requests.push(action)
+      if (action === "submit") throw lost
+      return {
+        player: lease.player,
+        active: [{ ...lease, ...changed }],
+        runs: [],
+      }
+    }
+    await assert.rejects(submitMeasurement(api, lease, result), lost)
+    assert.deepEqual(requests, ["submit", "state"])
+  }
+  for (const bad of [
+    null,
+    { ...receipt, points: 1000 },
+    { ...receipt, result: { ...result, hits: 99 } },
+  ]) {
+    await assert.rejects(
+      submitMeasurement(async () => bad, lease, result),
+      /receipt/,
+    )
+  }
+  let count = 0
+  await assert.rejects(
+    submitMeasurement(
+      async () => {
+        count++
+        throw new RequestRefused("Rejected")
+      },
+      lease,
+      result,
+    ),
+    /Rejected/,
+  )
+  assert.equal(count, 1)
+  await assert.rejects(
+    submitMeasurement(
+      async (action) => {
+        if (action === "submit") throw lost
+        return { player: "Other", runs: [receipt], active: [] }
+      },
+      lease,
+      result,
+    ),
+    /Pilot changed/,
+  )
+  const requests = []
+  await assert.rejects(
+    submitMeasurement(
+      async (action) => {
+        requests.push(action)
+        if (action === "submit") throw lost
+        return { player: lease.player, runs: [], active: [lease] }
+      },
+      lease,
+      result,
+    ),
+    lost,
+  )
+  assert.deepEqual(requests, ["submit", "state", "submit", "state"])
+})
 test("CPU fleet reconciles lost writes by probe, retries reads and rejects false receipts", async (t) => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   t.after(() => server.close())

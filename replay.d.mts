@@ -1,5 +1,9 @@
 import type { Scan, Comparison } from "./cadence.mjs"
 import type { analyze } from "./science.mjs"
+export function checkedPoints(
+  receipt: unknown,
+  measurement: Comparison | ReturnType<typeof analyze>,
+): 10 | 25
 export function checkedPower(
   samples: Float32Array,
   id: number,

@@ -4,6 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
+import { submitMeasurement } from "./submission"
 import { RadioChecks, radioContext } from "./RadioChecks"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
@@ -693,7 +694,7 @@ export function useSurvey(
           await joining.current
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
-        const { id, expires } = await api("claim", {
+        const { id, expires, player } = await api("claim", {
           host: s.hostname,
           campaign: automatic && campaign ? campaign : undefined,
           probe,
@@ -718,12 +719,11 @@ export function useSurvey(
           misses.current = 0
           const measurement = await measure(id)
           radioMeasurement = measurement
-          const { points } = await api("submit", {
-            id,
-            expires,
-            probe,
-            result: measurement.result,
-          })
+          const points = await submitMeasurement(
+            api,
+            { id, expires, probe, player },
+            measurement.result,
+          )
           if ("thirds" in measurement) {
             const { result, thirds } = measurement
             report = {
@@ -754,7 +754,7 @@ export function useSurvey(
           if (!(await network.refresh()) && automatic)
             stopAuto("Paused until the network reconnects")
         } catch (e) {
-          await api("stop", { id, expires, probe })
+          await api("stop", { id, expires, probe }).catch(() => {})
           throw e
         }
       } else if (hasLightCurve(s.hostname)) {

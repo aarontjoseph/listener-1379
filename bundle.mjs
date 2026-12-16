@@ -18,7 +18,7 @@ build-diagnostics.mjs radio-diagnostics.json RadioChecks.tsx
 cases.mjs cases.d.mts case-history.json .github/ISSUE_TEMPLATE/measurement-review.yml
 replay.mjs replay.d.mts verify-evidence.mjs compute.mjs crosscheck.mjs window-hashes.json
 index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx art.ts map.ts
-probe.ts radio.worker.ts routes.ts standings.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx
+probe.ts radio.worker.ts routes.ts standings.ts submission.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx
 expedition.css style.css survey.css
 stars.json planets.json cadences.json radio-stars.json hipparcos.xml
 dimming.ts Eclipse.tsx import-tess.mjs tess-410153553.json tess-261136679.json

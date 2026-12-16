@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url"
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
-import { isDeepStrictEqual } from "node:util"
+import { checkedPoints } from "./replay.mjs"
 
 class Rejection extends Error {
   constructor(action, status) {
@@ -240,15 +240,16 @@ export async function work({
           const state = await reconcile(error)
           receipt = state.runs.find(matches)
           if (receipt) break
-          if (n || !state.active.some(matches)) throw error
+          if (
+            n ||
+            !state.active.some(
+              (row) => matches(row) && row.expires === lease.expires,
+            )
+          )
+            throw error
         }
       }
-      const { points } = receipt
-      if (
-        ![10, 25].includes(points) ||
-        !isDeepStrictEqual(receipt.result, result)
-      )
-        throw Error("Server receipt does not match the measurement.")
+      const points = checkedPoints(receipt, result)
       completed++
       log({
         player: pilot.player,

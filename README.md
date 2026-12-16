@@ -193,6 +193,8 @@ Keep window IDs stable. The SQLite server rejects an unexpected hit archive dige
 
 Map layers → Radio window coverage shows the fraction of archived windows analyzed at each radio target. An amber glow marks active windows. Violet dots mark targets with checks available to your pilot. Select a target to start a free primary window if one remains. Choose **Verify one** to request one repeat on that star. You can inspect evidence even when no work remains. Coverage counts each window once, regardless of the number of pilots who repeat it. A full ring covers this campaign's data only.
 
+If a radio submission loses its reply, the browser checks the current pilot's server history for that window and probe. It accepts a recorded result only when the measurements match and the credit is valid. If the server still lists the original reservation with the same expiry, the browser can resend the measurement once. A changed pilot or replacement lease stops recovery. This recovery does not repeat model requests.
+
 The star panel keeps earlier radio windows and their AI reviews under **Previous windows**. Open **Log → Download private log** to save a JSON copy for the current network. Each system's latest measurement is followed by earlier distinct windows, newest first. Window IDs start at zero internally. The UI shows ID plus one. The log may contain private AI text. It is separate from public evidence downloads. Earlier versions kept only the last window per system, so older overwritten reviews cannot be recovered.
 
 ### Reproduce a measurement

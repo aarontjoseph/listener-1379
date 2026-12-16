@@ -1397,7 +1397,7 @@ test(
       },
     )
     await t.test(
-      "three probes hold distinct simultaneous windows on HIP 35136",
+      "three simultaneous HIP probes reconcile lost requests and replies without duplicate credit",
       async () => {
         const p = await page(1440, 900)
         await p.addInitScript(() => {
@@ -1409,9 +1409,18 @@ test(
           release = resolve
         })
         const ids = []
+        let sends = 0
         await p.route(origin + "/api/submit", async (route) => {
-          ids.push(route.request().postDataJSON().id)
+          const attempt = ++sends
+          if (attempt <= 3) ids.push(route.request().postDataJSON().id)
           await gate
+          if (attempt === 1) {
+            // Committed, but the reply never reached the pilot.
+            const response = await route.fetch()
+            assert.equal(response.status(), 200)
+            return route.abort()
+          }
+          if (attempt === 2) return route.abort()
           await route.continue()
         })
         await p.goto(origin)
@@ -1433,6 +1442,10 @@ test(
           release()
         }
         await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        assert.equal(sends, 4)
+        const state = await (await fetch(origin + "/api/state")).json()
+        assert.equal(state.active.length, 0)
+        assert.equal(state.runs.filter((r) => ids.includes(r.id)).length, 3)
         const report = await p.evaluate(
           () => JSON.parse(localStorage.getItem("survey1"))["HIP 35136"],
         )

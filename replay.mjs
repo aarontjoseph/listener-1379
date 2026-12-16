@@ -53,6 +53,12 @@ function same(a, b) {
   )
 }
 
+export function checkedPoints(receipt, measurement) {
+  if (![10, 25].includes(receipt?.points) || !same(receipt.result, measurement))
+    throw Error("Server receipt does not match the measurement.")
+  return receipt.points
+}
+
 export function checkedPower(samples, id) {
   const result = analyze(samples, id)
   if (!same(result, byColumn(samples, id)))
