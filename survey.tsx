@@ -16,6 +16,7 @@ import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
+const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const usesRadio = (mode: AutoMode) =>
   mode === "Radio" || mode === "Verify" || mode === "Priority"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
@@ -200,6 +201,7 @@ import {
   available,
   dayKey,
   preference,
+  reportedTokens,
   withAllocation,
   chatFailure,
   type Approval,
@@ -317,7 +319,7 @@ async function interpret(
           ...report,
           ai: result.ai,
           model: "ChatGPT / " + model,
-          tokens: result.tokens,
+          tokens: reportedTokens(result.tokens) ? result.tokens : undefined,
         }
       }
       const response = await fetch(base + "/chat/completions", {
@@ -338,7 +340,9 @@ async function interpret(
         ...report,
         ai,
         model: provider + " / " + model,
-        tokens: data.usage?.total_tokens,
+        tokens: reportedTokens(data.usage?.total_tokens)
+          ? data.usage.total_tokens
+          : undefined,
       }
     },
   )
@@ -385,6 +389,13 @@ export function useSurvey(
   const remainingScans = useRef(Infinity)
   const manualChecks = useRef(new Set<Star>())
   const autoConsent = useRef(false)
+  const [reviewLimit, setReviewLimit] = useState(0)
+  const autoReviews = useRef<{
+    limit: number
+    completed: number
+    tokens: number
+    unmetered: boolean
+  } | null>(null)
   const activeAuto = useRef(false)
   const misses = useRef(0)
   function stopAuto(note = "Stopped") {
@@ -571,7 +582,7 @@ export function useSurvey(
           persist(s, { ...last, previous })
         }
         done++
-        if (!reviewed.tokens)
+        if (!reportedTokens(reviewed.tokens))
           throw Error("Usage unavailable. Reserve retained.")
       }
       ctl.signal.throwIfAborted()
@@ -792,8 +803,19 @@ export function useSurvey(
               radioMeasurement,
             )
             if (approval !== budget.current) return
+            // Reviews run serially even when probes finish together. Close
+            // consent before the next queued review can start.
+            const stats = autoReviews.current
+            if (automatic && stats) {
+              stats.completed++
+              if (reportedTokens(reviewed.tokens))
+                stats.tokens += reviewed.tokens
+              else stats.unmetered = true
+              if (stats.limit && stats.completed >= stats.limit)
+                autoConsent.current = false
+            }
             register(s, reviewed)
-            if (!reviewed.tokens)
+            if (!reportedTokens(reviewed.tokens))
               throw Error("Provider did not report usage. Reserve retained.")
             if (budget.current) {
               const remaining = available(budget.current)
@@ -988,6 +1010,10 @@ export function useSurvey(
     auto,
     scanLimit,
     setScanLimit,
+    reviewLimit,
+    setReviewLimit,
+    autoReviews: autoReviews.current,
+    autoAIEnabled: autoConsent.current,
     minutes,
     setMinutes,
     endTime,
@@ -1005,6 +1031,7 @@ export function useSurvey(
         activeAuto.current ||
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
+        !reviewLimits.includes(reviewLimit) ||
         !Number.isSafeInteger(scanLimit) ||
         scanLimit < 0 ||
         scanLimit > 400
@@ -1023,6 +1050,9 @@ export function useSurvey(
       finish("")
       activeAuto.current = true
       autoConsent.current = includeAI && !!budget.current
+      autoReviews.current = autoConsent.current
+        ? { limit: reviewLimit, completed: 0, tokens: 0, unmetered: false }
+        : null
       automate(mode)
       choose(null)
     },
@@ -1233,6 +1263,16 @@ export function Survey({
     nextRadio = a.radioChoices.slice(0, 3)
   const { scanMode, scanType } = a
   const [includeAI, setAutoAI] = useState(false)
+  const stats = a.autoReviews
+  const reviewSummary = stats && (
+    <p role="status">
+      {stats.completed} AI {stats.completed === 1 ? "review" : "reviews"}
+      {stats.limit > 0 && " of " + stats.limit} ·{" "}
+      {stats.tokens.toLocaleString()} reported tokens
+      {stats.unmetered && " · Last review unmetered, reserve retained"}
+      {a.auto && !a.autoAIEnabled && " · Continuing scans without AI"}
+    </p>
+  )
   useEffect(() => {
     if (!a.credits) setAutoAI(false)
   }, [a.credits])
@@ -1417,6 +1457,32 @@ export function Survey({
               Include enabled AI reviews
             </label>
           )}
+          {a.credits > 0 && includeAI && (
+            <>
+              <label>
+                AI review limit
+                <select
+                  aria-label="AI review limit"
+                  style={{ flex: 1 }}
+                  value={a.reviewLimit}
+                  onChange={(e) => a.setReviewLimit(Number(e.target.value))}
+                >
+                  {reviewLimits.map((n) => (
+                    <option key={n} value={n}>
+                      {n
+                        ? n + (n === 1 ? " review" : " reviews")
+                        : "Daily allocation only"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                Applies across all auto probes for this run. Reviews use today's
+                allocation. Numerical scans continue after reviews stop.
+              </p>
+            </>
+          )}
+          {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
             {scanMode === "Matches"
@@ -1455,6 +1521,10 @@ export function Survey({
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
+          {reviewSummary}
+          {a.autoAIEnabled && (
+            <button onClick={a.stopAI}>Stop AI and keep scanning</button>
+          )}
           {!!a.endTime && (
             <p>
               Launches end by {new Date(a.endTime).toLocaleTimeString()} local

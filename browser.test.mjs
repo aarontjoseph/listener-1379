@@ -228,6 +228,85 @@ test(
       },
     )
     await t.test(
+      "parallel probes share one AI review limit and keep scanning when reviews stop",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const consent = p.getByLabel("Include enabled AI reviews")
+        const cap = p.getByLabel("AI review limit")
+        assert.equal(await cap.count(), 0)
+        await consent.check()
+        assert.equal(await cap.inputValue(), "0")
+        await cap.selectOption("2")
+        const count = p.getByLabel("Scan limit", { exact: true })
+        await count.selectOption("5")
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p
+          .getByText(
+            /2 AI reviews of 2 · 74 reported tokens · Continuing scans without AI/,
+          )
+          .waitFor()
+        await p.getByText(/Scan limit reached · 5 scanned/).waitFor()
+        assert.equal(reviews.length, before + 2)
+        assert.equal(await consent.isChecked(), false)
+        const saved = await p.evaluate(() =>
+          Object.values(JSON.parse(localStorage.getItem("survey1"))),
+        )
+        assert.equal(saved.length, 5)
+        assert.equal(saved.filter((r) => r.ai).length, 2)
+        await consent.check()
+        await count.selectOption("3")
+        await start.click()
+        await p.getByText("Stop AI and keep scanning", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        assert.equal(reviews.length, before + 2)
+        await p.getByText(/0 AI reviews of 2 · 0 reported tokens/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
+      "malformed usage keeps the reserve and stops queued reviews without stopping probes",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let calls = 0
+        await p.route("**/api/chat/review", (r) => {
+          calls++
+          return r.fulfill({
+            json: { ai: "Simulated review", tokens: { invalid: true } },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        await p.getByText(/Last review unmetered, reserve retained/).waitFor()
+        assert.equal(calls, 1)
+        const { used, held } = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        )
+        assert.equal(used, 0)
+        assert.ok(held > 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "timed scans finish assigned work and skip AI even when a budget lock delays dispatch",
       async () => {
         const p = await page(1440, 900)

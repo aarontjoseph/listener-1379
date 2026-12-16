@@ -70,6 +70,11 @@ export function reserveSize(provider: string, prompt: string) {
     (provider === "ChatGPT" ? 2048 : 400)
   )
 }
+export function reportedTokens(tokens: unknown): tokens is number {
+  return (
+    typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+  )
+}
 class LocalRejection extends Error {}
 export async function chatFailure(response: Response): Promise<never> {
   const result = await response.json()
@@ -114,7 +119,7 @@ export async function withAllocation<T extends { tokens?: number }>(
         localStorage.setItem(key, JSON.stringify(record))
       throw error
     }
-    if (Number.isSafeInteger(result.tokens) && Number(result.tokens) > 0)
+    if (reportedTokens(result.tokens))
       localStorage.setItem(
         key,
         JSON.stringify({
