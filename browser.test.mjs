@@ -5,6 +5,7 @@ import { once } from "node:events"
 import { existsSync, readFileSync } from "node:fs"
 import { compare } from "./cadence.mjs"
 import { shared } from "./shared.mjs"
+import { wiseExample } from "./methods.ts"
 
 test(
   "isolated desktop and mobile research flows",
@@ -834,6 +835,62 @@ test(
         assert.equal(
           await p.getByLabel("Consecutive windows").inputValue(),
           "1",
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
+      "mobile Afterglow screens local CSV, preserves valid results on failure and omits private fields",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Afterglow", { exact: true }).click()
+        await p.getByText(/Range 0.309 to 0.463 mag/).waitFor()
+        await p.getByText("Screen a local AllWISE CSV").click()
+        const load = (csv) =>
+          p
+            .getByLabel("AllWISE CSV", { exact: true })
+            .setInputFiles({
+              name: "private-pilot.csv",
+              mimeType: "text/csv",
+              buffer: Buffer.from(csv),
+            })
+        const [header, row] = wiseExample.split("\n")
+        await load(
+          [
+            header + ",ra,dec",
+            row + ",124.601,-12.63",
+            row.replace("081824", "081823").replace("BBAA", "BBAB") +
+              ",124.602,-12.63",
+          ].join("\n"),
+        )
+        await p.getByText(/1 of 2 accepted/).waitFor()
+        await load("bad header\n1")
+        await p.getByText(/Previous results retained/).waitFor()
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download infrared checks").click()
+        const report = JSON.parse(
+          readFileSync(await (await saved).path(), "utf8"),
+        )
+        assert.equal(report.method, "afterglow-color-1")
+        assert.equal(report.sources.length, 1)
+        assert.equal(report.excluded.flags, 1)
+        assert.doesNotMatch(
+          JSON.stringify(report),
+          /private|pilot|124\.60|081823|tokens|session/i,
+        )
+        await p.getByText("Restore HD 69830").click()
+        await p.getByText(/1 of 1 accepted/).waitFor()
+        assert.ok(
+          await p
+            .locator(".console")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
         )
         assert.deepEqual(writes, [])
         await p.close()

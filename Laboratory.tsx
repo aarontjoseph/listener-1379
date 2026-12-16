@@ -4,7 +4,9 @@ import { CalibrationPanel } from "./CalibrationPanel"
 import type { Band } from "./interference.mjs"
 import { fetchWindow } from "./replay.mjs"
 import {
-  color,
+  screenInfrared,
+  wiseExample,
+  wiseHeader,
   trajectory,
   spectrum,
   spectralChecks,
@@ -224,30 +226,137 @@ function Atmosphere() {
   )
 }
 function Afterglow() {
-  const c = color(4.082, 3.696, 0.015, 0.021)
+  const [batch, setBatch] = useState<ReturnType<typeof screenInfrared> | null>(
+    null,
+  )
+  const [error, warn] = useState("")
+  const [busy, working] = useState(false)
+  const [limit, show] = useState(10)
+  const report = batch ?? screenInfrared(wiseExample)
+  async function load(file: File) {
+    working(true)
+    warn("")
+    try {
+      if (file.size > 1048576) throw Error("Choose a CSV up to 1 MiB.")
+      const result = screenInfrared(await file.text())
+      setBatch(result)
+      show(10)
+    } catch (e) {
+      warn(
+        "File rejected. Previous results retained. " +
+          (e instanceof Error ? e.message : "Cannot read CSV."),
+      )
+    } finally {
+      working(false)
+    }
+  }
+  function download() {
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob(
+        [
+          JSON.stringify(
+            { ...report, input: batch ? "local CSV" : "HD 69830 · AllWISE" },
+            null,
+            2,
+          ),
+        ],
+        { type: "application/json" },
+      ),
+    )
+    link.download = report.method + ".json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   return (
     <>
-      <small>ALLWISE / J081824.16-123806.1</small>
-      <h1>HD 69830</h1>
+      <small>ALLWISE / W3 − W4</small>
+      <h1>{batch ? "Local infrared screen" : "HD 69830"}</h1>
       <p>
-        Compare WISE brightness at 12 and 22 microns to check for red infrared
-        color.
+        Compare 12 and 22 µm brightness. Sources rank by color minus three times
+        the combined catalog error. A positive lower value means the source
+        stays red relative to zero across this range.
       </p>
-      <div className="record">
-        W3 · 12 µm<span>4.082 ± 0.015 mag</span>
-      </div>
-      <div className="record">
-        W4 · 22 µm<span>3.696 ± 0.021 mag</span>
-      </div>
+      <details>
+        <summary>Screen a local AllWISE CSV</summary>
+        <p>
+          Up to 5,000 rows and 1 MiB. Use these columns in any order. Optional
+          ra and dec are ignored. Keep the leading zeros in flags.
+        </p>
+        <code style={{ overflowWrap: "anywhere" }}>{wiseHeader}</code>
+        <p>
+          Only unique designations with cc_flags 0000, W3 and W4 quality A, zero
+          saturation and positive errors qualify. Files stay in this tab.
+          Downloaded results include accepted source names and measurements.
+        </p>
+        <input
+          type="file"
+          aria-label="AllWISE CSV"
+          accept=".csv"
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ""
+            if (file) void load(file)
+          }}
+        />
+      </details>
+      {error && <p role="alert">{error}</p>}
       <h2>
-        W3 − W4 = {c.value.toFixed(3)} ± {c.error.toFixed(3)} mag
+        {report.sources.length} of {report.inputRows} accepted ·{" "}
+        {report.redAcrossRange} red across range
       </h2>
+      {batch && (
+        <p>
+          Excluded rows ·{" "}
+          {Object.entries(report.excluded)
+            .map(([k, v]) => k + " " + v)
+            .join(" · ")}
+        </p>
+      )}
+      {report.sources.slice(0, limit).map((s) => (
+        <div className="record" key={s.designation}>
+          <strong>{s.designation}</strong>
+          <span>
+            {s.colorMag.toFixed(3)} ± {s.errorMag.toFixed(3)} mag
+          </span>
+          <span>
+            W3 {s.w3mpro} ± {s.w3sigmpro} · W4 {s.w4mpro} ± {s.w4sigmpro}
+          </span>
+          <span>
+            Range {s.lowerMag.toFixed(3)} to {s.upperMag.toFixed(3)} mag
+          </span>
+          <span>
+            Relative ratio {s.relativeRatio.toFixed(2)}× (
+            {s.minRatio.toFixed(2)}–{s.maxRatio.toFixed(2)}×)
+          </span>
+        </div>
+      ))}
+      <div className="tabs">
+        {limit < report.sources.length && (
+          <button onClick={() => show(limit + 10)}>Show more sources</button>
+        )}
+        <button disabled={busy} onClick={download}>
+          Download infrared checks
+        </button>
+        {batch && (
+          <button
+            disabled={busy}
+            onClick={() => {
+              setBatch(null)
+              warn("")
+            }}
+          >
+            Restore HD 69830
+          </button>
+        )}
+      </div>
       <p>
-        The long-to-short flux ratio relative to a zero-color source is{" "}
-        {c.relative.toFixed(2)}×. The uncertainty assumes independent catalog
-        errors. Warm dust is a natural explanation. Measuring an excess requires
-        an appropriate stellar model and checks for contamination. Color alone
-        provides no evidence for technology.
+        The ratio compares long-to-short flux with a zero-color source. The
+        uncertainty assumes independent catalog errors. Warm dust is a natural
+        explanation. Measuring an excess requires an appropriate stellar model
+        and checks for contamination. Color alone provides no evidence for
+        technology.
       </p>
       <a
         target="_blank"

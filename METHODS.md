@@ -34,6 +34,17 @@ Recalculate both wavelengths and depths after each omission. The ranges measure 
 
 ## Afterglow
 
+In **Open research lab → Afterglow**, the default example uses HD 69830. To screen your own AllWISE selection, open **Screen a local AllWISE CSV**. Use one row per source, up to 5,000 rows and 1 MiB. Supply the following columns in any order, optionally with ra and dec. Use plain or double-quoted cells without embedded commas or line breaks.
+
+```csv
+designation,w3mpro,w4mpro,w3sigmpro,w4sigmpro,cc_flags,ph_qual,w3sat,w4sat
+J081824.16-123806.1,4.082,3.696,0.015,0.021,0000,BBAA,0,0
+```
+
+`afterglow-color-1` counts each excluded row under its first failing check. Require the designation format shown above, exclude every occurrence of repeated names, require cc_flags 0000 and ph_qual ending in AA, and require both saturation fractions to be zero. Both magnitude errors must be positive. Missing photometry and unrepresentable flux ratios fail the screen. These cuts prioritize clean inputs and can exclude genuine sources.
+
+Rank by W3 − W4 minus three times the combined error, breaking ties by designation. Count sources with a strictly positive lower endpoint. Convert both endpoints to relative flux ratios using the same formula as the central color. For HD 69830 the interval is 0.309 to 0.463 mag. This sensitivity check ignores correlated and systematic errors, crowding and stellar properties. It gives no discovery significance. No photospheric excess is established. The local JSON export contains the accepted measurements and flags plus exclusion counts. It omits coordinates, rejected rows and the filename. Keep the original query and file separately for reproducibility.
+
 [AllWISE source query](https://irsa.ipac.caltech.edu/TAP/sync?QUERY=SELECT%20TOP%205%20designation%2Cra%2Cdec%2Cw3mpro%2Cw4mpro%2Cw3sigmpro%2Cw4sigmpro%2Ccc_flags%2Cph_qual%2Cw3sat%2Cw4sat%20FROM%20allwise_p3as_psd%20WHERE%20CONTAINS(POINT(%27ICRS%27%2Cra%2Cdec)%2CCIRCLE(%27ICRS%27%2C124.6010091%2C-12.6364246%2C0.003))%3D1&FORMAT=csv) from NASA/IPAC IRSA, accessed 2026-12-14. Source J081824.16-123806.1 has W3 and W4 magnitudes of 4.082 ± 0.015 and 3.696 ± 0.021. Both match the NASA Exoplanet Archive composite entry for HD 69830. The AllWISE contamination flags are 0000, band quality BBAA and saturation fractions zero in both bands. The color is W3 minus W4. Combine catalog errors in quadrature and compare the long-to-short flux ratio to a zero-color source using 10 raised to 0.4 times the color. This exercise does not fit a photosphere or measure an absolute dust luminosity. See [NASA's interpretation of this system](https://science.nasa.gov/photojournal/super-comet-or-big-asteroid-belt/).
 
 This publication makes use of data products from the Wide-field Infrared Survey Explorer, which is a joint project of the University of California, Los Angeles, and the Jet Propulsion Laboratory/California Institute of Technology, funded by the National Aeronautics and Space Administration. This publication also uses data products from NEOWISE, a project of the Jet Propulsion Laboratory/California Institute of Technology, funded by the Planetary Science Division of NASA.

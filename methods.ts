@@ -104,6 +104,118 @@ export function color(w3: number, w4: number, u3: number, u4: number) {
     relative: 10 ** (0.4 * (w3 - w4)),
   }
 }
+export const wiseHeader =
+  "designation,w3mpro,w4mpro,w3sigmpro,w4sigmpro,cc_flags,ph_qual,w3sat,w4sat"
+export const wiseExample =
+  wiseHeader + "\nJ081824.16-123806.1,4.082,3.696,0.015,0.021,0000,BBAA,0,0"
+export function screenInfrared(csv: string) {
+  // This narrow format accepts the documented numeric/flag columns only.
+  const cells = (line: string) =>
+    line.split(",", 12).map((v) =>
+      v
+        .trim()
+        .replace(/^"([^"]*)"$/, "$1")
+        .trim(),
+    )
+  if (csv.length > 1048576) throw Error("Choose a CSV up to 1 MiB.")
+  const [first, ...lines] = csv.trim().split(/\r?\n/)
+  if (!lines.length || lines.length > 5000)
+    throw Error("Provide 1 to 5,000 source rows.")
+  const header = cells(first).map((k) => k.toLowerCase())
+  const columns = wiseHeader.split(",")
+  const indices = columns.map((k) => header.indexOf(k))
+  if (
+    new Set(header).size !== header.length ||
+    indices.includes(-1) ||
+    header.some((k) => !columns.includes(k) && k !== "ra" && k !== "dec")
+  )
+    throw Error(
+      "Use the listed columns once each. Only ra and dec are optional extras.",
+    )
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  const rows = lines.map((line) => {
+    const values = cells(line)
+    if (values.length !== header.length)
+      throw Error("Inconsistent CSV row length.")
+    const row = indices.map((i) => values[i])
+    if (seen.has(row[0])) duplicates.add(row[0])
+    seen.add(row[0])
+    return row
+  })
+  const excluded = {
+    designation: 0,
+    duplicate: 0,
+    flags: 0,
+    saturation: 0,
+    photometry: 0,
+  }
+  const numeric = (s: string) =>
+    /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ? Number(s) : NaN
+  const sources = []
+  for (const [designation, w3, w4, u3, u4, flags, quality, s3, s4] of rows) {
+    if (!/^J\d{6}\.\d{2}[+-]\d{6}\.\d$/.test(designation)) {
+      excluded.designation++
+      continue
+    }
+    if (duplicates.has(designation)) {
+      excluded.duplicate++
+      continue
+    }
+    if (flags !== "0000" || !/^[A-Z]{2}AA$/.test(quality)) {
+      excluded.flags++
+      continue
+    }
+    if (numeric(s3) !== 0 || numeric(s4) !== 0) {
+      excluded.saturation++
+      continue
+    }
+    const [w3mpro, w4mpro, w3sigmpro, w4sigmpro] = [w3, w4, u3, u4].map(numeric)
+    const c = color(w3mpro, w4mpro, w3sigmpro, w4sigmpro)
+    const lower = c.value - 3 * c.error
+    const upper = c.value + 3 * c.error
+    const minRatio = 10 ** (0.4 * lower)
+    const maxRatio = 10 ** (0.4 * upper)
+    if (
+      !(w3sigmpro > 0 && w4sigmpro > 0) ||
+      !(minRatio > 0 && Number.isFinite(maxRatio))
+    ) {
+      excluded.photometry++
+      continue
+    }
+    sources.push({
+      designation,
+      w3mpro,
+      w4mpro,
+      w3sigmpro,
+      w4sigmpro,
+      cc_flags: flags,
+      ph_qual: quality,
+      w3sat: 0,
+      w4sat: 0,
+      colorMag: c.value,
+      errorMag: c.error,
+      lowerMag: lower,
+      upperMag: upper,
+      relativeRatio: c.relative,
+      minRatio,
+      maxRatio,
+    })
+  }
+  sources.sort(
+    (a, b) =>
+      b.lowerMag - a.lowerMag || (a.designation < b.designation ? -1 : 1),
+  )
+  return {
+    method: "afterglow-color-1",
+    inputRows: rows.length,
+    excluded,
+    sources,
+    redAcrossRange: sources.filter((s) => s.lowerMag > 0).length,
+    limits:
+      "Three independent-error units either side of W3 minus W4. No stellar model, origin inference or contamination correction.",
+  }
+}
 export function trajectory(e: number, q: number) {
   if (!Number.isFinite(e) || !Number.isFinite(q) || e < 0 || q <= 0)
     throw Error("Invalid orbit")

@@ -178,6 +178,9 @@ import {
   pulseOmissions,
   gpuAgrees,
   color,
+  screenInfrared,
+  wiseExample,
+  wiseHeader,
   trajectory,
   pulse,
   timeSeries,
@@ -261,6 +264,64 @@ test("Lighthouse finds exact simultaneous rows across the GBT recording and reje
   const spike = near.slice()
   spike[75] += 2e-6
   assert.ok(!gpuAgrees(near, spike))
+})
+test("Afterglow ranks conservative color bounds and rejects ambiguous or incomplete photometry", () => {
+  const ref = screenInfrared(wiseExample).sources[0]
+  assert.equal(ref.lowerMag.toFixed(3), "0.309")
+  assert.equal(ref.upperMag.toFixed(3), "0.463")
+  assert.equal(ref.relativeRatio.toFixed(2), "1.43")
+  const example = wiseExample.split("\n")[1]
+  const row = (n) => example.replace("081824", "08182" + n)
+  const data = [
+    wiseHeader,
+    example,
+    row(0).replace("4.082", "4.182").replace("0.015", "0.200"),
+    row(1),
+    row(1).replace("4.082", "7"),
+    row(2).replace("0000", "0010"),
+    row(3).replace("BBAA", "BBAU"),
+    row(5).replace(",0,0", ",,0"),
+    row(6).replace("3.696", ""),
+    row(7).replace("0.021", "0"),
+    row(8).replace("0.021", "1e999"),
+    row(9).replace("J081829", "invalid"),
+  ]
+  const report = screenInfrared(data.join("\r\n"))
+  assert.equal(report.inputRows, 11)
+  assert.equal(report.redAcrossRange, 1)
+  assert.deepEqual(report.excluded, {
+    designation: 1,
+    duplicate: 2,
+    flags: 2,
+    saturation: 1,
+    photometry: 3,
+  })
+  assert.deepEqual(
+    report.sources.map((s) => s.designation),
+    [ref.designation, "J081820.16-123806.1"],
+  )
+  assert.deepEqual(
+    screenInfrared(
+      data
+        .map((line) =>
+          line
+            .split(",")
+            .reverse()
+            .map((v) => JSON.stringify(v))
+            .join(","),
+        )
+        .join("\n"),
+    ),
+    report,
+  )
+  for (const text of [
+    wiseHeader,
+    wiseExample + ",0",
+    wiseExample.replace("w3sat", "w4sat"),
+    wiseExample.replace("w4sat", "password"),
+    wiseHeader + "\n" + (example + "\n").repeat(5001),
+  ])
+    assert.throws(() => screenInfrared(text))
 })
 test("research lab benchmarks and negative controls", () => {
   assert.equal(wasp.length, 120)
