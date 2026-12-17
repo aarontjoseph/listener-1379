@@ -149,6 +149,27 @@ In the star cloud select Radio, Verify or Verify + radio, choose a campaign and 
 
 Download `/campaigns.json` to map a window to a stable key, target, frequency band, input path and SHA-256 digest. The key combines the campaign, method and zero-based offset within that campaign. For example, displayed window 263 is `cadence-v1/cadence-1/6`. The manifest contains no participant information. Evidence replay checks release metadata when present and continues to support older records using their original IDs, provenance, measurements and verified input bytes.
 
+## Reproduce an entire radio campaign offline
+
+Use the same Listener release and Node 24 on each machine. Give each worker a different rank, starting at 1. For example, split the 144 cadence windows evenly between two computers. Each runs one command in the extracted local app or source directory.
+
+```sh
+node radio-cluster.mjs run cadence-v1 2 results 1
+node radio-cluster.mjs run cadence-v1 2 results 2
+```
+
+Copy both `radio-audit-1-cadence-v1-*-of-2.json` files into one `results` folder. The coordinator runs the following command without needing the recording.
+
+```sh
+node radio-cluster.mjs merge cadence-v1 2 results
+```
+
+The merge reports 144 matched windows only if every rank's assigned IDs and the combined SHA-256 digest match this release. Missing or malformed parts are listed by rank. Rerun missing ranks directly. For a damaged file use a fresh directory and copy in the good parts. Existing files are never replaced. If the digest differs, repeat the campaign in a clean directory.
+
+For the other 256 windows, substitute `hip35136-v1` throughout. Each computing worker needs a verified local `hip.fil` or `LISTENER_RECORDING` path. Neither command downloads data. Choose any worker count from one through the number of windows and keep that count fixed for the merge.
+
+Workers check the input bytes and compare two calculations. They exchange window IDs, digests and assignment metadata. The beta build checks the combined digest against the frozen campaign measurements. This tests numerical reproducibility on archived data. Results can be copied, so a matching digest cannot authenticate contributors or establish an independent observation. The audit uses no AI and awards no leaderboard points.
+
 ## Volunteer CPU worker
 
 To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. The workers then restart with their temporary sessions to repeat other pilots’ flagged windows. The benchmark checks for missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.

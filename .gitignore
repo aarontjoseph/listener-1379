@@ -11,6 +11,7 @@ sample-*.f32
 hip.fil.*.tmp
 *.sqlite*
 listener-backup-*/
+radio-audit-1-*.json
 *.gz
 *.fits
 *.session

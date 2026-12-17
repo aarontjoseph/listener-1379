@@ -12,7 +12,8 @@ import { community } from "./community.mjs"
 import { Readable } from "node:stream"
 import { createHash, scryptSync } from "node:crypto"
 import { unzipSync } from "fflate"
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
+import { promisify } from "node:util"
 import {
   mkdtempSync,
   mkdirSync,
@@ -145,6 +146,72 @@ test("portable backup captures committed WAL research, skips access records and 
   assert.equal(run(check).status, 1)
 })
 
+test("offline radio clusters reproduce both releases and reject missing, changed or mixed assignments", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-audit-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const invoke = promisify(execFile)
+  for (const [campaign, windows] of [
+    ["cadence-v1", 144],
+    ["hip35136-v1", 256],
+  ]) {
+    const call = (rank, env = process.env) =>
+      invoke(
+        process.execPath,
+        [
+          "radio-cluster.mjs",
+          rank ? "run" : "merge",
+          campaign,
+          "3",
+          dir,
+          ...(rank ? [String(rank)] : []),
+        ],
+        { encoding: "utf8", env, timeout: 30000 },
+      )
+    const offline = {
+      ...process.env,
+      LISTENER_RECORDING: join(dir, "missing.fil"),
+    }
+    if (windows === 256)
+      await assert.rejects(call(1, offline), /No download attempted/)
+    await assert.rejects(call(4), { code: 2 })
+    const partial = await Promise.all(
+      [1, 3].map((rank) => call(rank, windows === 144 ? offline : process.env)),
+    )
+    await assert.rejects(
+      call(),
+      (e) => e.code === 1 && JSON.parse(e.stdout).missing.join() === "2",
+    )
+    const last = await call(2)
+    assert.equal(
+      [...partial, last].reduce(
+        (n, r) => n + JSON.parse(r.stdout).processed,
+        0,
+      ),
+      windows,
+    )
+    await assert.rejects(call(2), /already exists/)
+    assert.equal(
+      JSON.parse((await call(undefined, offline)).stdout).matchedWindows,
+      windows,
+    )
+    const path = join(dir, "radio-audit-1-" + campaign + "-2-of-3.json")
+    const packet = JSON.parse(readFileSync(path, "utf8"))
+    assert.doesNotMatch(
+      JSON.stringify(packet),
+      /player|probe|hits|measurement|session/i,
+    )
+    packet.entries[0][1] = "0".repeat(64)
+    writeFileSync(path, JSON.stringify(packet))
+    await assert.rejects(call(), /digest mismatch/)
+    packet.part = 1
+    writeFileSync(path, JSON.stringify(packet))
+    await assert.rejects(
+      call(),
+      (e) => e.code === 1 && JSON.parse(e.stdout).invalid.join() === "2",
+    )
+  }
+})
+
 test("radio registry excludes private fields, groups repeats and replays both archives offline", (t) => {
   const run = (id) => ({
     id,
@@ -231,6 +298,24 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     writeFileSync(file, content, { flag: "wx" })
   }
   const root = join(dir, "Listener")
+  for (const mode of ["run", "merge"]) {
+    const output = execFileSync(
+      process.execPath,
+      [
+        "radio-cluster.mjs",
+        mode,
+        "cadence-v1",
+        "1",
+        "results",
+        ...(mode === "run" ? ["1"] : []),
+      ],
+      { cwd: root, encoding: "utf8", timeout: 15000 },
+    )
+    assert.equal(
+      JSON.parse(output)[mode === "run" ? "processed" : "matchedWindows"],
+      144,
+    )
+  }
   writeFileSync(
     join(root, "sample.json"),
     JSON.stringify(

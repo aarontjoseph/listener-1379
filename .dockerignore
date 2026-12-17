@@ -5,6 +5,7 @@
 !*.mjs
 !*.css
 !*.json
+radio-audit-1-*.json
 channel-check-data/
 channel-trial-data/
 **/reviewer.seed

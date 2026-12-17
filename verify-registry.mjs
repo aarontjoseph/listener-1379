@@ -1,7 +1,5 @@
 import { readFileSync, statSync } from "node:fs"
-import { section } from "./cadence.mjs"
-import { loadRecording } from "./power.mjs"
-import { checkedCadence, checkedPower, verifyBytes } from "./replay.mjs"
+import { offlineReader } from "./radio-audit.mjs"
 import { prepareRegistry } from "./registry.mjs"
 
 // Paths and URLs from the supplied report are never opened.
@@ -10,24 +8,10 @@ async function verify(file) {
   if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error("Invalid file")
   const input = JSON.parse(readFileSync(file, "utf8"))
   const results = prepareRegistry(input)
-  let slice,
-    cadences,
-    flags = 0
-  for (const { id, power, matches } of results) {
-    let measurement
-    if (power) {
-      slice ??= await loadRecording({ offline: true })
-      const samples = slice(id)
-      await verifyBytes(id, samples.buffer)
-      measurement = checkedPower(samples, id)
-    } else {
-      cadences ??= JSON.parse(
-        readFileSync(new URL("./cadences.json", import.meta.url), "utf8"),
-      )
-      const scans = section(cadences, id)
-      await verifyBytes(id, Buffer.from(JSON.stringify(scans)))
-      measurement = checkedCadence(scans, id)
-    }
+  const read = offlineReader()
+  let flags = 0
+  for (const { id, matches } of results) {
+    const measurement = await read(id)
     if (measurement.hits) flags++
     if (!matches(measurement)) throw Error("Mismatch")
   }

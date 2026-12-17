@@ -4,7 +4,8 @@ import { slice } from "./data.mjs"
 import { caseIndex } from "./cases.mjs"
 import history from "./case-history.json" with { type: "json" }
 import { verifyBytes, checkedPower, checkedCadence } from "./replay.mjs"
-import { verifyCampaigns, identity } from "./campaigns.mjs"
+import { campaigns, verifyCampaigns, identity } from "./campaigns.mjs"
+import { fingerprint, verifyRoot } from "./radio-audit.mjs"
 import { count, band, source, sha } from "./science.mjs"
 import { archive, section, total, hostFor, windowLabel } from "./cadence.mjs"
 const raw = readFileSync("cadences.json")
@@ -55,6 +56,13 @@ for (let id = 0; id < total; id++) {
   }
 }
 await verifyCampaigns(references)
+for (const campaign of campaigns)
+  verifyRoot(
+    campaign,
+    references
+      .slice(campaign.start, campaign.end)
+      .map((r) => fingerprint(r.id, r.measurement)),
+  )
 for (const r of references) r.release = identity(r.id)
 caseIndex(history, references)
 writeFileSync(".generated/references.json", JSON.stringify(references))
