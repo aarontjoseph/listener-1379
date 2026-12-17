@@ -222,11 +222,9 @@ function LifeSearch({ target }: { target: Star }) {
 }
 import { AllocationPanel } from "./AllocationPanel"
 import {
-  allocation,
+  approve,
   budgetUnsaved,
   available,
-  dayKey,
-  preference,
   reportedTokens,
   reserveSize,
   withAllocation,
@@ -435,7 +433,7 @@ async function interpret(
     approval,
     body.messages[0].content,
     signal,
-    async () => {
+    async (signal) => {
       if (provider === "ChatGPT") {
         const response = await fetch("/api/chat/review", {
           method: "POST",
@@ -758,11 +756,7 @@ export function useSurvey(
     )
       return
     const { provider } = config
-    const approval = {
-      provider,
-      day: dayKey(),
-      limit: allocation(preference(provider)),
-    }
+    const approval = approve(provider)
     if (!available(approval)) {
       warn("Enter a daily budget with tokens left for research.")
       return
@@ -846,11 +840,7 @@ export function useSurvey(
   function enable() {
     showBatch("")
     const provider = config.provider
-    const approval = {
-      provider,
-      day: dayKey(),
-      limit: allocation(preference(provider)),
-    }
+    const approval = approve(provider)
     const remaining = available(approval)
     if (!remaining) {
       warn("Enter a daily budget with tokens left for research.")
@@ -1560,14 +1550,7 @@ export function Survey({
         ? reviewPrompt(nextSaved)
         : ""
   const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
-  const missing = nextReserve
-    ? nextReserve -
-      available({
-        provider: c.provider,
-        day: dayKey(),
-        limit: allocation(preference(c.provider)),
-      })
-    : 0
+  const missing = nextReserve ? nextReserve - available(approve(c.provider)) : 0
   const savedTitles = {
     radio: "Radio windows",
     tess: "TESS transits",

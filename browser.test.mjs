@@ -10,7 +10,7 @@ import { benchmark as detectorDigest } from "./channel-check.mjs"
 
 test(
   "isolated desktop and mobile research flows",
-  { timeout: 160000 },
+  { timeout: 200000 },
   async (t) => {
     assert.ok(
       existsSync("hip.fil") && existsSync("dist/index.html"),
@@ -291,14 +291,21 @@ test(
       },
     )
     await t.test(
-      "a failed budget reduction blocks the previous allowance until a successful edit",
+      "a failed budget reduction removes the previous allowance across tabs and reloads",
       async () => {
-        const p = await page(1440, 900)
+        const p = await page(1440, 900, true)
         await p.goto(origin + "/?setup=ai")
         await p.getByText(/ChatGPT connected/).waitFor()
         const daily = p.getByPlaceholder("Enter your total")
         const enable = p.getByText("Enable automatic reviews", { exact: true })
         await daily.fill("50000")
+        const other = await p.context().newPage()
+        await other.goto(origin + "/?setup=ai")
+        await other.getByText(/ChatGPT connected/).waitFor()
+        await other
+          .getByText("Enable automatic reviews", { exact: true })
+          .click()
+        await other.getByText(/AI · 10,000 tokens/).waitFor()
         await p.evaluate(() => {
           const save = Storage.prototype.setItem
           Storage.prototype.setItem = function (k, v) {
@@ -311,16 +318,62 @@ test(
         await p.getByText(/Budget could not be saved/).waitFor()
         assert.ok(await enable.isDisabled())
         assert.equal(
-          await p.evaluate(
-            () => JSON.parse(localStorage.getItem("allocation:ChatGPT")).daily,
-          ),
-          50000,
+          await p.evaluate(() => localStorage.getItem("allocation:ChatGPT")),
+          null,
         )
+        await other.getByText("AI setup", { exact: true }).click()
+        await other.getByPlaceholder("Enter your total").waitFor()
+        assert.equal(
+          await other.getByPlaceholder("Enter your total").inputValue(),
+          "",
+        )
+        await p.reload()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(await daily.inputValue(), "")
         await daily.fill("15000")
         await enable.click()
         await p.getByText(/AI · 3,000 tokens/).waitFor()
         assert.equal(reviews.length, 0)
-        await p.close()
+        await p.context().close()
+      },
+    )
+    await t.test(
+      "clearing a budget aborts an in-flight review across tabs while numerical scans finish",
+      async () => {
+        const p = await page(1440, 900, true)
+        const other = await p.context().newPage()
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await other.goto(origin + "/?setup=ai")
+        await other.getByText(/ChatGPT connected/).waitFor()
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("1 parallel probes").click()
+        const pending = Promise.withResolvers()
+        await p.route("**/api/chat/review", (route) => pending.resolve(route), {
+          times: 1,
+        })
+        await p.getByText("Auto scan", { exact: true }).click()
+        const route = await pending.promise
+        const failed = p.waitForEvent("requestfailed", (request) =>
+          request.url().endsWith("/api/chat/review"),
+        )
+        await other.getByText("Clear ChatGPT budget across tabs").click()
+        await failed
+        await route.abort().catch(() => {})
+        await other.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        const ledger = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        )
+        assert.ok(ledger.held > 2048)
+        assert.equal(ledger.used, 0)
+        assert.equal(reviews.length, 0)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Enable automatic reviews", { exact: true }).waitFor()
+        await p.context().close()
       },
     )
     await t.test(

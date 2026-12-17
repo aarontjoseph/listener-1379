@@ -55,8 +55,8 @@ export function AllocationPanel({
       <legend>Today's {provider} research</legend>
       {budgetUnsaved(provider) && (
         <p role="alert">
-          Budget could not be saved. Reviews are paused in this tab. Check
-          browser storage and edit the budget again.
+          Budget could not be saved. Reviews are paused in this tab. Check other
+          tabs and browser storage before setting a new budget.
         </p>
       )}
       <label>
@@ -87,6 +87,15 @@ export function AllocationPanel({
       <strong>
         {left.toLocaleString()} of {cap.toLocaleString()} tokens left
       </strong>
+      {!locked && cap > 0 && (
+        <button type="button" onClick={() => set({ ...setting, daily: 0 })}>
+          Clear {provider} budget across tabs
+        </button>
+      )}
+      <p>
+        Changing this budget stops {provider} reviews in other Listener tabs on
+        this site. Sent requests may still use tokens.
+      </p>
       {reserve !== undefined && !locked && (
         <p role="status">
           This review reserves {reserve.toLocaleString()} tokens.{" "}

@@ -46,14 +46,7 @@ import { stability } from "./science.mjs"
 import { useState, useEffect, useRef } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
-import {
-  allocation,
-  dayKey,
-  preference,
-  reserveSize,
-  withAllocation,
-  chatFailure,
-} from "./allocation"
+import { approve, reserveSize, withAllocation, chatFailure } from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
 import { X, ArrowRight, Radio, ShieldCheck } from "lucide-react"
 import "./expedition.css"
@@ -501,17 +494,17 @@ function Review({
         controller.current.signal,
         AbortSignal.timeout(60000),
       ])
-      const send = async () => {
+      const send = async (requestSignal = signal) => {
         const response = chat
           ? await fetch("/api/chat/review", {
               method: "POST",
-              signal,
+              signal: requestSignal,
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ input, model, connectionId }),
             })
           : await fetch(url + "/chat/completions", {
               method: "POST",
-              signal,
+              signal: requestSignal,
               headers: {
                 "Content-Type": "application/json",
                 ...(provider === "Ollama"
@@ -551,16 +544,7 @@ function Review({
       const { data } =
         provider === "Ollama"
           ? await send()
-          : await withAllocation(
-              {
-                provider,
-                limit: allocation(preference(provider)),
-                day: dayKey(),
-              },
-              input,
-              signal,
-              send,
-            )
+          : await withAllocation(approve(provider), input, signal, send)
       const followup = data.choices?.[0]?.message.content
         ?.split("\n")[0]
         ?.trim()

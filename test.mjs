@@ -2560,6 +2560,7 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   const {
     dayKey,
     allocation,
+    approve,
     ledger,
     available,
     preference,
@@ -2609,6 +2610,20 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     /New day/,
   )
   assert.equal(calls, 0)
+  // Even a rapid edit back to the original amount must invalidate queued work.
+  const edit = (revision) =>
+    storage.set(
+      preferenceKey(provider),
+      JSON.stringify({ daily: 25000, percent: 20, revision }),
+    )
+  edit("first")
+  const previous = approve(provider)
+  edit("restored")
+  assert.equal(available(previous), 0)
+  await assert.rejects(send(review, previous), /reserve/)
+  assert.equal(available(approve(provider)), 5000)
+  assert.equal(calls, 0)
+  edit(undefined)
   await send(review)
   assert.equal(available(approval), 4600)
   const reserve = reserveSize(provider, prompt)

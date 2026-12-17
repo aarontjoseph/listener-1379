@@ -3,6 +3,7 @@ export type Approval = {
   provider: string
   day: string
   limit: number
+  revision?: string
   expired?: () => boolean
 }
 
@@ -26,25 +27,68 @@ export function budgetUnsaved(provider: string) {
   return unsaved.has(provider)
 }
 export function savePreference(provider: string, next: Allowance) {
+  const key = preferenceKey(provider)
   try {
-    localStorage.setItem(preferenceKey(provider), JSON.stringify(next))
+    const previous = preference(provider)
+    if (
+      !unsaved.has(provider) &&
+      previous.daily === next.daily &&
+      previous.percent === next.percent &&
+      allocation(next)
+    )
+      return
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        daily: next.daily,
+        percent: next.percent,
+        revision: crypto.randomUUID(),
+      }),
+    )
     unsaved.delete(provider)
   } catch {
     unsaved.add(provider)
+    // Removing a stale grant can still succeed when writes exceed quota.
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Storage may be completely blocked. Keep this tab disarmed.
+    }
   }
   window.dispatchEvent(new Event("listener-budget"))
 }
-export function preference(provider: string): Allowance {
+export function preference(
+  provider: string,
+): Allowance & { revision?: string } {
   if (unsaved.has(provider)) return { daily: 0, percent: 20 }
   try {
     const saved = JSON.parse(
       localStorage.getItem(preferenceKey(provider)) || "null",
     )
-    if (saved && allocation(saved)) return saved
+    if (
+      saved &&
+      (allocation(saved) ||
+        (saved.daily === 0 &&
+          allocation({ percent: saved.percent, daily: 100 })))
+    )
+      return saved
   } catch {
     // An unreadable preference grants no allowance.
   }
   return { daily: 0, percent: 20 }
+}
+export function approve(provider: string): Approval {
+  const setting = preference(provider)
+  return {
+    provider,
+    day: dayKey(),
+    limit: allocation(setting),
+    revision: setting.revision,
+  }
+}
+function currentBudget(approval: Approval) {
+  const setting = preference(approval.provider)
+  return setting.revision === approval.revision ? allocation(setting) : 0
 }
 function calendarDay(value: string) {
   if (typeof value !== "string" || !/^\d{4}-\d{1,2}-\d{1,2}$/.test(value))
@@ -83,7 +127,7 @@ export function available(approval: Approval) {
   if (record.invalid) return 0
   return Math.max(
     0,
-    Math.min(approval.limit, allocation(preference(approval.provider))) -
+    Math.min(approval.limit, currentBudget(approval)) -
       record.used -
       record.held,
   )
@@ -121,8 +165,35 @@ export async function chatFailure(response: Response): Promise<never> {
 export async function withAllocation<T extends { tokens?: number }>(
   approval: Approval,
   prompt: string,
+  parent: AbortSignal,
+  send: (signal: AbortSignal) => Promise<T>,
+) {
+  const changed = new AbortController()
+  const signal = AbortSignal.any([parent, changed.signal])
+  const check = () => {
+    if (!currentBudget(approval))
+      changed.abort(
+        Error("Budget changed. Review the new allocation and opt in again."),
+      )
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", check)
+    window.addEventListener("listener-budget", check)
+  }
+  try {
+    return await dispatch(approval, prompt, signal, send)
+  } finally {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", check)
+      window.removeEventListener("listener-budget", check)
+    }
+  }
+}
+async function dispatch<T extends { tokens?: number }>(
+  approval: Approval,
+  prompt: string,
   signal: AbortSignal,
-  send: () => Promise<T>,
+  send: (signal: AbortSignal) => Promise<T>,
 ) {
   const { provider, day } = approval
   const key = ledgerKey(provider)
@@ -148,7 +219,7 @@ export async function withAllocation<T extends { tokens?: number }>(
     )
     let result: T
     try {
-      result = await send()
+      result = await send(signal)
     } catch (error) {
       // Only a definite loopback refusal before dispatch can undo this hold.
       if (
