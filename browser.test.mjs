@@ -1752,12 +1752,41 @@ test(
         const limit = p.getByLabel("Maximum reviews")
         const start = p.getByText("Review saved windows", { exact: true })
         assert.equal(await limit.inputValue(), "1")
+        const windowChoice = p.getByLabel("Saved radio window")
+        assert.equal(await windowChoice.locator("option").count(), 3)
+        await windowChoice.selectOption("256")
+        assert.equal(await limit.getAttribute("max"), "1")
+        const preview = p.getByText("Replay and preview prompt", {
+          exact: true,
+        })
+        const prompt = p.locator(".autoScan pre")
+        await p.route(
+          origin + "/api/cadence/256",
+          (r) => r.fulfill({ json: [] }),
+          { times: 1 },
+        )
+        await preview.click()
+        await p.getByText(/Observation checksum mismatch/).waitFor()
+        assert.ok(await start.isDisabled())
+        await preview.click()
+        const unflagged = await prompt.textContent()
+        assert.match(unflagged, /cadence-v1\/cadence-1\/0/)
+        assert.doesNotMatch(unflagged, /PRIVATE|PrivatePilot|PrivateProbe/)
+        assert.equal(reviews.length, initial)
+        await windowChoice.selectOption("")
+        assert.equal(await prompt.count(), 0)
         await limit.fill("3")
         assert.ok(await start.isDisabled())
         await limit.fill("2")
         await p.getByPlaceholder("Enter your total").fill("1000")
         await start.click()
         await p.getByText(/This review needs a reserve/).waitFor()
+        assert.equal(reviews.length, initial)
+        await preview.click()
+        const flagged = await prompt.textContent()
+        assert.match(flagged, /cadence-v1\/cadence-1\/6/)
+        await p.getByText(/The next review needs/).waitFor()
+        assert.ok(await start.isDisabled())
         assert.equal(reviews.length, initial)
         await p.getByPlaceholder("Enter your total").fill("50000")
         let paused
@@ -1781,6 +1810,8 @@ test(
         await start.click()
         await p.getByText(/Saved 2 private reviews/).waitFor()
         assert.equal(reviews.length, initial + 2)
+        assert.equal(reviews[initial].input, flagged)
+        assert.equal(reviews[initial + 1].input, unflagged)
         assert.match(reviews[initial].input, /cadence-v1\/cadence-1\/6/)
         assert.match(reviews[initial].input, /"controlMatchesWithin600Hz":4/)
         assert.match(reviews[initial].input, /"reversed":26.76/)
@@ -1886,6 +1917,30 @@ test(
           new Set([report, ...report.previous].map((r) => r.windowId)),
           new Set(ids),
         )
+        const first = reviews.length
+        const selected = report.previous[0].windowId
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByLabel("Saved radio window").selectOption(String(selected))
+        await p.getByText("Replay and preview prompt", { exact: true }).click()
+        const prompt = await p.locator(".autoScan pre").textContent()
+        assert.match(prompt, /aboveThresholdByThird/)
+        assert.equal(reviews.length, first)
+        await p.getByText("Review saved windows", { exact: true }).click()
+        await p.getByText(/Saved 1 private review in Log/).waitFor()
+        assert.equal(reviews.length, first + 1)
+        assert.equal(reviews[first].input, prompt)
+        const updated = await p.evaluate(
+          () => JSON.parse(localStorage.getItem("survey1"))["HIP 35136"],
+        )
+        assert.equal(updated.windowId, report.windowId)
+        assert.equal(updated.previous[0].windowId, selected)
+        assert.equal(updated.previous[0].ai, "Simulated review")
+        assert.equal(updated.previous[1].ai, undefined)
+        assert.equal(updated.ai, undefined)
+        assert.equal(sends, 4)
+        assert.equal(launches.length, 3)
         await p.close()
       },
     )

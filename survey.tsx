@@ -4,6 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
+import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement } from "./submission"
 import { RadioChecks, radioContext } from "./RadioChecks"
 import { useState, useRef, useEffect, useMemo } from "react"
@@ -383,6 +384,16 @@ function reviewPrompt(
     })
   )
 }
+type SavedRun = ReturnType<typeof useResearch>["network"]["runs"][number]
+async function replayRadio(item: SavedRun, signal: AbortSignal) {
+  const measurement = await measure(item.id, signal)
+  try {
+    checkedPoints(item, measurement.result)
+  } catch {
+    throw Error("Archived measurement differs from your validated result.")
+  }
+  return measurement
+}
 async function interpret(
   approval: Approval,
   config: Config,
@@ -710,11 +721,18 @@ export function useSurvey(
   }
   const stopSaved = () => savedBatch.current?.abort()
   useEffect(() => stopSaved, [network.network.player])
-  async function reviewSaved(mode: SavedMode, limit: number, tessHost: string) {
+  async function reviewSaved(
+    mode: SavedMode,
+    limit: number,
+    tessHost: string,
+    radioId?: number,
+  ) {
     const pending =
-      mode === "tess" && tessHost
-        ? savedQueues.tess.filter((s) => s.hostname === tessHost)
-        : savedQueues[mode]
+      mode === "radio" && radioId !== undefined
+        ? savedQueues.radio.filter((r) => r.id === radioId)
+        : mode === "tess" && tessHost
+          ? savedQueues.tess.filter((s) => s.hostname === tessHost)
+          : savedQueues[mode]
     if (
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
@@ -763,23 +781,14 @@ export function useSurvey(
             report = { transit, summary: transit.summary }
           } else report = saved
         } else {
-          const { id, result } = item
+          const { id } = item
           const target = stars.find((t) => t.hostname === hostFor(id))
           if (!target || reviewedWindow(current.current, id)) continue
           s = target
           showBatch(
             `Reviewing ${done + 1} of ${limit} · ${s.hostname} · #${id + 1}`,
           )
-          measurement = await measure(id, ctl.signal)
-          const computed = measurement.result
-          if (
-            !Object.keys(computed).every(
-              (key) => Reflect.get(computed, key) === Reflect.get(result, key),
-            )
-          )
-            throw Error(
-              "Archived measurement differs from your validated result.",
-            )
+          measurement = await replayRadio(item, ctl.signal)
           report = {
             windowId: id,
             summary:
@@ -1389,18 +1398,73 @@ export function Survey({
     ? savedChoice
     : savedModes[0]
   const [tessChoice, chooseTess] = useState("")
+  const [radioChoice, chooseRadio] = useState<number>()
+  const selectedRun =
+    savedMode === "radio"
+      ? a.savedQueues.radio.find((r) => r.id === radioChoice)
+      : undefined
   const tessHost =
     savedMode === "tess" &&
     a.savedQueues.tess.some((t) => t.hostname === tessChoice)
       ? tessChoice
       : ""
-  useEffect(() => changeBatch(1), [savedMode, tessHost])
-  const batch = tessHost
-    ? a.savedQueues.tess.filter((s) => s.hostname === tessHost)
-    : savedMode
-      ? a.savedQueues[savedMode]
-      : []
+  useEffect(() => changeBatch(1), [savedMode, tessHost, selectedRun?.id])
+  const batch = selectedRun
+    ? [selectedRun]
+    : tessHost
+      ? a.savedQueues.tess.filter((s) => s.hostname === tessHost)
+      : savedMode
+        ? a.savedQueues[savedMode]
+        : []
   const nextSaved = batch[0]
+  const radioRun =
+    mode === "AI" && nextSaved && "id" in nextSaved ? nextSaved : undefined
+  // Polling replaces run objects. Invalidate the preview only when the
+  // validated observation or pilot changes, not on every poll.
+  const radioKey =
+    radioRun &&
+    JSON.stringify([
+      radioRun.player,
+      radioRun.id,
+      radioRun.points,
+      radioRun.result,
+    ])
+  const [radioPreview, setRadioPreview] = useState<{
+    key: string
+    prompt?: string
+    error?: string
+  }>()
+  const previewRequest = useRef<AbortController | null>(null)
+  function cancelPreview() {
+    previewRequest.current?.abort()
+    previewRequest.current = null
+    setRadioPreview(undefined)
+  }
+  useEffect(() => {
+    cancelPreview()
+    return () => previewRequest.current?.abort()
+  }, [radioKey, a.auto, a.reviewing])
+  async function previewRadio() {
+    if (!radioRun || !radioKey || a.reviewing || a.auto) return
+    cancelPreview()
+    const ctl = new AbortController()
+    previewRequest.current = ctl
+    setRadioPreview({ key: radioKey })
+    try {
+      const target = stars.find((s) => s.hostname === hostFor(radioRun.id))
+      if (!target) throw Error("Unknown radio target.")
+      const measurement = await replayRadio(radioRun, ctl.signal)
+      ctl.signal.throwIfAborted()
+      setRadioPreview({
+        key: radioKey,
+        prompt: reviewPrompt(target, { windowId: radioRun.id }, measurement),
+      })
+    } catch (error) {
+      if (!ctl.signal.aborted)
+        setRadioPreview({ key: radioKey, error: String(error) })
+    }
+  }
+  const radioCheck = radioPreview?.key === radioKey ? radioPreview : undefined
   const tessStar =
     mode === "AI" &&
     savedMode === "tess" &&
@@ -1432,13 +1496,15 @@ export function Survey({
       active = false
     }
   }, [tessStar, storedTransit])
-  const nextPrompt = tessStar
-    ? preview.source === storedTransit
-      ? preview.prompt
-      : ""
-    : mode === "AI" && nextSaved && "hostname" in nextSaved
-      ? reviewPrompt(nextSaved)
-      : ""
+  const nextPrompt = radioRun
+    ? radioCheck?.prompt
+    : tessStar
+      ? preview.source === storedTransit
+        ? preview.prompt
+        : ""
+      : mode === "AI" && nextSaved && "hostname" in nextSaved
+        ? reviewPrompt(nextSaved)
+        : ""
   const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
   const missing = nextReserve
     ? nextReserve -
@@ -2197,13 +2263,39 @@ export function Survey({
                             </select>
                           </label>
                         )}
+                      {radioRun && a.savedQueues.radio.length > 1 && (
+                        <label>
+                          Window
+                          <select
+                            aria-label="Saved radio window"
+                            style={{ flex: 1, minWidth: 0 }}
+                            value={selectedRun?.id ?? ""}
+                            onChange={(e) =>
+                              chooseRadio(
+                                e.target.value === ""
+                                  ? undefined
+                                  : Number(e.target.value),
+                              )
+                            }
+                          >
+                            <option value="">Flagged first</option>
+                            {a.savedQueues.radio.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {hostFor(r.id)} #{r.id + 1}
+                                {r.result.hits ? " · flagged" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       {"id" in nextSaved ? (
                         <p>
-                          {batch.length} unreviewed · flagged windows first.
-                          Next is {hostFor(nextSaved.id)} #{nextSaved.id + 1}.
-                          Each review rechecks the archive and sends one
-                          measurement with catalog context to {c.provider}. No
-                          new claims or points.
+                          {batch.length} unreviewed
+                          {!selectedRun && " · flagged windows first"}. Next is{" "}
+                          {hostFor(nextSaved.id)} #{nextSaved.id + 1}. Each
+                          review rechecks the archive and sends one measurement
+                          with catalog context to {c.provider}. No new claims or
+                          points.
                         </p>
                       ) : (
                         <p>
@@ -2218,6 +2310,26 @@ export function Survey({
                             " Estimated sizes need confirmation."}
                         </p>
                       )}
+                      {radioRun && !nextPrompt && (
+                        <>
+                          {radioCheck?.error && (
+                            <p role="alert">{radioCheck.error}</p>
+                          )}
+                          {radioCheck && !radioCheck.error ? (
+                            <button onClick={cancelPreview}>
+                              Cancel replay
+                            </button>
+                          ) : (
+                            <button onClick={previewRadio}>
+                              Replay and preview prompt
+                            </button>
+                          )}
+                          <p>
+                            Checks the next archived window locally without
+                            using AI or tokens.
+                          </p>
+                        </>
+                      )}
                       {tessStar && !nextPrompt && (
                         <p role="status">
                           {(preview.source === storedTransit &&
@@ -2226,7 +2338,7 @@ export function Survey({
                         </p>
                       )}
                       {nextPrompt && (
-                        <details>
+                        <details open={radioRun ? true : undefined}>
                           <summary>
                             Preview next prompt · {nextReserve.toLocaleString()}{" "}
                             tokens reserved on send
@@ -2261,6 +2373,7 @@ export function Survey({
                       <button
                         disabled={
                           unavailable ||
+                          (!!radioCheck && !nextPrompt) ||
                           (savedMode === "tess" && !nextPrompt) ||
                           missing > 0 ||
                           !Number.isSafeInteger(batchSize) ||
@@ -2268,7 +2381,12 @@ export function Survey({
                           batchSize > batch.length
                         }
                         onClick={() =>
-                          void a.reviewSaved(savedMode, batchSize, tessHost)
+                          void a.reviewSaved(
+                            savedMode,
+                            batchSize,
+                            tessHost,
+                            selectedRun?.id,
+                          )
                         }
                       >
                         {savedMode === "radio"
