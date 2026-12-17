@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto"
-import { readFileSync, writeFileSync, mkdirSync, lstatSync } from "node:fs"
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  lstatSync,
+  linkSync,
+  unlinkSync,
+  rmdirSync,
+  existsSync,
+} from "node:fs"
 import hashes from "./cluster-hashes.json" with { type: "json" }
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -121,12 +130,21 @@ function readShard(dir, rank, size, version) {
     )
   return part.reports
 }
-function inspect(dir, size, version) {
+function inspect(dir, size, version, skipReserved = false) {
   assignments(1, size)
   const valid = new Map(),
     missing = [],
+    reserved = [],
     invalid = []
   for (let rank = 1; rank <= size; rank++) {
+    if (
+      skipReserved &&
+      existsSync(filename(dir, rank, size, version) + ".working")
+    ) {
+      missing.push(rank)
+      reserved.push(rank)
+      continue
+    }
     try {
       valid.set(rank, readShard(dir, rank, size, version))
     } catch (error) {
@@ -146,6 +164,7 @@ function inspect(dir, size, version) {
   )
   return {
     valid,
+    reserved,
     status: {
       version,
       size,
@@ -158,6 +177,65 @@ function inspect(dir, size, version) {
 }
 export function clusterStatus(dir, size, version = timingVersion) {
   return inspect(dir, size, version).status
+}
+function publish(staged, file) {
+  try {
+    linkSync(staged, file)
+  } catch (error) {
+    // Some shared volumes disallow hard links. Keep the reservation until
+    // the exclusive write finishes and never truncate an existing result.
+    if (!["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"].includes(error.code))
+      throw error
+    writeFileSync(file, readFileSync(staged), { flag: "wx" })
+  }
+}
+// Workers on a trusted shared filesystem claim one rank at a time.
+export async function fill(
+  dir,
+  size,
+  version = timingVersion,
+  limit = size,
+  signal,
+) {
+  assignments(1, size)
+  filename(dir, 1, size, version)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > size)
+    throw Error("Set the task limit between 1 and the pool size.")
+  mkdirSync(dir, { recursive: true })
+  const completed = []
+  let windows = 0
+  for (let rank = 1; rank <= size && completed.length < limit; rank++) {
+    if (signal?.aborted) break
+    const file = filename(dir, rank, size, version)
+    if (existsSync(file)) continue
+    const lock = file + ".working"
+    try {
+      mkdirSync(lock)
+    } catch (error) {
+      if (error.code === "EEXIST") continue
+      throw error
+    }
+    let staged
+    try {
+      // The previous owner may have finished between the check and mkdir.
+      if (existsSync(file)) continue
+      staged = await runShard(lock, rank, size, version)
+      readShard(lock, rank, size, version)
+      try {
+        publish(staged.file, file)
+      } catch (error) {
+        if (error.code === "EEXIST") continue
+        throw error
+      }
+      completed.push(rank)
+      windows += staged.windows
+    } finally {
+      if (staged) unlinkSync(staged.file)
+      rmdirSync(lock)
+    }
+  }
+  const { status, reserved } = inspect(dir, size, version, true)
+  return { completed, windows, reserved, status }
 }
 export async function recover(dir, size, destination, version = timingVersion) {
   const { valid, status } = inspect(dir, size, version)
@@ -209,7 +287,24 @@ if (
   try {
     const [action, ...args] = process.argv.slice(2)
     const version = action?.startsWith("pulse-") ? pulseVersion : timingVersion
-    if (["run", "pulse-run"].includes(action) && args.length === 3) {
+    if (
+      ["fill", "pulse-fill"].includes(action) &&
+      [2, 3].includes(args.length)
+    ) {
+      const [size, dir, limit = size] = args
+      const ctl = new AbortController()
+      for (const event of ["SIGINT", "SIGTERM"])
+        process.once(event, () => ctl.abort())
+      const report = await fill(
+        dir,
+        Number(size),
+        version,
+        Number(limit),
+        ctl.signal,
+      )
+      console.log(JSON.stringify(report, null, 2))
+      if (report.status.invalid.length) process.exitCode = 1
+    } else if (["run", "pulse-run"].includes(action) && args.length === 3) {
       const [rank, size, dir] = args
       console.log(await runShard(dir, Number(rank), Number(size), version))
     } else if (
@@ -237,7 +332,7 @@ if (
       console.log(JSON.stringify(merge(dir, Number(size), version), null, 2))
     } else
       throw Error(
-        "Use run MACHINE SIZE DIR, status SIZE DIR, recover SIZE DIR NEW_DIR or merge SIZE DIR. Prefix with pulse- for Lighthouse.",
+        "Use fill SIZE DIR [LIMIT], run MACHINE SIZE DIR, status SIZE DIR, recover SIZE DIR NEW_DIR or merge SIZE DIR. Prefix with pulse- for Lighthouse.",
       )
   } catch (error) {
     console.error(

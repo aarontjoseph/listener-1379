@@ -74,7 +74,8 @@ import {
   replayPacket,
   packetLimit,
 } from "./replay.mjs"
-import { execFileSync } from "node:child_process"
+import { execFileSync, execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { byColumn, byFrequency } from "./crosscheck.mjs"
 
 test("local beta relay keeps discovery, credentials and private fields separate", async () => {
@@ -547,6 +548,7 @@ import { timing, plantedBright } from "./calibration.mjs"
 import {
   assignments,
   clusterStatus,
+  fill,
   recover,
   runShard,
   merge,
@@ -554,6 +556,7 @@ import {
 } from "./timing-cluster.mjs"
 import {
   mkdtempSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   writeFileSync,
@@ -671,6 +674,54 @@ test("distributed pulse checks restore cross-machine coincidences and reject alt
   writeFileSync(files[0], JSON.stringify(part))
   assert.throws(() => merge(dir, 3, pulseVersion), /published reference/)
   assert.deepEqual(clusterStatus(dir, 3, pulseVersion).invalid, [2])
+})
+test("autonomous cluster workers share ranks, respect limits and resume without replacing other work", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-fill-"))
+  const file = (rank) => join(dir, pulseVersion + "-" + rank + "-of-8.json")
+  const lock = file(2) + ".working"
+  mkdirSync(lock)
+  t.after(() => {
+    for (const name of readdirSync(dir)) {
+      if (name.endsWith(".working")) rmdirSync(join(dir, name))
+      else unlinkSync(join(dir, name))
+    }
+    rmdirSync(dir)
+  })
+  await assert.rejects(fill(dir, 8, pulseVersion, 0), /task limit/)
+  await assert.rejects(fill(dir, 8, pulseVersion, 9), /task limit/)
+  const stopped = await fill(dir, 8, pulseVersion, 8, AbortSignal.abort())
+  assert.deepEqual(stopped.completed, [])
+  const first = await fill(dir, 8, pulseVersion, 1)
+  assert.deepEqual(first.completed, [1])
+  assert.equal(first.windows, 32)
+  const before = readFileSync(file(1))
+  const launch = async () => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["timing-cluster.mjs", "pulse-fill", "8", dir, "2"],
+      { timeout: 30000 },
+    )
+    return JSON.parse(stdout)
+  }
+  const reports = await Promise.all([launch(), launch(), launch()])
+  assert.deepEqual(
+    reports.flatMap((r) => r.completed).sort(),
+    [3, 4, 5, 6, 7, 8],
+  )
+  assert.ok(reports.every((r) => r.windows === 64))
+  const waiting = await fill(dir, 8, pulseVersion)
+  assert.deepEqual(waiting.reserved, [2])
+  assert.deepEqual(waiting.completed, [])
+  assert.equal(waiting.status.verifiedWindows, 224)
+  assert.deepEqual(readFileSync(file(1)), before)
+  rmdirSync(lock)
+  assert.deepEqual((await fill(dir, 8, pulseVersion)).completed, [2])
+  assert.equal(merge(dir, 8, pulseVersion).windows, 256)
+  writeFileSync(file(2), "malformed")
+  const bad = await fill(dir, 8, pulseVersion)
+  assert.deepEqual(bad.status.invalid, [2])
+  assert.deepEqual(bad.completed, [])
+  assert.equal(readFileSync(file(2), "utf8"), "malformed")
 })
 test("cluster partitions every window once and rejects missing, misplaced and changed outputs", async (t) => {
   for (const size of [1, 3, 8, 256]) {

@@ -66,6 +66,22 @@ Open Research lab → Calibration to plant synthetic carriers in local copies of
 
 Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.
 
+### Let machines take the next available task
+
+On each trusted machine with access to the same writable results directory, run the same command. The example splits 256 windows into 32 tasks of eight windows each. Any number of workers can join. A faster machine can take more tasks as it finishes.
+
+```sh
+node timing-cluster.mjs fill 32 results
+```
+
+Each process reserves one task at a time, verifies its measurements against the published hashes and saves the result without replacing an existing file. To contribute at most four tasks, run `node timing-cluster.mjs fill 32 results 4`. Press Ctrl+C once to finish the current task and stop. For Lighthouse, use `pulse-fill` and `pulse-merge`.
+
+Workers exit when no unclaimed tasks remain or they reach their limit. The JSON report shows what this worker completed and which ranks were reserved during its final check. After all workers exit, run `node timing-cluster.mjs status 32 results` and then `node timing-cluster.mjs merge 32 results`. Repeat the fill command to pick up unclaimed work. Existing invalid files and abandoned `.working` directories are preserved. After a crash use the recovery procedure below in a fresh directory.
+
+Use a shared filesystem that supports exclusive directory and file creation. Separate cloud-synced copies can assign the same work twice. This mode uses local CPU time and the public recording only. It never starts cloud instances or sends model requests.
+
+### Assign specific tasks without shared storage
+
 For a four-machine job, assign each machine one command. The arguments are its one-based number, total number of machines and output directory.
 
 ```sh
