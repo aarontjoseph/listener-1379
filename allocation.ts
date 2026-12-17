@@ -101,12 +101,22 @@ export function reportedTokens(tokens: unknown): tokens is number {
     typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
   )
 }
-class LocalRejection extends Error {}
+export class ChatReviewError extends Error {
+  readonly status: number
+  readonly notSent: boolean
+  constructor(message: string, status: number, notSent: boolean) {
+    super(message)
+    this.status = status
+    this.notSent = notSent
+  }
+}
 export async function chatFailure(response: Response): Promise<never> {
   const result = await response.json()
-  if (result.notSent === true && [400, 401, 409].includes(response.status))
-    throw new LocalRejection(result.error)
-  throw Error(result.error || "ChatGPT review unavailable.")
+  throw new ChatReviewError(
+    result.error || "ChatGPT review unavailable.",
+    response.status,
+    result.notSent === true && [400, 401, 409].includes(response.status),
+  )
 }
 export async function withAllocation<T extends { tokens?: number }>(
   approval: Approval,
@@ -141,7 +151,11 @@ export async function withAllocation<T extends { tokens?: number }>(
       result = await send()
     } catch (error) {
       // Only a definite loopback refusal before dispatch can undo this hold.
-      if (provider === "ChatGPT" && error instanceof LocalRejection)
+      if (
+        provider === "ChatGPT" &&
+        error instanceof ChatReviewError &&
+        error.notSent
+      )
         localStorage.setItem(key, JSON.stringify(record))
       throw error
     }

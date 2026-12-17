@@ -198,6 +198,54 @@ test(
       },
     )
     await t.test(
+      "interrupted saved review clears stale sign-in, retains the reserve and leaves the Log alone",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "Gliese 12": { summary: "Original" },
+              "TRAPPIST-1": { summary: "Another" },
+            }),
+          ),
+        )
+        let attempts = 0
+        await p.route("**/api/chat/review", (r) => {
+          attempts++
+          return r.fulfill({
+            status: 409,
+            json: {
+              error:
+                "ChatGPT session ended during review. Reconnect in AI setup. Token reserve retained.",
+            },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const log = await p.evaluate(() => localStorage.getItem("survey1"))
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByLabel("Maximum reviews").fill("2")
+        const start = p.getByText("Review planet matches", { exact: true })
+        await start.click()
+        await p.getByText(/Token reserve retained/).waitFor()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(await p.getByLabel("ChatGPT model").count(), 0)
+        assert.ok(await start.isDisabled())
+        assert.equal(attempts, 1)
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          log,
+        )
+        const ledger = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        )
+        assert.equal(ledger.used, 0)
+        assert.ok(ledger.held > 2048)
+        await p.close()
+      },
+    )
+    await t.test(
       "disconnecting in another tab disarms AI without erasing the budget or sending reviews",
       async () => {
         const p = await page(1440, 900, true)

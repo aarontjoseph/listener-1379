@@ -58,10 +58,17 @@ export function connection(db, request = fetch, jwks = keys) {
   ).run(host)
   const pending = new Map(),
     sessions = new Map()
+  function endSession(id) {
+    const active = sessions.get(id)
+    if (!active) return
+    sessions.delete(id)
+    active.controller.abort()
+  }
   const sweep = setInterval(() => {
-    for (const records of [pending, sessions])
-      for (const [id, value] of records)
-        if (value.expires <= Date.now()) records.delete(id)
+    for (const [id, flow] of pending)
+      if (flow.expires <= Date.now()) pending.delete(id)
+    for (const [id, active] of sessions)
+      if (active.expires <= Date.now()) endSession(id)
   }, 60000)
   sweep.unref()
   return async function chat(req, res, path, body, send) {
@@ -182,8 +189,9 @@ export function connection(db, request = fetch, jwks = keys) {
           return back("permission")
         const id = nonce(),
           ttl = Math.min(3600, Math.floor(tokens.expires_in))
-        sessions.delete(session)
+        endSession(session)
         sessions.set(id, {
+          controller: new AbortController(),
           connectionId: randomUUID(),
           token: tokens.access_token,
           expires: Date.now() + ttl * 1000,
@@ -216,7 +224,7 @@ export function connection(db, request = fetch, jwks = keys) {
       pending.set(state, flow)
       // A cancelled or denied account switch must never fall back to billing
       // the previously connected participant.
-      sessions.delete(session)
+      endSession(session)
       res.setHeader("Set-Cookie", [
         stamp("discovery", "", 0),
         stamp("authorize", flow.bind, 600),
@@ -256,7 +264,7 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (path === "/api/chat/disconnect") {
       cancelAuthorization()
-      sessions.delete(session)
+      endSession(session)
       res.setHeader("Set-Cookie", [
         stamp("discovery", "", 0),
         stamp("authorize", "", 0),
@@ -279,10 +287,25 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     const ctl = new AbortController()
     res.once("close", () => ctl.abort())
-    const signal = AbortSignal.any([ctl.signal, AbortSignal.timeout(60000)])
+    const signal = AbortSignal.any([
+      ctl.signal,
+      active.controller.signal,
+      AbortSignal.timeout(
+        Math.max(0, Math.min(60000, active.expires - Date.now())),
+      ),
+    ])
     // Late responses from a previous session must not clear a new cookie.
     const replaced = () =>
       sessions.get(session) !== active || active.expires <= Date.now()
+    // An upstream request already started. Its usage may still be charged.
+    const interrupted = () =>
+      send(
+        {
+          error:
+            "ChatGPT session ended during review. Reconnect in AI setup. Token reserve retained.",
+        },
+        409,
+      )
     // Authorization and model access are separate. Keep the session
     // disconnectable without offering a model or a review connection ID.
     const unavailable = (modelError) =>
@@ -300,7 +323,7 @@ export function connection(db, request = fetch, jwks = keys) {
           if (replaced()) return send({ connected: false })
           if (!catalog.ok) {
             if (catalog.status === 401) {
-              sessions.delete(session)
+              endSession(session)
               res.setHeader("Set-Cookie", stamp("discovery", "", 0))
               return send(
                 { error: "Session expired. Connect ChatGPT again." },
@@ -369,8 +392,9 @@ export function connection(db, request = fetch, jwks = keys) {
           stream: true,
         }),
       })
-      if (response.status === 401 && !replaced()) {
-        sessions.delete(session)
+      if (replaced()) return interrupted()
+      if (response.status === 401) {
+        endSession(session)
         res.setHeader("Set-Cookie", stamp("discovery", "", 0))
         return send(
           { error: "ChatGPT session expired. Reconnect from AI setup." },
@@ -387,7 +411,10 @@ export function connection(db, request = fetch, jwks = keys) {
           },
           response.status,
         )
-      return send(await readReview(response.body))
+      const review = await readReview(response.body)
+      if (replaced()) return interrupted()
+      signal.throwIfAborted()
+      return send(review)
     } catch (error) {
       if (path === "/api/chat/status")
         return unavailable(
@@ -395,6 +422,7 @@ export function connection(db, request = fetch, jwks = keys) {
             ? "Model lookup timed out. Retry the connection."
             : "Could not load ChatGPT models. Check the network and retry.",
         )
+      if (replaced()) return interrupted()
       return send(
         { error: "ChatGPT connection failed. Check access or reconnect." },
         502,

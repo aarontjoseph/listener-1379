@@ -210,6 +210,7 @@ import {
   reserveSize,
   withAllocation,
   chatFailure,
+  ChatReviewError,
   type Approval,
 } from "./allocation"
 type Report = {
@@ -572,14 +573,29 @@ export function useSurvey(
       const log = readLog()
       if (id === undefined ? log[s.hostname]?.ai : reviewedWindow(log, id))
         return
-      const reviewed = await interpret(
-        approval,
-        config,
-        s,
-        report,
-        signal,
-        measurement,
-      )
+      let reviewed: Report
+      try {
+        reviewed = await interpret(
+          approval,
+          config,
+          s,
+          report,
+          signal,
+          measurement,
+        )
+      } catch (error) {
+        if (
+          error instanceof ChatReviewError &&
+          [401, 409].includes(error.status)
+        )
+          configure((current) =>
+            current.provider === "ChatGPT" &&
+            current.connectionId === config.connectionId
+              ? defaults
+              : current,
+          )
+        throw error
+      }
       signal.throwIfAborted()
       await register(s, reviewed, true)
       return reviewed
@@ -1249,11 +1265,12 @@ export function Survey({
   useEffect(() => {
     if (mode === "AI") return a.stopSaved
   }, [mode])
-  const [models, setModels] = useState<string[]>([]),
+  const [catalog, setModels] = useState<string[]>([]),
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
     [loading, wait] = useState(false)
+  const models = c.connectionId ? catalog : []
   const [, refreshSettings] = useState(0)
   useEffect(() => {
     const update = () => refreshSettings((n) => n + 1)

@@ -251,6 +251,8 @@ Choose **View windows** on a ranking to inspect its contributing evidence. A tea
 
 ## ChatGPT plan access
 
+Disconnecting or starting another sign-in cancels pending model lookups and reviews for the previous local session, including work from other tabs. Listener discards late responses from that session. A review that already reached the provider may still consume tokens, so its estimate stays reserved for the day. If a saved review stops because the connection ended, reconnect and check your remaining allocation before starting another batch. Completed scans stay in your private Log.
+
 AI approval in a tab applies only to the ChatGPT connection active when you enabled it. Reconnecting in another tab invalidates the old approval even when the model name stays the same. Open AI setup again to review your allocation and opt in. A rejected request can leave a conservative reserve in today's local ledger.
 
 On browsers with BroadcastChannel, local tabs send an empty notification when you start sign-in, return connected or disconnect. Other tabs stop automatic ChatGPT reviews and clear the previous model selection. Your saved daily budget and usage remain in place. If two sign-ins overlap, finish the latest one. An earlier callback can expire while verification is underway.

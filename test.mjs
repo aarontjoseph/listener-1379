@@ -1771,6 +1771,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   let auth,
     duringExchange,
     duringCatalog,
+    duringReview,
     calls = 0,
     exchanges = 0,
     tokenOverrides = {},
@@ -1826,6 +1827,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
       assert.equal("max_output_tokens" in body, false)
       if (body.input[0].content === "revoked")
         return new Response(null, { status: 401 })
+      if (duringReview) return duringReview(options.signal)
       return new Response(
         'data: {"type":"response.output_text.delta","delta":"review"}\n\ndata: {"type":"response.completed","response":{"usage":{"total_tokens":51}}}\n\n',
       )
@@ -2062,6 +2064,58 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.match((await call("/api/chat/status")).error, /Session expired/)
   assert.deepEqual(await call("/api/chat/status"), { connected: false })
   assert.equal(calls, 2)
+  duringCatalog = undefined
+  for (const action of ["disconnect", "start"]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    assert.match(await call(callbackPath()), /connected/)
+    const session = await call("/api/chat/status")
+    let cancelled = false
+    duringReview = (signal) =>
+      new Response(
+        new ReadableStream(
+          {
+            async pull(controller) {
+              const encode = (data) =>
+                new TextEncoder().encode(
+                  "data: " + JSON.stringify(data) + "\n\n",
+                )
+              controller.enqueue(
+                encode({
+                  type: "response.output_text.delta",
+                  delta: "PRIVATE",
+                }),
+              )
+              const switchResult = await call("/api/chat/" + action)
+              cancelled = signal.aborted
+              if (action === "start") {
+                // A second sign-in can finish before the old stream settles.
+                auth = new URL(switchResult.url).searchParams
+                assert.match(await call(callbackPath()), /connected/)
+                controller.enqueue(
+                  encode({
+                    type: "response.completed",
+                    response: { usage: { total_tokens: 71 } },
+                  }),
+                )
+                controller.close()
+              } else controller.error(signal.reason)
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      )
+    const interrupted = await call("/api/chat/review", {
+      model: "model-test",
+      input: "race",
+      connectionId: session.connectionId,
+    })
+    assert.equal(cancelled, true)
+    assert.match(interrupted.error, /reserve retained/)
+    assert.doesNotMatch(JSON.stringify(interrupted), /PRIVATE|notSent|tokens/)
+    const current = await call("/api/chat/status")
+    assert.equal(current.connected, action === "start")
+    assert.notEqual(current.connectionId, session.connectionId)
+  }
   await assert.rejects(
     readReview(new Response('data: {"type":"response.failed"}\n').body),
   )
