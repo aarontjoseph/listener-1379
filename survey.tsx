@@ -16,6 +16,7 @@ import { api, useResearch } from "./expedition"
 import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+type SavedMode = "radio" | "published" | "estimated"
 type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
@@ -25,6 +26,12 @@ import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
 const props = new Map(planets.map((p) => [p.pl_name, p]))
+const criteria = {
+  maxRadiusEarth: 1.8,
+  minFluxEarth: 0.25,
+  maxFluxEarth: 1.75,
+  excludeLimits: true,
+}
 export function profile(s: Star) {
   const planets = s.planets
     .map((row) => {
@@ -34,10 +41,10 @@ export function profile(s: Star) {
       const estimated = p?.pl_rade_reflink?.includes("Calculated Value") ?? true
       const match = !!(
         flux &&
-        flux >= 0.25 &&
-        flux <= 1.75 &&
+        flux >= criteria.minFluxEarth &&
+        flux <= criteria.maxFluxEarth &&
         radius &&
-        radius <= 1.8
+        radius <= criteria.maxRadiusEarth
       )
       const rank =
         (match ? 5 : 0) +
@@ -104,12 +111,7 @@ function downloadMatches(systems: Star[]) {
   const report = {
     method: "catalog-screen-1",
     source: "NASA Exoplanet Archive · bundled stars.json and planets.json",
-    criteria: {
-      maxRadiusEarth: 1.8,
-      minFluxEarth: 0.25,
-      maxFluxEarth: 1.75,
-      excludeLimits: true,
-    },
+    criteria,
     limitations:
       "Catalog screening only. Estimated radii need confirmation. No atmospheric measurements or probabilities of life.",
     matches,
@@ -205,6 +207,7 @@ import {
   dayKey,
   preference,
   reportedTokens,
+  reserveSize,
   withAllocation,
   chatFailure,
   type Approval,
@@ -255,6 +258,42 @@ type Config = {
 import { chatChanges, loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
 const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
+function reviewPrompt(
+  s: Star,
+  report?: Pick<Report, "windowId" | "transit">,
+  radioMeasurement?: Awaited<ReturnType<typeof measure>>,
+) {
+  const catalog = profile(s)
+  const guidance = radioMeasurement
+    ? "HIP 35136 is a single GBT pointing, 2861 Hz bins without controls. When a measurement includes repeated hits, it compares three target pointings with three interleaved controls. "
+    : "This planet screen contains no radio or biosignature evidence. Explain what measurements could change the priority for follow-up. "
+  return (
+    "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. " +
+    guidance +
+    JSON.stringify({
+      system: s.hostname,
+      distancePc: s.sy_dist,
+      classification: s.st_spectype,
+      planets: catalog.planets.map(({ rank, ...fields }) => fields),
+      measurement: radioMeasurement
+        ? {
+            key: identity(report!.windowId!).key,
+            ...radioMeasurement.result,
+            aboveThresholdByThird:
+              "thirds" in radioMeasurement
+                ? radioMeasurement.thirds
+                : undefined,
+          }
+        : (report?.transit?.summary ?? {
+            method: "catalog-screen-1",
+            criteria,
+            matches: catalog.matches,
+            complete: catalog.complete,
+          }),
+      archiveChecks: radioContext(report?.windowId),
+    })
+  )
+}
 async function interpret(
   approval: Approval,
   config: Config,
@@ -278,25 +317,7 @@ async function interpret(
     messages: [
       {
         role: "user",
-        content:
-          "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. HIP 35136 is a single GBT pointing, 2861 Hz bins without controls. When a measurement includes repeated hits, it compares three target pointings with three interleaved controls. Catalog-only results contain no radio evidence. " +
-          JSON.stringify({
-            system: s.hostname,
-            distancePc: s.sy_dist,
-            classification: s.st_spectype,
-            planets: profile(s).planets,
-            measurement: radioMeasurement
-              ? {
-                  key: identity(report.windowId!).key,
-                  ...radioMeasurement.result,
-                  aboveThresholdByThird:
-                    "thirds" in radioMeasurement
-                      ? radioMeasurement.thirds
-                      : undefined,
-                }
-              : report.summary,
-            archiveChecks: radioContext(report.windowId),
-          }),
+        content: reviewPrompt(s, report, radioMeasurement),
       },
     ],
   }
@@ -504,13 +525,23 @@ export function useSurvey(
           Number(!!b.result.hits) - Number(!!a.result.hits) || b.at - a.at,
       )
   }, [network.network, network.offline, records])
+  const pendingMatches = matchingSystems.filter((s) => {
+    const saved = records[s.hostname]
+    return saved && !saved.ai && saved.windowId === undefined && !saved.transit
+  })
+  const savedQueues = {
+    radio: pendingRadio,
+    published: pendingMatches.filter((s) => published.has(s)),
+    estimated: pendingMatches.filter((s) => !published.has(s)),
+  }
   const stopSaved = () => savedBatch.current?.abort()
   useEffect(() => stopSaved, [network.network.player])
-  async function reviewSaved(limit: number) {
+  async function reviewSaved(mode: SavedMode, limit: number) {
+    const pending = savedQueues[mode]
     if (
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
-      limit > pendingRadio.length ||
+      limit > pending.length ||
       waiting.current.length ||
       activeAuto.current ||
       savedBatch.current ||
@@ -534,36 +565,56 @@ export function useSurvey(
     warn("")
     let done = 0
     try {
-      for (const { id, result } of pendingRadio.slice(0, limit)) {
+      for (const item of pending.slice(0, limit)) {
         ctl.signal.throwIfAborted()
-        const s = stars.find((t) => t.hostname === hostFor(id))
-        if (!s || reviewedWindow(current.current, id)) continue
-        showBatch(
-          `Reviewing ${done + 1} of ${limit} · ${s.hostname} · #${id + 1}`,
-        )
-        const measurement = await measure(id, ctl.signal)
-        const computed = measurement.result
-        if (
-          !Object.keys(computed).every(
-            (key) => Reflect.get(computed, key) === Reflect.get(result, key),
+        let s: Star, report: Report
+        let measurement: Awaited<ReturnType<typeof measure>> | undefined
+        if ("hostname" in item) {
+          s = item
+          const saved = current.current[s.hostname]
+          if (
+            !saved ||
+            saved.ai ||
+            saved.transit ||
+            saved.windowId !== undefined
           )
-        )
-          throw Error(
-            "Archived measurement differs from your validated result.",
+            continue
+          showBatch(`Reviewing ${done + 1} of ${limit} · ${s.hostname}`)
+          // interpret builds the catalog prompt from public fields only.
+          report = saved
+        } else {
+          const { id, result } = item
+          const target = stars.find((t) => t.hostname === hostFor(id))
+          if (!target || reviewedWindow(current.current, id)) continue
+          s = target
+          showBatch(
+            `Reviewing ${done + 1} of ${limit} · ${s.hostname} · #${id + 1}`,
           )
-        const report = {
-          windowId: id,
-          summary:
-            identity(id).key +
-            " · " +
-            ("thirds" in measurement
-              ? JSON.stringify({
-                  ...measurement.result,
-                  aboveThresholdByThird: measurement.thirds,
-                })
-              : describe(id, measurement.result)) +
-            " · Interference remains possible.",
+          measurement = await measure(id, ctl.signal)
+          const computed = measurement.result
+          if (
+            !Object.keys(computed).every(
+              (key) => Reflect.get(computed, key) === Reflect.get(result, key),
+            )
+          )
+            throw Error(
+              "Archived measurement differs from your validated result.",
+            )
+          report = {
+            windowId: id,
+            summary:
+              identity(id).key +
+              " · " +
+              ("thirds" in measurement
+                ? JSON.stringify({
+                    ...measurement.result,
+                    aboveThresholdByThird: measurement.thirds,
+                  })
+                : describe(id, measurement.result)) +
+              " · Interference remains possible.",
+          }
         }
+        const id = report.windowId
         const reviewed = await interpret(
           approval,
           config,
@@ -1083,7 +1134,7 @@ export function useSurvey(
       }
     },
     reviewing,
-    pendingRadio,
+    savedQueues,
     reviewSaved,
     stopSaved,
     batchStatus,
@@ -1129,6 +1180,7 @@ export function Survey({
     c = a.config
   const coverage = s && a.coverage.get(s.hostname)
   const [batchSize, changeBatch] = useState(1)
+  const [savedChoice, chooseSaved] = useState<SavedMode>("radio")
   useEffect(() => {
     if (mode === "AI") return a.stopSaved
   }, [mode])
@@ -1150,7 +1202,24 @@ export function Survey({
     (c.provider === "ChatGPT"
       ? loading || !c.connectionId || !models.includes(c.model)
       : c.provider !== "Ollama" && !c.key)
-  const nextSaved = a.pendingRadio[0]
+  const savedModes = (["radio", "published", "estimated"] as const).filter(
+    (key) => a.savedQueues[key].length,
+  )
+  const savedMode = savedModes.includes(savedChoice)
+    ? savedChoice
+    : savedModes[0]
+  useEffect(() => changeBatch(1), [savedMode])
+  const batch = savedMode ? a.savedQueues[savedMode] : []
+  const nextSaved = batch[0]
+  const nextPrompt =
+    mode === "AI" && nextSaved && "hostname" in nextSaved
+      ? reviewPrompt(nextSaved)
+      : ""
+  const savedTitles = {
+    radio: "Radio windows",
+    published: "Published radii",
+    estimated: "Estimated radii",
+  }
   async function connect(newAccount = false) {
     notify("")
     wait(true)
@@ -1790,20 +1859,72 @@ export function Survey({
                   <AllocationPanel key={c.provider} provider={c.provider} />
                   {nextSaved && !a.auto && (
                     <div className="autoScan">
-                      <strong>Review completed radio work</strong>
-                      <p>
-                        {a.pendingRadio.length} unreviewed · flagged windows
-                        first. Next is {hostFor(nextSaved.id)} #
-                        {nextSaved.id + 1}. Each review rechecks the archive and
-                        sends one measurement with catalog context to{" "}
-                        {c.provider}. No new claims or points.
-                      </p>
+                      <strong>Review completed scans</strong>
+                      {savedModes.length > 1 && (
+                        <label>
+                          Review targets
+                          <select
+                            aria-label="Review targets"
+                            value={savedMode}
+                            onChange={(e) => {
+                              chooseSaved(e.target.value as SavedMode)
+                              changeBatch(1)
+                            }}
+                          >
+                            {savedModes.map((key) => (
+                              <option value={key} key={key}>
+                                {savedTitles[key]} · {a.savedQueues[key].length}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      {"id" in nextSaved ? (
+                        <p>
+                          {batch.length} unreviewed · flagged windows first.
+                          Next is {hostFor(nextSaved.id)} #{nextSaved.id + 1}.
+                          Each review rechecks the archive and sends one
+                          measurement with catalog context to {c.provider}. No
+                          new claims or points.
+                        </p>
+                      ) : (
+                        <p>
+                          {batch.length} unreviewed{" "}
+                          {batch.length === 1 ? "system" : "systems"} ·{" "}
+                          {savedTitles[savedMode]}. Next is {name(nextSaved)}.{" "}
+                          Each review sends public catalog measurements for one
+                          matching system to {c.provider}. Your log stays
+                          private.
+                          {savedMode === "estimated" &&
+                            " Estimated sizes need confirmation."}
+                        </p>
+                      )}
+                      {nextPrompt && (
+                        <details>
+                          <summary>
+                            Preview next prompt ·{" "}
+                            {reserveSize(
+                              c.provider,
+                              nextPrompt,
+                            ).toLocaleString()}{" "}
+                            tokens reserved on send
+                          </summary>
+                          <pre
+                            style={{
+                              whiteSpace: "pre-wrap",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
+                            {nextPrompt}
+                          </pre>
+                        </details>
+                      )}
                       <label>
                         Maximum reviews
                         <input
                           type="number"
                           min={1}
-                          max={a.pendingRadio.length}
+                          max={batch.length}
                           step={1}
                           value={batchSize || ""}
                           onChange={(e) => changeBatch(Number(e.target.value))}
@@ -1814,11 +1935,15 @@ export function Survey({
                           unavailable ||
                           !Number.isSafeInteger(batchSize) ||
                           batchSize < 1 ||
-                          batchSize > a.pendingRadio.length
+                          batchSize > batch.length
                         }
-                        onClick={() => void a.reviewSaved(batchSize)}
+                        onClick={() => void a.reviewSaved(savedMode, batchSize)}
                       >
-                        Review saved windows
+                        {savedMode === "radio"
+                          ? "Review saved windows"
+                          : savedMode === "published"
+                            ? "Review planet matches"
+                            : "Review estimated matches"}
                       </button>
                       <p>
                         Uses today’s allocation. Closing AI setup stops this

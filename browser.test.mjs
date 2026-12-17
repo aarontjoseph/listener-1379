@@ -1283,6 +1283,93 @@ test(
       },
     )
     await t.test(
+      "saved planet reviews isolate published and estimated matches and keep log text private",
+      async () => {
+        const p = await page(390, 844)
+        const initial = reviews.length
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() === "POST") posts.push(new URL(r.url()).pathname)
+        })
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "TRAPPIST-1": { summary: "PRIVATE log", notes: "PRIVATE notes" },
+              "Gliese 12": { summary: "PRIVATE prior" },
+              "LHS 1140": { summary: "PRIVATE old", ai: "PRIVATE completed" },
+              "Proxima Cen": { summary: "PRIVATE estimate" },
+              Unknown: { summary: "PRIVATE unknown" },
+            }),
+          ),
+        )
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const select = p.getByLabel("Review targets")
+        assert.equal(await select.inputValue(), "published")
+        await p.getByText(/2 unreviewed systems/).waitFor()
+        const limit = p.getByLabel("Maximum reviews")
+        const start = p.getByText("Review planet matches", { exact: true })
+        const preview = p.getByText(/Preview next prompt/)
+        await preview.click()
+        const prompt = await p.locator(".autoScan pre").textContent()
+        const reserve = Buffer.byteLength(prompt) + 128 + 2048
+        assert.equal(
+          Number((await preview.textContent()).replace(/\D/g, "")),
+          reserve,
+        )
+        await preview.click()
+        assert.equal(await limit.inputValue(), "1")
+        await limit.fill("3")
+        assert.ok(await start.isDisabled())
+        await limit.fill("2")
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await start.click()
+        await p.getByText(/Saved 2 private reviews/).waitFor()
+        assert.equal(reviews.length, initial + 2)
+        assert.equal(reviews[initial].input, prompt)
+        assert.equal(await limit.inputValue(), "1")
+        const published = reviews
+          .slice(initial)
+          .map((r) => r.input)
+          .join(" ")
+        assert.match(published, /TRAPPIST-1 e/)
+        assert.match(published, /Gliese 12 b/)
+        assert.match(published, /catalog-screen-1/)
+        assert.match(published, /"maxRadiusEarth":1.8/)
+        assert.doesNotMatch(
+          published,
+          /Proxima Cen|PRIVATE|LHS 1140|Unknown|archiveChecks/,
+        )
+        await p.getByText(/Estimated sizes need confirmation/).waitFor()
+        await p.getByText("Review estimated matches", { exact: true }).click()
+        await p.getByText(/Saved 1 private review in Log/).waitFor()
+        assert.equal(reviews.length, initial + 3)
+        assert.match(reviews.at(-1).input, /Proxima Cen b/)
+        assert.match(reviews.at(-1).input, /"estimated":true/)
+        assert.doesNotMatch(reviews.at(-1).input, /PRIVATE/)
+        const log = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("survey1")),
+        )
+        assert.equal(log["TRAPPIST-1"].notes, "PRIVATE notes")
+        assert.equal(log["Gliese 12"].summary, "PRIVATE prior")
+        assert.equal(log["LHS 1140"].ai, "PRIVATE completed")
+        assert.equal(log["Proxima Cen"].ai, "Simulated review")
+        assert.equal(log.Unknown.ai, undefined)
+        assert.ok(
+          posts.every((path) =>
+            ["/api/chat/status", "/api/chat/review"].includes(path),
+          ),
+        )
+        await p.getByText(/111 reported/).waitFor()
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "saved radio reviews replay personal windows in priority order without publishing or arming future scans",
       async () => {
         const p = await page(1440, 900)
