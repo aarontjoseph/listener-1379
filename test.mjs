@@ -1610,6 +1610,102 @@ test("CPU fleet reconciles lost writes by probe, retries reads and rejects false
   assert.equal(state.active.length, 0)
   assert.equal(state.runs.filter((r) => r.player === logs[0].player).length, 3)
 })
+test("a free CPU probe refills before a slow sibling finishes and shares its window cap", async (t) => {
+  const player = "Parallel"
+  const active = new Map()
+  let claims = 0,
+    peak = 0,
+    release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  // A broken scheduler that waits for an entire batch should fail, not hang.
+  const timer = setTimeout(release, 6000)
+  t.after(() => clearTimeout(timer))
+  const finished = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (action === "claim") {
+      const id = claims++
+      const lease = {
+        id,
+        player,
+        probe: JSON.parse(options.body).probe,
+        expires: Date.now() + 120000,
+      }
+      active.set(id, lease)
+      peak = Math.max(peak, active.size)
+      return Response.json(lease)
+    }
+    if (action === "data") {
+      if (index === "0") await gate
+      return new Response(slice(Number(index)).buffer)
+    }
+    if (action === "submit") {
+      const { id, probe, expires, result } = JSON.parse(options.body)
+      assert.equal(active.get(id).probe, probe)
+      assert.equal(active.get(id).expires, expires)
+      assert.deepEqual(result, analyze(slice(id), id))
+      active.delete(id)
+      if (id === 2) release()
+      return Response.json({ points: 10, result })
+    }
+    throw Error("Unexpected task")
+  })
+  assert.equal(
+    await work({ slots: 2, limit: 3, log: (r) => finished.push(r.window) }),
+    3,
+  )
+  assert.deepEqual(finished, [2, 3, 1])
+  assert.deepEqual([claims, peak, active.size], [3, 2, 0])
+})
+test("CPU refill stops during slow cleanup while an already claimed sibling can finish", async (t) => {
+  const player = "Drain"
+  let claims = 0,
+    stops = 0
+  const logs = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "b".repeat(48) } },
+      )
+    if (action === "claim")
+      return Response.json({
+        id: claims++,
+        player,
+        expires: Date.now() + 120000,
+      })
+    if (action === "data")
+      return new Response(
+        index === "0" ? new Uint8Array(4) : slice(Number(index)).buffer,
+      )
+    if (action === "stop") {
+      assert.equal(JSON.parse(options.body).id, 0)
+      stops++
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return Response.json({})
+    }
+    if (action === "submit")
+      return Response.json({
+        points: 10,
+        result: JSON.parse(options.body).result,
+      })
+    throw Error("Unexpected task")
+  })
+  await assert.rejects(
+    work({ slots: 2, limit: 5, log: (r) => logs.push(r.window) }),
+    /checksum mismatch/,
+  )
+  assert.deepEqual(logs, [2])
+  assert.deepEqual([claims, stops], [2, 1])
+})
 test("CPU cancellation recovers an unacknowledged lease without stopping another probe", async (t) => {
   const ctl = new AbortController()
   const player = "Pilot"

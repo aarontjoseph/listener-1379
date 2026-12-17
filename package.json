@@ -9,6 +9,7 @@
     "test:beta": "node prepare-beta.mjs && node --test beta.test.mjs",
     "worker": "node worker.mjs",
     "benchmark": "node benchmark.mjs",
+    "benchmark:fleet": "node benchmark-fleet.mjs",
     "benchmark:shared": "node benchmark-shared.mjs",
     "benchmark:writes": "node benchmark-writes.mjs",
     "test:browser": "node --test browser.test.mjs",

@@ -91,9 +91,10 @@ export async function work({
       throw Error("Worker session belongs to a different origin or is invalid.")
     cookie = saved.cookie
   }
+  let halted = false
   async function attempt(action, body, cleanup) {
     // Finish leases already held, including any necessary receipt recovery.
-    if (action === "claim" && !remainingMs()) return { id: null }
+    if (action === "claim" && (halted || !remainingMs())) return { id: null }
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
     const res = await fetch(target.origin + "/api/" + action, {
       method: body ? "POST" : "GET",
@@ -260,26 +261,47 @@ export async function work({
         hits: result.hits,
       })
     } catch (error) {
+      // Stop other probes from refilling while this lease is released.
+      halted = true
       await request("stop", reservation, true).catch(() => {})
       throw error
     }
     return true
   }
+  // Count each launch against the run limit before awaiting its claim. A
+  // validated result keeps its place, while an empty claim gives it back.
+  let reserved = 0
+  async function probeLoop() {
+    try {
+      while (!halted && reserved < limit && remainingMs()) {
+        signal?.throwIfAborted()
+        reserved++
+        if (!(await windowTask())) {
+          reserved--
+          return
+        }
+        if (halted || reserved >= limit || !remainingMs()) return
+        await delay(Math.min(1000, Math.ceil(remainingMs())), undefined, {
+          signal,
+        })
+      }
+    } catch (error) {
+      halted = true
+      throw error
+    }
+  }
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
-      Array.from({ length: Math.min(slots, limit - completed) }, windowTask),
+      Array.from({ length: Math.min(slots, limit - completed) }, probeLoop),
     )
     const error = outcomes.find((item) => item.status === "rejected")
     if (error) throw error.reason
-    const idle = outcomes.every((item) => !item.value)
-    if (idle && !continuous) break
-    if (completed < limit && remainingMs())
-      await delay(
-        Math.min(idle ? 60000 : 1000, Math.ceil(remainingMs())),
-        undefined,
-        { signal },
-      )
+    if (!continuous || completed >= limit || !remainingMs()) break
+    // All slots are now idle. Share one wake-up across the fleet.
+    await delay(Math.min(60000, Math.ceil(remainingMs())), undefined, {
+      signal,
+    })
   }
   return completed
 }

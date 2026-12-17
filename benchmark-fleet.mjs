@@ -1,0 +1,101 @@
+// Run the actual volunteer CLI in isolated processes on one computer.
+import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
+import { once } from "node:events"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+import { fileURLToPath } from "node:url"
+import { registry } from "./registry.mjs"
+import { total } from "./cadence.mjs"
+import { count } from "./science.mjs"
+
+process.chdir(fileURLToPath(new URL(".", import.meta.url)))
+process.env.LISTENER_DB = ":memory:"
+process.env.HOST = "127.0.0.1"
+delete process.env.SECURE_COOKIE
+const { server } = await import("./server.mjs")
+const directory = mkdtempSync(join(tmpdir(), "listener-fleet-"))
+const processes = 4
+const windows = total - count
+const run = promisify(execFile)
+try {
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const origin = "http://127.0.0.1:" + server.address().port
+  const started = performance.now()
+  async function phase(verify) {
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: processes }, (_, i) =>
+        run(process.execPath, ["worker.mjs"], {
+          windowsHide: true,
+          timeout: 90000,
+          // Do not inherit the volunteer's server, session path or provider secrets.
+          env: {
+            LISTENER_ORIGIN: origin,
+            WORKER_SESSION: join(directory, "pilot-" + i + ".session"),
+            TEAM_CODE: "Fleet-" + i,
+            PROBES: "3",
+            WINDOWS: String(windows / processes),
+            VERIFY: verify ? "1" : "0",
+            CAMPAIGN: "cadence-v1",
+          },
+        }),
+      ),
+    )
+    assert.ok(
+      outcomes.every((o) => o.status === "fulfilled"),
+      "A local CPU worker failed.",
+    )
+    const response = await fetch(origin + "/api/state", { redirect: "error" })
+    assert.ok(response.ok)
+    const { runs, active, leaderboard } = await response.json()
+    assert.equal(active.length, 0)
+    assert.equal(leaderboard.length, processes)
+    assert.ok(runs.every((r) => r.id >= count && r.id < total))
+    assert.equal(new Set(runs.map((r) => r.probe)).size, runs.length)
+    return runs
+  }
+  const first = await phase(false)
+  assert.equal(first.length, windows)
+  assert.equal(new Set(first.map((r) => r.id)).size, windows)
+  assert.ok(first.every((r) => r.points === 10))
+  const teams = new Map(first.map((r) => [r.player, r.team]))
+  assert.equal(teams.size, processes)
+  assert.equal(new Set(teams.values()).size, processes)
+  for (const player of teams.keys())
+    assert.equal(
+      first.filter((r) => r.player === player).length,
+      windows / processes,
+    )
+  const flags = first.filter((r) => r.result.hits).length
+  assert.ok(flags > 0)
+  const final = await phase(true)
+  assert.ok(
+    final.every((r) => teams.has(r.player) && teams.get(r.player) === r.team),
+  )
+  const snapshot = registry(final)
+  assert.equal(snapshot.results.length, windows)
+  for (const row of snapshot.results)
+    assert.equal(row.repeatChecks, row.measurement.hits ? 3 : 0)
+  assert.equal(final.length, windows + 3 * flags)
+  console.log(
+    JSON.stringify({
+      processes,
+      probesPerProcess: 3,
+      firstPasses: windows,
+      flaggedWindows: flags,
+      repeatChecks: final.length - windows,
+      remainingLeases: 0,
+      elapsedMs: Math.round(performance.now() - started),
+    }),
+  )
+  console.log(
+    "Local process simulation only. Repeat checks use the same archived observations.",
+  )
+} finally {
+  server.close()
+  server.closeAllConnections()
+  rmSync(directory, { recursive: true, force: true })
+}

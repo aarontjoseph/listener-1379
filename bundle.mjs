@@ -10,7 +10,7 @@ netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs
 hosted.mjs prepare-beta.mjs beta.test.mjs browser.test.mjs benchmark-shared.mjs benchmark-writes.mjs community.mjs workspace.ts
 .github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
-bundle.mjs portable.mjs listener.mjs power.mjs benchmark.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
+bundle.mjs portable.mjs listener.mjs power.mjs benchmark.mjs benchmark-fleet.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
 science.mjs science.d.mts cadence.mjs cadence.d.mts campaigns.mjs campaigns.d.mts
 calibration.mjs calibration.d.mts calibration.worker.ts CalibrationPanel.tsx calibrate-radio.mjs interval.mjs timing-cluster.mjs cluster-hashes.json
 interference.mjs interference.d.mts InterferencePanel.tsx audit-cadence.mjs
