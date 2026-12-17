@@ -5,6 +5,7 @@
 !*.mjs
 !*.css
 !*.json
+channel-check-data/
 onset-1-*-of-*.json
 pulse-omission-1-*-of-*.json
 onset-1-*-of-*.json.working/

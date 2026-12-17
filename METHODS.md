@@ -147,6 +147,20 @@ Version tess-phase-2 retains the pooled metrics and adds one comparison per full
 
 For LHS 3844 b, the largest sector 28 contrast occurs in bin 33. Keeping bin 34 avoids choosing a new maximum for each comparison. This is a repeatability check on known planets using the same instrument and pipeline. The controls do not establish significance. Period uncertainty, bin edges, activity and data gaps can change the measured contrast. No raw time series, account details or AI reviews are included in the comparison export.
 
+## channel-check-1
+
+This public regression test compares channel flags from competing detectors. [Prepare the inputs and score a prediction file](CONTRIBUTING.md#compare-radio-detectors). The benchmark digest binds the ordered file names, input hashes, synthetic target lists, dimensions and encoding. The synthetic cases reuse one deterministic background, starting at seed 1379 and updating with `(1664525 × seed + 1013904223) mod 2^32` per sample in row order. Initial power is `0.8 + 0.4 × seed / 2^32`. Power is stored as float32 after the following modifications. Indices start at zero.
+
+| Input | Modification | Target offsets |
+| --- | --- | --- |
+| null | Unmodified background | None |
+| persistent | Add 0.65, 0.36 and 0.25 respectively throughout | 0, 73, 255 |
+| limited | Add 0.7 in the first 91 rows at 19 and the last 136 rows at 151 | 19, 151 |
+| interference | Multiply every 17th row starting at zero by five. Then add 0.9 to eight regularly spaced channels starting at 8 with spacing 32 during rows 100–179 | None |
+| hip35136-window-3 | Archived Green Bank window 3, local offset zero corresponds to global channel 512 | Unknown, excluded from scoring |
+
+The two reference implementations both miss the weak injection at 255. Persistent-1 recovers two of five planted channels with zero extra flags across 1,019 other synthetic channels. Interval-1 also recovers both limited-duration injections but flags all eight interference channels. Both flag offset zero in the real window. Its origin is unknown. The repeated background, public labels, small sample and simplified interference prevent treating these counts as field sensitivity or a false alarm rate. Require separate held-out observations and controls before proposing a production threshold.
+
 ## Open research
 
 Load an intensity sequence of 8–2,000 finite numbers, up to 100,000 bytes, without headers. Each sample is assigned its position in the file. The values run through the same local robust impulse calculation as Lighthouse. Inputs stay in memory and disappear on closing the panel. This interface accepts data only. New code goes through the [method proposal process](CONTRIBUTING.md) and cannot be executed from an uploaded file.

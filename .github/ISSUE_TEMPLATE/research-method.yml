@@ -33,7 +33,7 @@ body:
     id: evaluation
     attributes:
       label: Benchmark and limits
-      description: Report nulls, injected examples, interference, selection bias, error rates and runtime.
+      description: Report nulls, injected examples, interference, selection bias, error rates and runtime. For channel detectors include the channel-check-1 digest and predictions from CONTRIBUTING.md, plus independent evaluation data.
     validations:
       required: true
   - type: textarea

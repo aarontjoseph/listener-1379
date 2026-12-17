@@ -4,6 +4,7 @@ dist/
 
 .playwright-mcp/
 hip.fil
+channel-check-data/
 hip.fil.*.tmp
 *.sqlite*
 *.gz

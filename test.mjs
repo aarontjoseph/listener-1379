@@ -565,6 +565,82 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { prepare as prepareDetector } from "./detector-check.mjs"
+import {
+  score as scoreDetector,
+  benchmark as detectorDigest,
+} from "./channel-check.mjs"
+
+test("detector benchmark pins public cases and separates synthetic counts from archive flags", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-channel-"))
+  const out = join(dir, "inputs")
+  t.after(() => {
+    for (const name of readdirSync(out)) unlinkSync(join(out, name))
+    rmdirSync(out)
+    rmdirSync(dir)
+  })
+  const report = await prepareDetector(out)
+  assert.equal(report.benchmark, detectorDigest)
+  await assert.rejects(prepareDetector(out), /EEXIST/)
+  const read = (name) =>
+    JSON.parse(readFileSync(join(out, name + ".json"), "utf8"))
+  for (const input of read("manifest").inputs) {
+    const bytes = readFileSync(join(out, input.file))
+    assert.equal(bytes.length, 273 * 256 * 4)
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), input.sha256)
+  }
+  const baseline = read("persistent-1")
+  const short = read("interval-1")
+  assert.deepEqual(scoreDetector(baseline).synthetic, {
+    recovered: 2,
+    planted: 5,
+    extra: 0,
+    nonTargets: 1019,
+  })
+  assert.deepEqual(scoreDetector(short).synthetic, {
+    recovered: 4,
+    planted: 5,
+    extra: 8,
+    nonTargets: 1019,
+  })
+  assert.deepEqual(
+    scoreDetector(short).results[3].extra,
+    [8, 40, 72, 104, 136, 168, 200, 232],
+  )
+  const cli = JSON.parse(
+    execFileSync(
+      process.execPath,
+      ["detector-check.mjs", "score", join(out, "interval-1.json")],
+      { encoding: "utf8" },
+    ),
+  )
+  assert.deepEqual(cli, scoreDetector(short))
+  assert.deepEqual(cli.results.at(-1), {
+    name: "hip35136-window-3",
+    offsets: [0],
+    groundTruth: "unknown",
+  })
+  short.channels["hip35136-window-3"] = [3, 5, 9]
+  assert.deepEqual(scoreDetector(short).synthetic, cli.synthetic)
+  for (const offsets of [[-1], [256], [1.25], [0, 0], ["1"], null]) {
+    assert.throws(
+      () =>
+        scoreDetector({
+          ...baseline,
+          channels: { ...baseline.channels, null: offsets },
+        }),
+      /offsets/,
+    )
+  }
+  for (const changes of [
+    { method: "bad" },
+    { benchmark: "old" },
+    { channels: {} },
+    { notes: "PRIVATE" },
+  ]) {
+    assert.throws(() => scoreDetector({ ...baseline, ...changes }), /benchmark/)
+  }
+})
 
 test("recording cache publishes complete bytes once and preserves competing files", async (t) => {
   const prior = process.env.LISTENER_RECORDING

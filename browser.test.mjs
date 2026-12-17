@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { compare } from "./cadence.mjs"
 import { shared } from "./shared.mjs"
 import { wiseExample } from "./methods.ts"
+import { benchmark as detectorDigest } from "./channel-check.mjs"
 
 test(
   "isolated desktop and mobile research flows",
@@ -985,6 +986,48 @@ test(
         await mode.selectOption("TESS")
         assert.ok(await start.isDisabled())
         assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
+      "mobile detector comparison scores JSON locally without sending predictions",
+      async () => {
+        const p = await page(390, 844)
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Open research", { exact: true }).click()
+        const requests = []
+        p.on("request", (r) => {
+          if (!r.url().endsWith("/api/state")) requests.push(r.url())
+        })
+        const file = p.getByLabel("Detector predictions")
+        const load = (text) =>
+          file.setInputFiles({
+            name: "local.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(text),
+          })
+        await load(
+          JSON.stringify({
+            benchmark: detectorDigest,
+            method: "candidate-1",
+            channels: {
+              null: [],
+              persistent: [0, 73, 255],
+              limited: [151],
+              interference: [8],
+              "hip35136-window-3": [0, 1],
+            },
+          }),
+        )
+        await p.getByText(/candidate-1 · 4 of 5 recovered · 1 extra/).waitFor()
+        await p.getByText(/Window 3 · 2 flagged/).waitFor()
+        await load("PRIVATE")
+        await p.getByText(/Invalid prediction JSON/).waitFor()
+        assert.equal(await p.getByText(/candidate-1|PRIVATE/).count(), 0)
+        await load("x".repeat(65537))
+        await p.getByText(/64 KiB/).waitFor()
+        assert.deepEqual(requests, [])
         await p.close()
       },
     )

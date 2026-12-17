@@ -24,6 +24,7 @@ import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { source, band, sha } from "./science.mjs"
 import { identity } from "./campaigns.mjs"
+import { score, maxBytes } from "./channel-check.mjs"
 
 const methods = [
   "Atmosphere",
@@ -958,6 +959,7 @@ function Search({ mode }: { mode: string }) {
       )}
       {mode === "Open research" && (
         <>
+          <DetectorCheck />
           <h1>Try your own measurements</h1>
           <p>
             Select a plain text or CSV file with 8–2,000 numeric intensity
@@ -1001,6 +1003,86 @@ function Search({ mode }: { mode: string }) {
       {message && <p role="alert">{message}</p>}
       {!!values.length && <PulsePlot values={values} />}
     </>
+  )
+}
+function DetectorCheck() {
+  const [report, setReport] = useState<ReturnType<typeof score>>()
+  const [error, warn] = useState("")
+  const [busy, wait] = useState(false)
+  async function load(file: File) {
+    wait(true)
+    warn("")
+    setReport(undefined)
+    try {
+      if (file.size > maxBytes)
+        throw Error("Use a prediction file up to 64 KiB.")
+      setReport(score(JSON.parse(await file.text())))
+    } catch (e) {
+      warn(e instanceof SyntaxError ? "Invalid prediction JSON." : String(e))
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <section className="evidenceCheck">
+      <h2>Compare a radio detector</h2>
+      <p>
+        Test a proposed method against five planted signals and simulated
+        interference. Load a channel-check-1 prediction file from the{" "}
+        <a
+          href="https://github.com/aarontjoseph/listener-1379/blob/main/CONTRIBUTING.md#compare-radio-detectors"
+          target="_blank"
+          rel="noreferrer"
+        >
+          contributor benchmark ↗
+        </a>
+        . The file stays in this tab.
+      </p>
+      <input
+        type="file"
+        accept=".json"
+        aria-label="Detector predictions"
+        disabled={busy}
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ""
+          if (file) void load(file)
+        }}
+      />
+      {error && <p role="alert">{error}</p>}
+      {report && (
+        <>
+          <p role="status">
+            {report.method} · {report.synthetic.recovered} of{" "}
+            {report.synthetic.planted} recovered · {report.synthetic.extra}{" "}
+            extra flags across {report.synthetic.nonTargets} other channels
+          </p>
+          <p>
+            On the same synthetic inputs, persistent-1 recovered 2 with no extra
+            flags. interval-1 recovered 4 with 8 extra flags.
+          </p>
+          {report.results.map((row) => (
+            <p key={row.name}>
+              {row.groundTruth
+                ? "HIP 35136 · Window 3 · " +
+                  row.offsets.length +
+                  " flagged. Origin unknown. Excluded from scoring."
+                : row.name +
+                  " · " +
+                  row.missed?.length +
+                  " missed · " +
+                  row.extra?.length +
+                  " extra"}
+            </p>
+          ))}
+          <p>
+            These public examples check the submitted predictions only. They
+            cannot validate the code or estimate performance on new
+            observations.
+          </p>
+        </>
+      )}
+    </section>
   )
 }
 function LocalReplay() {

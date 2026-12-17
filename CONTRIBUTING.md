@@ -10,6 +10,20 @@ Implement pure deterministic numerical code separately from any model interpreta
 
 Run `npm test` and `npm run build`. Include desktop and mobile checks for interface changes. Reproduce any score changes with two isolated test accounts. No submitted code runs automatically on other participants' devices. Review changes for scientific validity, provenance, privacy and resource use before enabling them.
 
+## Compare radio detectors
+
+Use Node 24 from the source checkout or extracted local ZIP. Run these commands in a private writable folder containing the Listener files. Preparation reads the pinned HIP 35136 recording, downloading it if absent. Scoring is offline.
+
+```sh
+node detector-check.mjs prepare channel-check-data
+node detector-check.mjs score channel-check-data/persistent-1.json
+node detector-check.mjs score channel-check-data/interval-1.json
+```
+
+Preparation creates a new directory and refuses to overwrite prior results. Its manifest describes five little-endian float32 arrays. Each has 273 time rows of 256 power samples in channel order, with no header. Check the SHA-256 values before evaluating a method. Run your own detector separately on the five arrays. Copy the structure of an example prediction file, keep its benchmark digest, replace the method with a versioned identifier such as `my-detector-1` and replace each list with your predicted zero-based channel offsets. Use unique integers from 0 through 255. Include empty lists for inputs with no detections. Use only the three example fields.
+
+Score the resulting JSON with the same command or load it under **Research lab → Open research → Compare a radio detector**. Both accept up to 64 KiB and evaluate predictions without running submitted code. Include the prediction file, software revision, runtime, limitations and [benchmark interpretation](METHODS.md#channel-check-1) in your method proposal. Keep raw recordings, private files and credentials out of the submission. The score does not grant approval, credit or access to volunteer compute.
+
 ## Findings
 
 Replay a flagged window, download the review worksheet and complete it before opening a [measurement review](https://github.com/aarontjoseph/listener-1379/issues/new?template=measurement-review.yml). Remove private information. Include the software revision, control checks and a falsifiable explanation. An issue requests discussion. It does not change the application or constitute an announcement.
