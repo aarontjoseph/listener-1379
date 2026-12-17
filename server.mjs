@@ -19,6 +19,7 @@ import { identity, scope, contains } from "./campaigns.mjs"
 import { community } from "./community.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
+import { durableTables } from "./local-schema.mjs"
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto"
 import { promisify } from "node:util"
 import { readFileSync } from "node:fs"
@@ -29,13 +30,9 @@ const db = new DatabaseSync(process.env.LISTENER_DB || "listener.sqlite")
 const chat = connection(db)
 const sql = (s) => db.prepare(s)
 db.exec(`PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS memberships(player TEXT PRIMARY KEY,team TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS team_runs(player TEXT,id INTEGER,team TEXT NOT NULL,PRIMARY KEY(player,id));
-CREATE TABLE IF NOT EXISTS players(name TEXT PRIMARY KEY COLLATE NOCASE,salt TEXT,hash BLOB);
+${durableTables}
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT,expires INTEGER);
-CREATE TABLE IF NOT EXISTS leases(id INTEGER,player TEXT,expires INTEGER,probe TEXT,PRIMARY KEY(id,player));
-CREATE TABLE IF NOT EXISTS reviews(id INTEGER,player TEXT,provider TEXT,model TEXT,followup TEXT,at INTEGER,PRIMARY KEY(id,player));
-CREATE TABLE IF NOT EXISTS runs(id INTEGER,player TEXT,probe TEXT,at INTEGER,points INTEGER,result TEXT,PRIMARY KEY(id,player));`)
+CREATE TABLE IF NOT EXISTS leases(id INTEGER,player TEXT,expires INTEGER,probe TEXT,PRIMARY KEY(id,player));`)
 if (
   sql("PRAGMA index_list(leases)")
     .all()

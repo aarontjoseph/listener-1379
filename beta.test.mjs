@@ -10,7 +10,7 @@ import { registry } from "./registry.mjs"
 import { claimWindow, submitMeasurement } from "./submission.ts"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
-import { createHash } from "node:crypto"
+import { createHash, scryptSync } from "node:crypto"
 import { unzipSync } from "fflate"
 import { execFileSync, spawnSync } from "node:child_process"
 import {
@@ -22,6 +22,128 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { copyFileSync } from "node:fs"
+
+test("portable backup captures committed WAL research, skips access records and restores in a fresh server", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "listener-recovery-"))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const zip = unzipSync(readFileSync("dist/listener-local.zip"))
+  for (const [name, bytes] of Object.entries(zip)) {
+    if (
+      !/^Listener\/[\w.-]+\.(mjs|json)$/.test(name) &&
+      !name.startsWith("Listener/node_modules/jose/")
+    )
+      continue
+    assert.doesNotMatch(name, /\.\./)
+    const path = join(cwd, name.slice("Listener/".length))
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, bytes, { flag: "wx" })
+  }
+  const file = join(cwd, "network.sqlite")
+  const run = (args, db = file) =>
+    spawnSync(process.execPath, args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 10000,
+      env: { ...process.env, LISTENER_DB: db },
+    })
+  const boot = ["--input-type=module", "-e", "await import('./server.mjs')"]
+  assert.equal(run(["backup.mjs"]).status, 1)
+  assert.equal(existsSync(file), false)
+  const started = run(boot)
+  assert.equal(started.status, 0, started.stderr)
+  const db = new DatabaseSync(file)
+  let saved
+  try {
+    db.prepare("INSERT INTO players VALUES('PrivatePilot','salt',?)").run(
+      scryptSync("test-passphrase", "salt", 64),
+    )
+    db.exec(`
+      INSERT INTO sessions VALUES('PrivateSession','PrivatePilot',999999);
+      INSERT INTO registrations VALUES('PrivateClient','PrivateRegistration','PrivateSubject');
+      INSERT INTO memberships VALUES('PrivatePilot','Team');
+      INSERT INTO team_runs VALUES('PrivatePilot',262,'Team');
+      INSERT INTO reviews VALUES(262,'PrivatePilot','local','model','PrivateReview',12);
+      INSERT INTO leases VALUES(1,'PrivatePilot',999999,'Probe');
+    `)
+    db.prepare(
+      "INSERT INTO runs VALUES(262,'PrivatePilot','Probe',11,10,?)",
+    ).run(JSON.stringify(references[262].measurement))
+    db.exec("BEGIN IMMEDIATE; DELETE FROM runs")
+    saved = run(["backup.mjs"])
+    db.exec("ROLLBACK")
+    assert.equal(
+      db.prepare("SELECT token FROM sessions").get().token,
+      "PrivateSession",
+    )
+  } finally {
+    db.close()
+  }
+  assert.equal(saved.status, 0, saved.stderr)
+  assert.doesNotMatch(
+    saved.stdout + saved.stderr,
+    /PrivatePilot|PrivateSession|PrivateReview/,
+  )
+  const folder = saved.stdout.match(/listener-backup-[\w-]+/)[0]
+  const path = join(cwd, folder, "listener.sqlite")
+  assert.doesNotMatch(
+    readFileSync(path, "latin1"),
+    /PrivateSession|PrivateClient|PrivateSubject|PrivateRegistration/,
+  )
+  const check = ["backup.mjs", "--check", folder]
+  assert.equal(run(check).status, 0)
+  const restored = join(cwd, "restored.sqlite")
+  copyFileSync(path, restored)
+  const reboot = run(boot, restored)
+  assert.equal(reboot.status, 0, reboot.stderr)
+  const recovered = new DatabaseSync(restored)
+  try {
+    for (const table of ["sessions", "leases", "registrations"])
+      assert.equal(recovered.prepare("SELECT * FROM " + table).get(), undefined)
+    assert.equal(
+      recovered.prepare("SELECT followup FROM reviews").get().followup,
+      "PrivateReview",
+    )
+    assert.equal(
+      recovered
+        .prepare(
+          "SELECT team FROM memberships JOIN team_runs USING(player,team)",
+        )
+        .get().team,
+      "Team",
+    )
+    assert.deepEqual(
+      JSON.parse(recovered.prepare("SELECT result FROM runs").get().result),
+      references[262].measurement,
+    )
+  } finally {
+    recovered.close()
+  }
+  const login = run(
+    [
+      "--input-type=module",
+      "-e",
+      `
+      import { server } from "./server.mjs"
+      await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+      try {
+        const origin = "http://127.0.0.1:" + server.address().port
+        const response = await fetch(origin + "/api/account", {
+          method: "POST", headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({ name: "PrivatePilot", password: "test-passphrase" })
+        })
+        if (!response.ok || (await response.json()).player !== "PrivatePilot")
+          throw Error("Restored account failed to sign in")
+      } finally { server.close() }
+      `,
+    ],
+    restored,
+  )
+  assert.equal(login.status, 0, login.stderr)
+  writeFileSync(path, "changed", { flag: "a" })
+  assert.equal(run(check).status, 1)
+})
 
 test("radio registry excludes private fields, groups repeats and replays both archives offline", (t) => {
   const run = (id) => ({

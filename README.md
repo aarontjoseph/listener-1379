@@ -323,7 +323,17 @@ Run `npm run build:beta` for the static observations, source archive and private
 
 For the alternate PostgreSQL service, apply postgres.sql once to a new, isolated database and configure LISTENER_POSTGRES_URL as a private function environment variable. Use a different database for each preview and production. Do not switch a live campaign without migrating its data. The local PostgreSQL tests use PGlite. No managed database is required for the default beta.
 
-The local Node preview uses SQLite WAL (listener.sqlite). HOST, PORT and LISTENER_DB are configurable. Keep the listener private. Back up SQLite via its online backup API. ChatGPT plan sign-in requires the local IPv4 loopback installation. Pilot names, observations and sessions are independent between local and hosted servers. Set LISTENER_ORIGIN to the beta HTTPS URL in the CPU worker to contribute to the public leaderboard.
+The local Node preview uses SQLite WAL (listener.sqlite). HOST, PORT and LISTENER_DB are configurable. Keep the listener private. ChatGPT plan sign-in requires the local IPv4 loopback installation. Pilot names, observations and sessions are independent between local and hosted servers. Set LISTENER_ORIGIN to the beta HTTPS URL in the CPU worker to contribute to the public leaderboard.
+
+### Back up and recover a local research network
+
+Run `node backup.mjs` from the local app folder with Node 24. The server can stay online. The command reads one committed snapshot of `listener.sqlite` or the database selected by `LISTENER_DB`. The portable launcher always uses its own `listener.sqlite`, so clear any unrelated override first. Each run creates a new `listener-backup-…` folder beside the database and checks SQLite integrity and a SHA-256 digest.
+
+**Keep the folder private.** It contains unencrypted pilot names, password salts and hashes, memberships, historical team credit, measurements and saved reviews. Store a separate copy on encrypted storage with restricted access. Sessions, pending assignments and ChatGPT registrations are excluded. Browser logs, browser settings, worker session files, telescope recordings and the hosted beta are outside this backup.
+
+1. Check a trusted copy with `node backup.mjs --check BACKUP_FOLDER`, replacing the last argument with the folder path. The checksum detects accidental changes. Anyone with write access could replace both files.
+2. Extract the same Listener release to a fresh private folder. Before the first launch, copy only the verified backup's `listener.sqlite` into that new folder. Leave the original database and any WAL files together and untouched.
+3. Stop the old local server to free the port. Run `node listener.mjs` in the new folder. Check History and the leaderboard against the backup counts. Registered pilots can sign in again. Guest work retains attribution, but old guest sessions cannot reclaim their identity. Reconnect ChatGPT separately if desired.
 
 ### Supabase option
 

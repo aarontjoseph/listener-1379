@@ -10,6 +10,7 @@ reviewer.seed
 sample-*.f32
 hip.fil.*.tmp
 *.sqlite*
+listener-backup-*/
 *.gz
 *.fits
 *.session
