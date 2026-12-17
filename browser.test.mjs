@@ -1063,6 +1063,63 @@ test(
       },
     )
     await t.test(
+      "mobile Nearby scans use real 3D distances, skip completed hosts and stay local",
+      async () => {
+        const p = await page(360, 780)
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") posts.push(new URL(r.url()).pathname)
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const center = p.getByLabel("Search center")
+        const radius = p.getByLabel("Search radius")
+        const start = p.getByText("Auto scan", { exact: true })
+        await mode.selectOption("Nearby")
+        assert.equal(await center.inputValue(), "")
+        assert.equal(await radius.inputValue(), "10")
+        const targets = p.locator(".survey button.target")
+        assert.match(await targets.first().textContent(), /Proxima Centauri/)
+        assert.equal(await targets.count(), 2)
+        await radius.selectOption("5")
+        await start.click()
+        await p.getByText(/1 of 1 catalog systems screened/).waitFor()
+        assert.ok(await start.isDisabled())
+        await p.getByText("Log", { exact: true }).click()
+        await targets.first().click()
+        await p.getByText("Search nearby", { exact: true }).click()
+        assert.equal(await center.inputValue(), "Proxima Cen")
+        await radius.selectOption("10")
+        assert.match(
+          await targets.first().textContent(),
+          /6.6 ly from Proxima Centauri/,
+        )
+        assert.equal(await targets.count(), 2)
+        await start.click()
+        await p.getByText(/3 of 3 catalog systems screened/).waitFor()
+        assert.ok(await start.isDisabled())
+        const hosts = await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
+        )
+        assert.deepEqual(hosts, ["Barnard's star", "Proxima Cen", "eps Ind A"])
+        await center.selectOption("TRAPPIST-1")
+        await p.locator('.markers .selected[aria-label="TRAPPIST-1"]').waitFor()
+        await radius.selectOption("15")
+        assert.equal(await targets.count(), 3)
+        assert.match(
+          await targets.nth(1).textContent(),
+          /GJ 1265.*13.6 ly from TRAPPIST-1/,
+        )
+        assert.ok(
+          await p
+            .locator(".survey")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        )
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "autonomous catalog matches separate published and estimated radii and export only public measurements",
       async () => {
         const p = await page(390, 844)

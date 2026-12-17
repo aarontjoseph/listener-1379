@@ -15,7 +15,17 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
-type AutoMode = "Planets" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+type AutoMode =
+  "Planets" | "Nearby" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+const radii = [5, 10, 15, 20, 30, 50, 80]
+const centers = [...stars].sort((a, b) => name(a).localeCompare(name(b)))
+// Use the original Cartesian catalog positions in light-years, before
+// compression, projection or camera rotation.
+function separation(target: Star, center: Star | null) {
+  const [x, y, z] = target.xyz
+  const [cx, cy, cz] = center?.xyz ?? [0, 0, 0]
+  return Math.hypot(x - cx, y - cy, z - cz)
+}
 type SavedMode = "radio" | "published" | "estimated"
 type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
@@ -428,6 +438,15 @@ export function useSurvey(
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
+  const [center, setCenter] = useState<Star | null>(null)
+  const [radius, setRadius] = useState(10)
+  const vicinity = useMemo(
+    () =>
+      ranked
+        .filter((t) => !radio(t) && separation(t, center) <= radius)
+        .sort((a, b) => separation(a, center) - separation(b, center)),
+    [center, radius],
+  )
   const [campaign, setCampaign] = useState("")
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
@@ -494,6 +513,10 @@ export function useSurvey(
   const suggestions = ranked.filter(
     (s) => !records[s.hostname] && !queue.includes(s),
   )
+  const nearby = vicinity.filter(
+    (t) => !records[t.hostname] && !queue.includes(t),
+  )
+  const screenedNearby = vicinity.filter((t) => records[t.hostname]).length
   const tessTargets = ranked.filter(
     (s) => hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname],
   )
@@ -1104,6 +1127,7 @@ export function useSurvey(
     if (auto === "Matches") fill(matchTargets)
     if (auto === "TESS") fill(tessTargets)
     if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
+    if (auto === "Nearby") fill(nearby)
     if (!next.length) {
       if (!waiting.current.length) stopAuto("No available targets left")
       return
@@ -1119,6 +1143,7 @@ export function useSurvey(
     network.network,
     campaignHosts,
     includeEstimates,
+    vicinity,
   ])
   useEffect(() => {
     paths.done = [
@@ -1130,15 +1155,24 @@ export function useSurvey(
       ]),
     ]
     const highlighted =
-      scanMode === "Matches"
-        ? matchTargets.slice(0, 5)
-        : scanMode === "TESS"
-          ? tessTargets.filter((s) => !queue.includes(s))
-          : [initial, ...suggestions.slice(0, 5)]
+      scanMode === "Nearby"
+        ? nearby.slice(0, 5)
+        : scanMode === "Matches"
+          ? matchTargets.slice(0, 5)
+          : scanMode === "TESS"
+            ? tessTargets.filter((s) => !queue.includes(s))
+            : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
-  }, [records, queue, network.network, scanMode, includeEstimates])
+  }, [records, queue, network.network, scanMode, includeEstimates, vicinity])
   return {
     records,
+    nearby,
+    center,
+    setCenter,
+    radius,
+    setRadius,
+    screenedNearby,
+    regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
     matchTargets,
     scanMode,
@@ -1199,7 +1233,7 @@ export function useSurvey(
         ? { limit: reviewLimit, completed: 0, tokens: 0, unmetered: false }
         : null
       automate(mode)
-      choose(null)
+      choose(mode === "Nearby" ? center : null)
     },
     stopAuto: () => {
       stopAuto()
@@ -1439,6 +1473,7 @@ export function Survey({
   const available = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
   const { scanMode, scanType } = a
+  const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
   const stats = a.autoReviews
   const reviewSummary = stats && (
@@ -1473,11 +1508,13 @@ export function Survey({
           .reverse()
           .map((key) => stars.find((t) => t.hostname === key)!)
           .filter(Boolean)
-      : (scanMode === "Matches"
-          ? a.matchTargets
-          : scanMode === "TESS"
-            ? a.tessTargets.filter((t) => !a.queue.includes(t))
-            : a.suggestions
+      : (scanMode === "Nearby"
+          ? a.nearby
+          : scanMode === "Matches"
+            ? a.matchTargets
+            : scanMode === "TESS"
+              ? a.tessTargets.filter((t) => !a.queue.includes(t))
+              : a.suggestions
         ).slice(0, 3)
   return (
     <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
@@ -1531,6 +1568,7 @@ export function Survey({
               onChange={(e) => scanType(e.target.value as AutoMode)}
             >
               <option>Planets</option>
+              <option value="Nearby">Nearby · {a.nearby.length}</option>
               <option value="Matches">Matches · {a.matchTargets.length}</option>
               <option value="TESS">TESS · {a.tessRemaining}</option>
               <option>Radio</option>
@@ -1541,6 +1579,7 @@ export function Survey({
               disabled={
                 !!a.queue.length ||
                 (scanMode === "Verify" && !a.checks) ||
+                (scanMode === "Nearby" && !a.nearby.length) ||
                 (scanMode === "TESS" && !a.tessRemaining) ||
                 (scanMode === "Matches" && !a.matchTargets.length) ||
                 (usesRadio(scanMode) && (!a.ready || !!a.offline))
@@ -1554,6 +1593,59 @@ export function Survey({
               Auto scan
             </button>
           </div>
+          {scanMode === "Nearby" && (
+            <>
+              <label>
+                Center
+                <select
+                  aria-label="Search center"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!!a.queue.length}
+                  value={a.center?.hostname ?? ""}
+                  onChange={(e) => {
+                    const target =
+                      centers.find((t) => t.hostname === e.target.value) ?? null
+                    a.setCenter(target)
+                    choose(target)
+                  }}
+                >
+                  <option value="">Sol</option>
+                  {centers.map((t) => (
+                    <option key={t.hostname} value={t.hostname}>
+                      {name(t)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Radius
+                <select
+                  aria-label="Search radius"
+                  style={{ flex: 1 }}
+                  disabled={!!a.queue.length}
+                  value={a.radius}
+                  onChange={(e) => a.setRadius(Number(e.target.value))}
+                >
+                  {radii.map((n) => (
+                    <option value={n} key={n}>
+                      {n} light-years
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p role="status">
+                {a.regionSize
+                  ? a.screenedNearby +
+                    " of " +
+                    a.regionSize +
+                    " catalog systems screened. " +
+                    (a.screenedNearby === a.regionSize
+                      ? "Expand the radius or choose another center."
+                      : "Nearest first, including the center if eligible.")
+                  : "No planet targets in range. Expand the radius or choose another center."}
+              </p>
+            </>
+          )}
           {scanMode === "Matches" && (
             <label>
               <input
@@ -1662,17 +1754,19 @@ export function Survey({
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "Matches"
-              ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
-              : scanMode === "TESS"
-                ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
-                : scanMode === "Planets"
-                  ? "Screens unvisited catalog targets in priority order."
-                  : scanMode === "Verify"
-                    ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                    : scanMode === "Priority"
-                      ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                      : "Claims unsearched radio windows."}{" "}
+            {scanMode === "Nearby"
+              ? "Screens planets within " + region + ". Probes launch from Sol."
+              : scanMode === "Matches"
+                ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+                : scanMode === "TESS"
+                  ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                  : scanMode === "Planets"
+                    ? "Screens unvisited catalog targets in priority order."
+                    : scanMode === "Verify"
+                      ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                      : scanMode === "Priority"
+                        ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                        : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -1699,6 +1793,12 @@ export function Survey({
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
           {reviewSummary}
+          {a.auto === "Nearby" && (
+            <p>
+              Within {region} · {a.screenedNearby} of {a.regionSize} systems
+              screened.
+            </p>
+          )}
           {a.autoAIEnabled && (
             <button onClick={a.stopAI}>Stop AI and keep scanning</button>
           )}
@@ -2145,6 +2245,18 @@ export function Survey({
                 </details>
               )}
               <div className="bar">
+                {!a.auto && !a.queue.length && (
+                  <button
+                    onClick={() => {
+                      a.setCenter(s)
+                      scanType("Nearby")
+                      setAutoAI(false)
+                      document.querySelector(".survey")?.scrollTo(0, 0)
+                    }}
+                  >
+                    Search nearby
+                  </button>
+                )}
                 {s.planets.length > 0 && (
                   <button onClick={visit}>View planets</button>
                 )}
@@ -2232,7 +2344,12 @@ export function Survey({
               <div>
                 {name(t)}
                 <p>
-                  {ly(t)} ly ·{" "}
+                  {scanMode === "Nearby" && !mode && a.center
+                    ? separation(t, a.center).toFixed(1) +
+                      " ly from " +
+                      name(a.center)
+                    : ly(t) + " ly"}{" "}
+                  ·{" "}
                   {radio(t)
                     ? "Radio"
                     : priority(t) +

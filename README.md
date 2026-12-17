@@ -20,6 +20,8 @@ To build from source, use Node 24 and tar. Install with `npm ci`, then run `npm 
 
 ## First expedition
 
+Choose **Nearby** to screen planet systems outward from Sol, or select **Search nearby** on a star after its scan finishes. Set a center and a radius of 5 to 80 light-years. The count includes already screened planet systems in that sphere. **Auto scan** visits the remaining systems nearest to the center first. **Screen next** uses the same ordering. Distances use the three-dimensional catalog positions before map compression, so two stars that look close together may be far apart. Radio targets are excluded from this queue. All probes still launch from Sol. The catalog is a sample, and completing a region only covers this screen on its listed targets.
+
 Tabs on the same site, network and browser profile share a private Log. In browsers with Web Locks, concurrent scans merge their results and keep earlier radio windows. If two tabs request a review of the same system or radio window, the second waits and skips its request once the first review is saved. An interrupted or unsaved review can still consume tokens and leave the target eligible for another request. Local and public network logs stay separate. If saving fails, download the private log from the affected tab before closing it.
 
 Choose **Matches** in the star cloud to highlight and automatically screen only unvisited systems that pass the size and starlight criteria. Six planets in three systems have matching published radii in this snapshot. **Include estimated radii** adds 18 planets across 13 more systems. These estimates need confirmation. The counts describe the bundled catalog and provide no probability of life.
