@@ -2343,6 +2343,57 @@ test("campaign ranks separate first passes from checks and share tied places", a
   assert.deepEqual(rank("firsts", true, 0, "hip35136-v1"), [["Red", 1, 1]])
   assert.deepEqual(rank("checks", false, 0, "unknown"), [])
 })
+test("distinct and reproduced windows retain evidence across group changes without double counting", async () => {
+  const { rankContributions } = await import("./standings.ts")
+  const now = Date.now()
+  const run = (id, player, team, points, age = 0) => ({
+    id,
+    player,
+    team,
+    points,
+    at: now - age * 86400000,
+  })
+  const runs = [
+    run(262, "B", "Red", 25),
+    run(262, "C", "Red", 25),
+    run(262, "A", "Red", 10, 1),
+    run(260, "A", "Blue", 10, 8),
+    run(260, "D", null, 25),
+    run(2, "A", "Red", 10),
+    run(3, "B", "Red", 10),
+    run(3, "B", "Red", 25),
+  ]
+  const board = (metric, teams = true, days = 0, campaign = "") =>
+    rankContributions(runs, days, teams, campaign, metric, now)
+  const red = board("unique")[0]
+  assert.equal(red.unique, 3)
+  assert.equal(red.reproduced, 1)
+  assert.deepEqual(red.windowIds, [2, 3, 262])
+  assert.equal(red.points, 105)
+  assert.deepEqual(board("checks")[0].windowIds, [3, 262])
+  assert.deepEqual(board("firsts")[0].windowIds, [2, 3, 262])
+  assert.deepEqual(
+    board("reproduced").map((r) => [r.player, r.rank, r.windowIds]),
+    [
+      ["Red", 1, [262]],
+      ["Blue", 1, [260]],
+    ],
+  )
+  assert.deepEqual(
+    board("reproduced", false).map((r) => [
+      r.player,
+      r.reproduced,
+      r.windowIds,
+    ]),
+    [["A", 2, [260, 262]]],
+  )
+  assert.deepEqual(
+    board("reproduced", true, 7).map((r) => r.player),
+    ["Red"],
+  )
+  assert.deepEqual(board("reproduced", true, 0, "hip35136-v1"), [])
+  assert.deepEqual(board("unique", true, 7, "cadence-v1")[0].windowIds, [262])
+})
 test("leaderboard filters periods and retains contribution-time team credit", async () => {
   const { standings } = await import("./standings.ts")
   const now = Date.now()

@@ -158,7 +158,7 @@ main:has(.welcome)
   :is(
     .markers,
     aside,
-    section,
+    .skyHeading,
     footer,
     header,
     .actions,
@@ -215,6 +215,14 @@ main:has(.welcome)
 }
 .tabs .active {
   border-bottom: 2px solid var(--a);
+}
+.rankWindows {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 28vh;
+  overflow-y: auto;
 }
 .grid {
   display: grid;
@@ -293,7 +301,7 @@ summary {
     height: 44px;
   }
   .zoom,
-  section {
+  .skyHeading {
     top: 102px;
   }
   .console {

@@ -316,14 +316,14 @@ main .scale {
   main header {
     height: 90px;
   }
-  main section,
+  main .skyHeading,
   main .zoom {
     top: 102px;
   }
-  main section small {
+  main .skyHeading small {
     display: none;
   }
-  main section h1 {
+  main .skyHeading h1 {
     font-size: 17px;
   }
 }

@@ -749,6 +749,13 @@ export const pages = [
   "Account",
 ]
 function metricLabel(metric: Metric, value: number) {
+  if (metric === "unique")
+    return value + (value === 1 ? " distinct window" : " distinct windows")
+  if (metric === "reproduced")
+    return (
+      value +
+      (value === 1 ? " reproduced first pass" : " reproduced first passes")
+    )
   const noun =
     metric === "firsts"
       ? value === 1
@@ -795,7 +802,11 @@ export function Expedition({
   const [metric, setMetric] = useState<Metric>("points")
   const [boardCampaign, setBoardCampaign] = useState("")
   const [limit, setLimit] = useState(25)
-  useEffect(() => setLimit(25), [days, teams, metric, boardCampaign])
+  const [expandedLeader, expandLeader] = useState<string | null>(null)
+  useEffect(() => {
+    setLimit(25)
+    expandLeader(null)
+  }, [days, teams, metric, boardCampaign])
   const leaders =
     page === "Network" && tab === "Leaderboard"
       ? rankContributions(n.runs, days, teams, boardCampaign, metric)
@@ -1311,6 +1322,7 @@ export function Expedition({
                 >
                   Next window <ArrowRight />
                 </button>
+                <button onClick={() => nav("Network")}>View network</button>
               </>
             )}
             {page === "Evidence" && evidence && (
@@ -1478,6 +1490,10 @@ export function Expedition({
                           onChange={(e) => setMetric(e.target.value as Metric)}
                         >
                           <option value="points">Points</option>
+                          <option value="unique">Distinct windows</option>
+                          <option value="reproduced">
+                            Reproduced first passes
+                          </option>
                           <option value="firsts">First passes</option>
                           <option value="checks">Repeat checks</option>
                         </select>
@@ -1498,6 +1514,20 @@ export function Expedition({
                         </select>
                       </label>
                     </div>
+                    {metric === "unique" && (
+                      <p>
+                        Each window counts once per {teams ? "team" : "pilot"}{" "}
+                        in this view. Repeats add no new sky coverage.
+                      </p>
+                    )}
+                    {metric === "reproduced" && (
+                      <p>
+                        Each first pass counts once after a different pilot
+                        account repeats its calculation. Both submissions must
+                        fall within the selected period. A repeat uses the same
+                        telescope data.
+                      </p>
+                    )}
                     {teams && (
                       <button onClick={() => nav("Account")}>
                         {n.team ? "Your team · " + n.team : "Join a team"} →
@@ -1514,9 +1544,38 @@ export function Expedition({
                       <div className="record" key={r.player}>
                         #{r.rank} {r.player}
                         <span>
+                          {(metric === "unique" || metric === "reproduced") && (
+                            <>{metricLabel(metric, r[metric])} · </>
+                          )}
                           {metricLabel("firsts", r.firsts)} ·{" "}
                           {metricLabel("checks", r.checks)} · {r.points} pts
                         </span>
+                        <button
+                          aria-expanded={expandedLeader === r.player}
+                          aria-label={"Windows for " + r.player}
+                          onClick={() =>
+                            expandLeader(
+                              expandedLeader === r.player ? null : r.player,
+                            )
+                          }
+                        >
+                          {expandedLeader === r.player
+                            ? "Hide windows"
+                            : "View windows"}{" "}
+                          · {r.windowIds.length}
+                        </button>
+                        {expandedLeader === r.player && (
+                          <div className="rankWindows">
+                            {r.windowIds.map((id) => (
+                              <button
+                                key={id}
+                                onClick={() => inspect(jobs[id].runs[0])}
+                              >
+                                {hostFor(id)} · #{id + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                     {leaders.length > limit && (

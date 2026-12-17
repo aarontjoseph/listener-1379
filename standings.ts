@@ -135,7 +135,7 @@ export function standings(
   )
 }
 
-export type Metric = "points" | "firsts" | "checks"
+export type Metric = "points" | "firsts" | "checks" | "unique" | "reproduced"
 export function rankContributions(
   runs: (Contribution & { id: number })[],
   days: number,
@@ -146,12 +146,58 @@ export function rankContributions(
 ) {
   const range = scope(campaign || undefined)
   if (!range) return []
-  const rows = standings(
-    runs.filter((r) => contains(range, r.id)),
-    days,
-    teams,
-    now,
-  ).filter((row) => row[metric] > 0)
+  const scoped = runs.filter(
+    (r) => contains(range, r.id) && (!days || r.at >= now - days * 86400000),
+  )
+  // A verified repeat can come from outside the first pilot's team. Match
+  // before grouping so an unaffiliated checker also counts as a witness.
+  const checks = new Map<number, Set<string>>()
+  for (const r of scoped) {
+    if (r.points !== 25) continue
+    const pilots = checks.get(r.id) ?? new Set<string>()
+    pilots.add(r.player)
+    checks.set(r.id, pilots)
+  }
+  const evidence = new Map<
+    string,
+    { unique: Set<number>; reproduced: Set<number>; selected: Set<number> }
+  >()
+  for (const r of scoped) {
+    const key = teams ? r.team : r.player
+    if (!key) continue
+    const entry = evidence.get(key) ?? {
+      unique: new Set<number>(),
+      reproduced: new Set<number>(),
+      selected: new Set<number>(),
+    }
+    entry.unique.add(r.id)
+    const witnesses = checks.get(r.id)
+    const reproduced =
+      r.points === 10 &&
+      witnesses &&
+      (witnesses.size > 1 || !witnesses.has(r.player))
+    if (reproduced) entry.reproduced.add(r.id)
+    if (
+      metric === "points" ||
+      metric === "unique" ||
+      (metric === "firsts" && r.points === 10) ||
+      (metric === "checks" && r.points === 25) ||
+      (metric === "reproduced" && reproduced)
+    )
+      entry.selected.add(r.id)
+    evidence.set(key, entry)
+  }
+  const rows = standings(scoped, 0, teams, now)
+    .map((row) => {
+      const { unique, reproduced, selected } = evidence.get(row.player)!
+      return {
+        ...row,
+        unique: unique.size,
+        reproduced: reproduced.size,
+        windowIds: [...selected].sort((a, b) => a - b),
+      }
+    })
+    .filter((row) => row[metric] > 0)
   // Secondary ordering makes pagination stable without breaking a tie.
   rows.sort(
     (a, b) =>

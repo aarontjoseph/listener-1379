@@ -497,7 +497,23 @@ test(
         await p.getByLabel("Leaderboard campaign").selectOption("hip35136-v1")
         await p.getByText(/No submissions in this view/).waitFor()
         await p.getByLabel("Leaderboard campaign").selectOption("cadence-v1")
+        await p.getByLabel("Rank by").selectOption("unique")
+        await p.getByText(/Your rank · #1 of 2 .*1 distinct window/).waitFor()
+        await p.getByLabel("Rank by").selectOption("reproduced")
+        await p
+          .locator(".record")
+          .getByText(/1 reproduced first pass/)
+          .waitFor()
+        assert.equal(await p.getByText(/Your rank ·/).count(), 0)
+        await p.getByRole("button", { name: /Windows for / }).click()
+        await p
+          .locator(".rankWindows")
+          .getByText("51 Peg · #263", { exact: true })
+          .click()
+        await p.getByText("Control matches · 2 of 2 hits").waitFor()
+        await p.getByText("View network", { exact: true }).click()
         await p.getByLabel("Rank by").selectOption("firsts")
+        assert.equal(await p.locator(".rankWindows").count(), 0)
         await p
           .locator(".record")
           .getByText(/1 first pass · 0 checks/)

@@ -266,7 +266,7 @@ function App() {
               )}
             </div>
           </header>
-          <section>
+          <section className="skyHeading">
             {system ? (
               <button onClick={() => choose(s)}>
                 <ArrowLeft /> Back to map
