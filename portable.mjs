@@ -12,7 +12,7 @@ for (const file of `
 listener.mjs server.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs
 worker.mjs compute.mjs replay.mjs crosscheck.mjs verify-evidence.mjs
 timing-cluster.mjs cluster-hashes.json methods.ts data.mjs calibration.mjs interval.mjs
-detector-check.mjs channel-check.mjs CONTRIBUTING.md
+detector-check.mjs detector-trial.mjs channel-check.mjs CONTRIBUTING.md
 window-hashes.json cadences.json radio-stars.json LICENSE README.md METHODS.md
 dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html
 node_modules/jose/package.json node_modules/jose/LICENSE.md

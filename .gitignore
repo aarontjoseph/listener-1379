@@ -5,6 +5,9 @@ dist/
 .playwright-mcp/
 hip.fil
 channel-check-data/
+channel-trial-data/
+reviewer.seed
+sample-*.f32
 hip.fil.*.tmp
 *.sqlite*
 *.gz

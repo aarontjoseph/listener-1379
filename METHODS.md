@@ -161,6 +161,14 @@ This public regression test compares channel flags from competing detectors. [Pr
 
 The two reference implementations both miss the weak injection at 255. Persistent-1 recovers two of five planted channels with zero extra flags across 1,019 other synthetic channels. Interval-1 also recovers both limited-duration injections but flags all eight interference channels. Both flag offset zero in the real window. Its origin is unknown. The repeated background, public labels, small sample and simplified interference prevent treating these counts as field sensitivity or a false alarm rate. Require separate held-out observations and controls before proposing a production threshold.
 
+## channel-trial-1
+
+The [reviewer trial](CONTRIBUTING.md#test-a-frozen-method-on-fresh-samples) shuffles 16 synthetic arrays of 273 rows by 256 channels. Each has a separate pseudorandom background uniform from 0.8 to 1.2 in arbitrary power units. A fresh 32-byte seed determines the sample order, injection locations and backgrounds. The evaluator reproduces the inputs and checks the manifest and all 16 SHA-256 digests before scoring.
+
+Four inputs contain background alone. Four contain three stationary signals throughout. Four contain three signals with a shared duration drawn separately for each array from 91 through 136 rows and individually chosen start rows. Signals occupy distinct random channels within each array, with added powers of 0.25, 0.4 and 0.65. The final four interference examples add 0.9 for 80 consecutive rows to eight channels spaced 32 apart, with random start row and channel phase. These are distractors.
+
+The report counts exact recoveries out of 24 planted channels and extra flags across 4,072 other channels. It breaks down recoveries by added power and reports extra flags by scene type. Each power level has only eight examples. Scoring ignores duplicates by rejecting any file that lists an offset twice within an input. No labels appear in the contributor manifest. Signal shapes can still reveal the generator, and a prediction file alone cannot establish how a detector produced it. This synthetic test cannot determine sensitivity on real telescope data or validate a discovery.
+
 ## Open research
 
 Load an intensity sequence of 8–2,000 finite numbers, up to 100,000 bytes, without headers. Each sample is assigned its position in the file. The values run through the same local robust impulse calculation as Lighthouse. Inputs stay in memory and disappear on closing the panel. This interface accepts data only. New code goes through the [method proposal process](CONTRIBUTING.md) and cannot be executed from an uploaded file.

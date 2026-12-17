@@ -6,6 +6,9 @@
 !*.css
 !*.json
 channel-check-data/
+channel-trial-data/
+**/reviewer.seed
+**/sample-*.f32
 onset-1-*-of-*.json
 pulse-omission-1-*-of-*.json
 onset-1-*-of-*.json.working/

@@ -24,6 +24,22 @@ Preparation creates a new directory and refuses to overwrite prior results. Its 
 
 Score the resulting JSON with the same command or load it under **Research lab → Open research → Compare a radio detector**. Both accept up to 64 KiB and evaluate predictions without running submitted code. Include the prediction file, software revision, runtime, limitations and [benchmark interpretation](METHODS.md#channel-check-1) in your method proposal. Keep raw recordings, private files and credentials out of the submission. The score does not grant approval, credit or access to volunteer compute.
 
+### Test a frozen method on fresh samples
+
+After development, record the candidate revision and thresholds. A separate reviewer can create a new synthetic trial with Node 24, entirely offline. Use a private working directory.
+
+```sh
+node detector-trial.mjs prepare channel-trial-data
+```
+
+Keep the original directory on the reviewer's machine. **Share only a copy of the inputs subdirectory.** The parent contains `reviewer.seed`, which reconstructs every target location. Record the benchmark digest before collecting predictions. Ask each contributor to run their frozen method on all 16 arrays and return a filled copy of `template.json` under a new name. Use the same zero-based offset rules as above. The browser comparison accepts the five public examples only.
+
+```sh
+node detector-trial.mjs score channel-trial-data predictions.json
+```
+
+The reviewer scores JSON only. Never run contributor code on a machine holding the seed. The scorer checks the original inputs, compares the candidate with two reference methods and prints aggregate counts with a digest of the exact prediction file. Keep all scores private until submissions close. Repeated feedback on the same samples can leak labels. Generate a fresh trial after any tuning. Include [the limitations](METHODS.md#channel-trial-1) with results. This exercise earns no points.
+
 ## Findings
 
 Replay a flagged window, download the review worksheet and complete it before opening a [measurement review](https://github.com/aarontjoseph/listener-1379/issues/new?template=measurement-review.yml). Remove private information. Include the software revision, control checks and a falsifiable explanation. An issue requests discussion. It does not change the application or constitute an announcement.

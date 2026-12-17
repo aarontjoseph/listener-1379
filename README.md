@@ -66,6 +66,8 @@ Open Research lab → Calibration to plant synthetic carriers in local copies of
 
 [Generate the five benchmark inputs](CONTRIBUTING.md#compare-radio-detectors) with Node 24 and compare your predictions against two reference detectors. Use **Research lab → Open research** to inspect a prediction file in your browser. The comparison separates synthetic injections and interference from a real observation of unknown origin. It uses no model tokens or pilot account.
 
+After tuning, a reviewer can [generate a fresh offline trial](CONTRIBUTING.md#test-a-frozen-method-on-fresh-samples) and compare methods on the same 16 unlabeled inputs. The score separates recovered injections from interference flags. This works in the local ZIP without a telescope download.
+
 ## Split a calibration run across machines
 
 Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.

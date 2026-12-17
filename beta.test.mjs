@@ -67,6 +67,26 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     /pulse-omission-1/,
   )
   assert.equal(existsSync(join(root, "listener-worker.session")), false)
+  // A fresh trial uses synthetic data and needs neither the telescope file
+  // nor credentials. Verify that the extracted app includes the whole scorer.
+  const trial = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, ["detector-trial.mjs", ...args], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 15000,
+      }),
+    )
+  const prepared = trial("prepare", "trial")
+  const scored = trial(
+    "score",
+    "trial",
+    join("trial", "inputs", "template.json"),
+  )
+  assert.equal(scored.benchmark, prepared.benchmark)
+  assert.equal(scored.candidate.planted, 24)
+  assert.equal(scored.candidate.recovered, 0)
+  assert.equal(scored.references.length, 2)
   assert.doesNotMatch(output, /authorize\?|state=|cookie|code_challenge/)
   const run = (...args) =>
     spawnSync(process.execPath, ["listener.mjs", ...args], {
@@ -704,7 +724,10 @@ test("atomic shared store retries collisions and never returns pilot credentials
     verify: true,
   })
   assert.equal(recovered.id, 262)
-  assert.equal(await submitMeasurement(interrupted, recovered, record.result), 25)
+  assert.equal(
+    await submitMeasurement(interrupted, recovered, record.result),
+    25,
+  )
   assert.deepEqual(calls, ["claim", "state", "submit", "state"])
   assert.equal((await relay("evidence/262")).submissions.length, 3)
   const relayed = await relay("claim", { id: 0, probe: "Relay" })

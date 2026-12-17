@@ -21,6 +21,9 @@ function exact(value, keys) {
   )
 }
 export function score(prediction) {
+  return evaluate(prediction, benchmark, cases)
+}
+export function evaluate(prediction, benchmark, cases) {
   if (
     !exact(prediction, ["benchmark", "method", "channels"]) ||
     prediction.benchmark !== benchmark ||
@@ -32,7 +35,7 @@ export function score(prediction) {
     )
   )
     throw Error(
-      "Expected this benchmark, a versioned method and all five channel lists.",
+      "Expected this benchmark, a versioned method and every channel list.",
     )
   let recovered = 0,
     planted = 0,
@@ -68,7 +71,8 @@ export function score(prediction) {
       recovered,
       planted,
       extra,
-      nonTargets: (cases.length - 1) * width - planted,
+      nonTargets:
+        cases.filter((c) => c.targets !== null).length * width - planted,
     },
     results,
   }

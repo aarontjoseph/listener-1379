@@ -566,6 +566,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { prepare as prepareDetector } from "./detector-check.mjs"
+import { prepareTrial, assessTrial } from "./detector-trial.mjs"
 import {
   score as scoreDetector,
   benchmark as detectorDigest,
@@ -640,6 +641,92 @@ test("detector benchmark pins public cases and separates synthetic counts from a
   ]) {
     assert.throws(() => scoreDetector({ ...baseline, ...changes }), /benchmark/)
   }
+})
+
+test("reviewer trials keep labels private, bind fresh samples and compare both baselines offline", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "listener-trial-"))
+  const a = join(root, "a"),
+    b = join(root, "b")
+  const prediction = join(root, "predictions.json")
+  t.after(() => {
+    for (const dir of [a, b]) {
+      const inputs = join(dir, "inputs")
+      for (const name of readdirSync(inputs)) unlinkSync(join(inputs, name))
+      rmdirSync(inputs)
+      unlinkSync(join(dir, "reviewer.seed"))
+      rmdirSync(dir)
+    }
+    unlinkSync(prediction)
+    rmdirSync(root)
+  })
+  const trial = prepareTrial(a)
+  assert.notEqual(prepareTrial(b).benchmark, trial.benchmark)
+  assert.throws(() => prepareTrial(a), /EEXIST/)
+  const inputs = join(a, "inputs")
+  const template = join(inputs, "template.json")
+  const manifest = JSON.parse(readFileSync(join(inputs, "manifest.json")))
+  const plan = JSON.parse(readFileSync(template))
+  assert.equal(trial.inputs, 16)
+  assert.equal(readdirSync(inputs).length, 18)
+  assert.doesNotMatch(
+    JSON.stringify([trial, manifest, plan]),
+    /seed|targets|persistent|limited|interference/,
+  )
+  assert.equal(new Set(manifest.inputs.map((r) => r.sha256)).size, 16)
+  for (const row of manifest.inputs) {
+    const bytes = readFileSync(join(inputs, row.file))
+    assert.equal(bytes.length, rows * width * 4)
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), row.sha256)
+    plan.channels[row.name] = intervals(
+      new Float32Array(Uint8Array.from(bytes).buffer),
+      0,
+    ).map((r) => r.channel)
+  }
+  plan.method = "trial-1"
+  writeFileSync(prediction, JSON.stringify(plan))
+  const scored = assessTrial(a, prediction)
+  assert.equal(scored.candidate.planted, 24)
+  assert.equal(scored.candidate.nonTargets, 4072)
+  assert.deepEqual(
+    scored.candidate.byPower.map((r) => r.planted),
+    [8, 8, 8],
+  )
+  assert.equal(scored.candidate.byPower[2].recovered, 8)
+  assert.equal(
+    scored.candidate.byPower.reduce((sum, r) => sum + r.recovered, 0),
+    scored.candidate.recovered,
+  )
+  assert.equal(scored.candidate.groups.interference.extra, 32)
+  assert.equal(scored.candidate.groups.null.extra, 0)
+  assert.deepEqual(
+    { ...scored.candidate, method: "interval-1" },
+    scored.references[1],
+  )
+  assert.equal(scored.references[0].groups.interference.extra, 0)
+  assert.doesNotMatch(
+    JSON.stringify(scored),
+    /sample-|reviewer|seed|offsets|targets/,
+  )
+  assert.deepEqual(assessTrial(a, prediction), scored)
+  assert.throws(() => assessTrial(b, prediction), /benchmark/)
+  writeFileSync(prediction, "PRIVATE")
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        ["detector-trial.mjs", "score", a, prediction],
+        { stdio: "pipe" },
+      ),
+    (e) => {
+      assert.match(e.stderr.toString(), /Invalid prediction JSON/)
+      assert.doesNotMatch(e.stderr.toString(), /PRIVATE/)
+      return true
+    },
+  )
+  writeFileSync(join(inputs, "sample-01.f32"), "broken")
+  assert.throws(() => assessTrial(a, template), /input changed/)
+  writeFileSync(join(a, "reviewer.seed"), Buffer.alloc(32))
+  assert.throws(() => assessTrial(a, template), /manifest mismatch/)
 })
 
 test("recording cache publishes complete bytes once and preserves competing files", async (t) => {
