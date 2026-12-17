@@ -256,6 +256,51 @@ function applyWork(data, pilot, action, body, refs) {
 
 const workActions = new Set(["claim", "submit", "stop"])
 const queues = new WeakMap()
+const anonymous = digest("")
+const emptyNetwork = () => ({
+  sessions: [],
+  pilots: [],
+  active: [],
+  runs: [],
+  reviews: [],
+  limits: [],
+})
+function checkLimit(data, account, ip, now) {
+  const bucket = digest(
+    (account ? "account" : "guest") + ":" + ip + ":" + Math.floor(now / 60000),
+  )
+  let cap = data.limits.find((r) => r.bucket === bucket)
+  if (!cap) {
+    cap = { bucket, end: now + 60000, count: 0 }
+    data.limits.push(cap)
+  }
+  check(cap.count < (account ? 12 : 40), "Please retry in one minute.")
+  cap.count++
+}
+function addSession(data, player, now) {
+  const token = random()
+  data.sessions.push({
+    token: digest(token),
+    player,
+    expires: now + 2592000000,
+  })
+  return token
+}
+function cookie(headers, token, age = 2592000) {
+  headers.set(
+    "Set-Cookie",
+    "__Host-listener=" +
+      token +
+      "; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=" +
+      age,
+  )
+}
+function guestName(pilots) {
+  let name
+  do name = "Pilot-" + random().slice(0, 10)
+  while (pilots.has(name))
+  return name
+}
 
 // Each snapshot object is scoped to one deployment store. Only overlapping
 // requests within this instance can share a write. Other instances still
@@ -288,8 +333,9 @@ async function commitWork(store, refs, jobs) {
       type: "json",
       consistency: "strong",
     })
-    if (!saved?.data) return jobs.map(() => null)
-    const data = saved.data
+    if (saved && (!saved.data || !saved.etag))
+      throw Error("Invalid network state")
+    const data = saved?.data ?? emptyNetwork()
     const now = Date.now()
     data.active = data.active.filter((r) => r.expires > now)
     data.sessions = data.sessions.filter((s) => s.expires > now)
@@ -297,11 +343,27 @@ async function commitWork(store, refs, jobs) {
     const sessions = new Map(data.sessions.map((s) => [s.token, s.player]))
     const pilots = new Map(data.pilots.map((p) => [p.name, p]))
     let changed = false
-    const replies = jobs.map(({ key, action, body }) => {
-      const pilot = pilots.get(sessions.get(key))
-      // A guest may need a fresh cookie. Leave that to the individual path.
-      if (!pilot) return null
+    const replies = jobs.map(({ key, action, body, ip }) => {
       try {
+        // Only cookie-free guest requests enter this branch. Each gets its
+        // own secret, discarded along with the reply if the write loses.
+        if (action === "pilot" && key === anonymous) {
+          if (data.pilots.length >= 5000)
+            return { result: { error: "Beta capacity reached." }, status: 503 }
+          checkLimit(data, false, ip, now)
+          const player = guestName(pilots)
+          const guest = { name: player }
+          data.pilots.push(guest)
+          pilots.set(player, guest)
+          changed = true
+          return {
+            result: { player },
+            status: 200,
+            token: addSession(data, player, now),
+          }
+        }
+        const pilot = pilots.get(sessions.get(key))
+        if (!pilot) return null
         // Claims add one lease. Stops and submissions remove leases. Track
         // each change even if the final lease count matches the initial one.
         const before = data.active.length
@@ -314,9 +376,11 @@ async function commitWork(store, refs, jobs) {
       }
     })
     if (!changed) return replies
-    const { modified } = await store.setJSON("network", data, {
-      onlyIfMatch: saved.etag,
-    })
+    const { modified } = await store.setJSON(
+      "network",
+      data,
+      saved ? { onlyIfMatch: saved.etag } : { onlyIfNew: true },
+    )
     if (modified) return replies
     if (attempt < 6) await wait(20 + Math.random() * 40 * (attempt + 1))
   }
@@ -326,12 +390,11 @@ async function commitWork(store, refs, jobs) {
   }))
 }
 export async function shared(store, request, action, refs, ip, cache) {
-  const now = Date.now(),
-    key = digest(
-      request.headers
-        .get("cookie")
-        ?.match(/(?:^|; *)__Host-listener=([a-f0-9]{48})(?:;|$)/)?.[1] || "",
-    )
+  const key = digest(
+    request.headers
+      .get("cookie")
+      ?.match(/(?:^|; *)__Host-listener=([a-f0-9]{48})(?:;|$)/)?.[1] || "",
+  )
   const read = request.method === "GET"
   let body = {}
   const headers = new Headers({
@@ -362,9 +425,17 @@ export async function shared(store, request, action, refs, ip, cache) {
         "JSON object required.",
       )
     }
-    if (!read && cache && workActions.has(action) && key !== digest("")) {
-      const reply = await enqueue(cache, store, refs, { key, action, body })
-      if (reply) return send(reply.result, reply.status)
+    if (
+      !read &&
+      cache &&
+      ((workActions.has(action) && key !== anonymous) ||
+        (action === "pilot" && key === anonymous))
+    ) {
+      const reply = await enqueue(cache, store, refs, { key, action, body, ip })
+      if (reply) {
+        if (reply.token) cookie(headers, reply.token)
+        return send(reply.result, reply.status)
+      }
     }
     for (let attempt = 0; attempt < 7; attempt++) {
       headers.delete("Set-Cookie")
@@ -372,16 +443,12 @@ export async function shared(store, request, action, refs, ip, cache) {
         type: "json",
         consistency: "strong",
       })
-      const data = saved?.data ?? {
-        sessions: [],
-        pilots: [],
-        active: [],
-        runs: [],
-        reviews: [],
-        limits: [],
-      }
+      if (saved && (!saved.data || !saved.etag))
+        throw Error("Invalid network state")
+      const data = saved?.data ?? emptyNetwork()
       const { runs, reviews, pilots } = data
-      data.active = data.active.filter((r) => r.expires > Date.now())
+      const now = Date.now()
+      data.active = data.active.filter((r) => r.expires > now)
       data.sessions = data.sessions.filter((s) => s.expires > now)
       data.limits = data.limits.filter((r) => r.end > now)
       const active = data.active
@@ -409,31 +476,12 @@ export async function shared(store, request, action, refs, ip, cache) {
       }
       let result = {},
         status = 200
-      function cookie(token, age) {
-        headers.set(
-          "Set-Cookie",
-          "__Host-listener=" +
-            token +
-            "; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=" +
-            age,
-        )
-      }
       const account = action === "account"
       if (account || (!pilot && ["claim", "pilot"].includes(action))) {
-        const bucket = digest(
-          (account ? "account" : "guest") +
-            ":" +
-            ip +
-            ":" +
-            Math.floor(now / 60000),
-        )
-        let cap = data.limits.find((r) => r.bucket === bucket)
-        if (!cap) {
-          cap = { bucket, end: now + 60000, count: 0 }
-          data.limits.push(cap)
-        }
-        check(++cap.count <= (account ? 12 : 40), "Please retry in one minute.")
-        const name = account ? body.name : "Pilot-" + random().slice(0, 10)
+        checkLimit(data, account, ip, now)
+        const name = account
+          ? body.name
+          : guestName(new Set(pilots.map((p) => p.name)))
         if (account) {
           check(
             valid(name, /^[a-zA-Z0-9_-]{3,22}$/) &&
@@ -468,14 +516,8 @@ export async function shared(store, request, action, refs, ip, cache) {
           pilots.push(pilot)
         }
         if (status === 200) {
-          const token = random()
           data.sessions = data.sessions.filter((s) => s.token !== key)
-          data.sessions.push({
-            token: digest(token),
-            player: pilot.name,
-            expires: now + 2592000000,
-          })
-          cookie(token, 2592000)
+          cookie(headers, addSession(data, pilot.name, now))
         }
       } else if (action === "pilot") return send({ player: pilot.name })
       if (status === 200) {
@@ -486,7 +528,7 @@ export async function shared(store, request, action, refs, ip, cache) {
         if (action === "account" || action === "pilot") result = { player }
         else if (action === "logout") {
           data.sessions = data.sessions.filter((s) => s.token !== key)
-          cookie("", 0)
+          cookie(headers, "", 0)
         } else if (action === "team") {
           check(
             valid(body.team, /^(?:[a-zA-Z0-9_-]{3,20})?$/),

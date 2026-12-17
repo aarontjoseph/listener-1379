@@ -17,11 +17,19 @@ const sessions = pilots.map(({ name }, i) => ({
   token: createHash("sha256").update(cookie(i)).digest("hex"),
 }))
 
-async function benchmark(label, instances, windows, concurrency) {
+async function benchmark(
+  label,
+  instances,
+  windows,
+  concurrency,
+  guests = false,
+) {
   const caches = Array.from({ length: instances }, () => ({}))
+  const identities = new Map()
+  const existing = guests ? participants - windows : participants
   let raw = JSON.stringify({
-    pilots,
-    sessions,
+    pilots: pilots.slice(0, existing),
+    sessions: sessions.slice(0, existing),
     runs: [],
     active: [],
     limits: [],
@@ -62,7 +70,9 @@ async function benchmark(label, instances, windows, concurrency) {
         body: JSON.stringify(body),
         headers: {
           "content-type": "application/json",
-          cookie: "__Host-listener=" + cookie(i),
+          cookie: guests
+            ? (identities.get(i)?.cookie ?? "")
+            : "__Host-listener=" + cookie(i),
         },
       })
       const res = await shared(
@@ -70,18 +80,27 @@ async function benchmark(label, instances, windows, concurrency) {
         req,
         action,
         refs,
-        "127.0.0.1",
+        "192.0.2." + (1 + Math.floor(i / 32)),
         caches[i % instances],
       )
       if (res.status === 409) {
+        assert.equal(res.headers.get("set-cookie"), null)
         retries++
         await delay(100)
         continue
       }
       assert.equal(res.status, 200)
-      assert.equal(res.headers.get("set-cookie"), null)
+      const issued = res.headers.get("set-cookie")
+      const reply = await res.json()
+      if (action === "pilot") {
+        assert.ok(issued)
+        identities.set(i, {
+          player: reply.player,
+          cookie: issued.split(";")[0],
+        })
+      } else assert.equal(issued, null)
       timings.push(performance.now() - start)
-      return res.json()
+      return reply
     }
     throw Error("Contention retry limit reached")
   }
@@ -91,6 +110,7 @@ async function benchmark(label, instances, windows, concurrency) {
       { length: Math.min(concurrency, windows - base) },
       (_, i) => base + i,
     )
+    if (guests) await Promise.all(group.map((i) => send(i, "pilot", {})))
     const leases = await Promise.all(
       group.map((i) => send(i, "claim", { next: true, probe: "Bench" })),
     )
@@ -98,7 +118,7 @@ async function benchmark(label, instances, windows, concurrency) {
     await Promise.all(
       group.map(async (i, j) => {
         const { player, id, expires } = leases[j]
-        assert.equal(player, pilots[i].name)
+        assert.equal(player, guests ? identities.get(i).player : pilots[i].name)
         assert.ok(Number.isInteger(id))
         assert.ok(Number.isSafeInteger(expires))
         const receipt = await send(i, "submit", {
@@ -112,6 +132,10 @@ async function benchmark(label, instances, windows, concurrency) {
     )
   }
   const state = JSON.parse(raw)
+  assert.equal(state.pilots.length, participants)
+  assert.equal(state.sessions.length, participants)
+  assert.equal(new Set(state.sessions.map((s) => s.token)).size, participants)
+  assert.equal(new Set(state.pilots.map((p) => p.name)).size, participants)
   assert.equal(state.active.length, 0)
   assert.equal(state.runs.length, windows)
   assert.equal(new Set(state.runs.map((r) => r.id)).size, windows)
@@ -135,6 +159,7 @@ async function benchmark(label, instances, windows, concurrency) {
 await benchmark("individual writes", 0, 32, 32)
 await benchmark("one warm instance", 1, 32, 32)
 await benchmark("four warm instances", 4, 400, 64)
+await benchmark("guest arrival through validated submission", 4, 128, 128, true)
 console.log(
   "Synthetic overlapping requests, 2 ms write delay. No deployment, cold starts, quota or real network measurements.",
 )

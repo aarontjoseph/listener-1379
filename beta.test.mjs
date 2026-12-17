@@ -598,6 +598,114 @@ test("coalesced writes isolate pilots, retry against new leases and never acknow
   )
   assert.equal(writes, 4)
 })
+test("guest bursts isolate cookies, retry first creation and enforce shared limits before issuing sessions", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 })
+  const cache = {}
+  let data = null,
+    attempts = 0
+  const discarded = new Set()
+  const store = {
+    async getWithMetadata() {
+      return data && { etag: String(attempts), data: structuredClone(data) }
+    },
+    async setJSON(_, next, options) {
+      assert.deepEqual(
+        options,
+        data ? { onlyIfMatch: String(attempts) } : { onlyIfNew: true },
+      )
+      attempts++
+      if (attempts === 1) {
+        for (const s of next.sessions) discarded.add(s.token)
+        data = {
+          pilots: [{ name: "Existing" }],
+          sessions: [],
+          limits: [],
+          runs: [],
+          active: [],
+          reviews: [],
+        }
+        return { modified: false }
+      }
+      data = structuredClone(next)
+      return { modified: true }
+    },
+  }
+  const call = async (ip, cookie = "", action = "pilot") => {
+    const res = await shared(
+      store,
+      new Request("https://listener.test/api/" + action, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie },
+        body: JSON.stringify(
+          action === "claim" ? { next: true, probe: "Pulse" } : {},
+        ),
+      }),
+      action,
+      references,
+      ip,
+      cache,
+    )
+    return {
+      status: res.status,
+      cookie: res.headers.get("set-cookie"),
+      body: await res.json(),
+    }
+  }
+  const first = await Promise.all(
+    Array.from({ length: 32 }, () => call("group-a")),
+  )
+  assert.equal(attempts, 2)
+  assert.equal(data.pilots[0].name, "Existing")
+  assert.equal(new Set(first.map((r) => r.body.player)).size, 32)
+  assert.equal(new Set(first.map((r) => r.cookie)).size, 32)
+  for (const { body, cookie, status } of first) {
+    assert.equal(status, 200)
+    assert.deepEqual(Object.keys(body), ["player"])
+    assert.match(
+      cookie,
+      /^__Host-listener=[0-9a-f]{48}; HttpOnly; SameSite=Strict; Secure; Path=\//,
+    )
+    const token = createHash("sha256")
+      .update(cookie.split(";")[0].split("=")[1])
+      .digest("hex")
+    assert.equal(discarded.has(token), false)
+    assert.equal(
+      data.sessions.find((s) => s.token === token)?.player,
+      body.player,
+    )
+  }
+  const second = await Promise.all([
+    ...Array.from({ length: 10 }, () => call("group-a")),
+    call("group-b"),
+    call("group-a", first[0].cookie.split(";")[0], "claim"),
+  ])
+  assert.equal(attempts, 3)
+  assert.deepEqual(
+    second.map((r) => r.status),
+    [...Array(8).fill(200), 400, 400, 200, 200],
+  )
+  assert.equal(second[8].cookie, null)
+  assert.equal(second[9].cookie, null)
+  assert.equal(second[11].cookie, null)
+  assert.equal(second[11].body.player, first[0].body.player)
+  assert.equal(data.sessions.length, 41)
+  assert.equal(data.limits[0].count, 40)
+  assert.equal(data.active.length, 1)
+  while (data.pilots.length < 4999)
+    data.pilots.push({ name: "Test" + data.pilots.length })
+  const last = await Promise.all([call("group-b"), call("group-b")])
+  assert.deepEqual(
+    last.map((r) => r.status),
+    [200, 503],
+  )
+  assert.equal(last[1].cookie, null)
+  assert.equal(data.pilots.length, 5000)
+  assert.equal(data.sessions.length, 42)
+  assert.equal(attempts, 4)
+  const full = await Promise.all([call("group-c"), call("group-c")])
+  assert.ok(full.every((r) => r.status === 503 && !r.cookie))
+  assert.equal(attempts, 4)
+})
 test("full network does not issue an uncommitted guest cookie", async () => {
   const store = {
     async getWithMetadata() {
