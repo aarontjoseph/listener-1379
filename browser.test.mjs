@@ -659,6 +659,88 @@ test(
       },
     )
     await t.test(
+      "automatic planet flights animate from Sol without rebuilding stationary markers",
+      async () => {
+        const p = await page(1440, 900)
+        await p.goto(origin)
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p
+          .locator(".markers button.label")
+          .first()
+          .waitFor({ state: "attached" })
+        await p.evaluate(() => {
+          const probe = (window.probeFrames = {
+            frames: 0,
+            layouts: 0,
+            straight: 0,
+            visible: false,
+          })
+          const marker = document.querySelector(".markers button")
+          const attr = Object.getOwnPropertyDescriptor(
+            Element.prototype,
+            "className",
+          )
+          Object.defineProperty(marker, "className", {
+            get() {
+              probe.layouts++
+              return attr.get.call(this)
+            },
+            set(value) {
+              attr.set.call(this, value)
+            },
+          })
+          const ctx = document.querySelector("canvas.paths").getContext("2d")
+          const clear = ctx.clearRect.bind(ctx),
+            curve = ctx.quadraticCurveTo.bind(ctx)
+          ctx.clearRect = (...args) => {
+            probe.visible = false
+            clear(...args)
+          }
+          ctx.quadraticCurveTo = (x, y, end, h) => {
+            probe.visible = true
+            probe.frames++
+            if (!y || x !== end / 2 || h !== 0) probe.straight++
+            curve(x, y, end, h)
+          }
+        })
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        await p.waitForFunction(
+          () =>
+            !window.probeFrames.visible &&
+            document.querySelector(".markers .screened") &&
+            !document.querySelector(".markers .scanning"),
+        )
+        const stats = await p.evaluate(() => window.probeFrames)
+        assert.equal(stats.straight, 0)
+        assert.ok(
+          stats.frames > stats.layouts && stats.frames >= 4,
+          JSON.stringify(stats),
+        )
+        const position = () =>
+          p
+            .locator(".markers .screened")
+            .first()
+            .evaluate((b) => b.style.transform)
+        const before = await position()
+        await p.locator("#field").dispatchEvent("wheel", { deltaY: -220 })
+        await p.waitForFunction(
+          (prev) =>
+            document.querySelector(".markers .screened").style.transform !==
+            prev,
+          before,
+        )
+        await p.getByLabel("Recenter on Sol").click()
+        await p.waitForFunction(
+          (prev) =>
+            document.querySelector(".markers .screened").style.transform ===
+            prev,
+          before,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "a failed log write pauses auto and the next save merges pending and external scans",
       async () => {
         const p = await page(1440, 900)

@@ -2430,8 +2430,8 @@ test("dotted paths appear only for the active target", async (t) => {
     { get: (obj, key) => obj[key] ?? (() => {}) },
   )
   const canvas = { width: 800, height: 600, getContext: () => context }
-  function draw() {
-    drawNetwork(
+  function draw(time = 500) {
+    return drawNetwork(
       canvas,
       800,
       600,
@@ -2440,22 +2440,26 @@ test("dotted paths appear only for the active target", async (t) => {
       1,
       0,
       0,
-      ["a", "b", "c"],
+      new Map([
+        ["a", 0],
+        ["b", 1],
+        ["c", 2],
+      ]),
       new Float32Array([100, 200, 0, 200, 300, 0, 300, 400, 0]),
-      500,
+      time,
     )
   }
   paths.done = ["a"]
   paths.queued = ["b", "c"]
-  draw()
+  assert.equal(draw(), false)
   assert.equal(dashes, 0)
   const ship = { started: 0, paint: "#ffffff", engine: "#ffaa00" }
   const first = launch("c", ship)
   const other = launch("b", ship)
-  draw()
+  assert.equal(draw(), true)
   assert.equal(dashes, 2)
   other()
-  draw()
+  assert.equal(draw(1200), false)
   assert.equal(dashes, 3)
   const second = launch("c", ship),
     third = launch("c", ship)

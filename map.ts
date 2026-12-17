@@ -114,6 +114,12 @@ export async function mount(
   overlay.className = "paths"
   el.insertBefore(overlay, layer)
   const hosts = stars.map((s) => s.hostname)
+  const byHost = new Map(hosts.map((host, i) => [host, i]))
+  const scales = stars.map((s) => {
+    const distance = s.sy_dist * 3.26156
+    return Math.log1p(distance / 3) / Math.log1p(82 / 3) / distance
+  })
+  const radio = new Set(targets)
   const markers = stars.map((s) => {
     const b = document.createElement("button")
     b.title = "Research " + name(s)
@@ -138,6 +144,16 @@ export async function mount(
   let wasMoving = false
   let previous = "",
     frozen = new Set<number>()
+  let done = new Set<string>(),
+    priorityHosts = new Set<string>(),
+    visited = new Set<string>(),
+    order = new Set<number>()
+  let lastDone: string[] | undefined,
+    lastTop: string[] | undefined,
+    lastQueued: string[] | undefined,
+    lastVisited: string[] | undefined,
+    lastFlights = -1
+  let animating = false
   let gpu: ((w: number, h: number, q: number) => void) | undefined
   const coords = new Float32Array(stars.length * 3)
   const dots = document.createElement("canvas")
@@ -158,14 +174,21 @@ export async function mount(
       Math.abs(yaw - map.yaw) +
       Math.abs(pitch - map.pitch) +
       Math.abs(zoom - map.zoom)
-    zoom += (map.zoom - zoom) * k
-    yaw += (map.yaw - yaw) * k
-    pitch += (map.pitch - pitch) * k
+    const ease = delta < 0.0001 ? 1 : k
+    zoom += (map.zoom - zoom) * ease
+    yaw += (map.yaw - yaw) * ease
+    pitch += (map.pitch - pitch) * ease
+    const active = el.matches(":active")
+    const changed =
+      lastDone !== paths.done ||
+      lastTop !== paths.top ||
+      lastQueued !== paths.queued ||
+      lastVisited !== map.visited ||
+      lastFlights !== paths.flightRevision
     const state = [
-      delta > 0.0002,
-      el.matches(":active"),
       w,
       h,
+      devicePixelRatio,
       map.labels,
       map.coverage,
       map.radioCoverage,
@@ -174,12 +197,58 @@ export async function mount(
       map.quality,
       !!gpu,
       map.tour,
-      map.visited.length,
-      paths.top.join(),
-      ...paths.flights.keys(),
-      paths.done.join(),
-      paths.queued.join(),
     ].join()
+    // Coordinates remain in screen space after projection. While the camera
+    // is settled, animate just the probe canvas above the cached star field.
+    if (
+      !changed &&
+      !wasMoving &&
+      !active &&
+      !map.tour &&
+      !offsetX &&
+      !offsetY &&
+      state === previous &&
+      delta === 0
+    ) {
+      if (animating)
+        animating = drawNetwork(
+          overlay,
+          w,
+          h,
+          tx,
+          ty,
+          zoom,
+          yaw,
+          pitch,
+          byHost,
+          coords,
+          time,
+        )
+      return
+    }
+    previous = state
+    if (changed) {
+      lastDone = paths.done
+      lastTop = paths.top
+      lastQueued = paths.queued
+      lastVisited = map.visited
+      lastFlights = paths.flightRevision
+      done = new Set(lastDone)
+      priorityHosts = new Set(lastTop)
+      visited = new Set(lastVisited)
+      order = new Set()
+      for (const host of [
+        ...paths.flights.keys(),
+        hosts[0],
+        ...lastTop,
+        ...lastQueued,
+        ...lastDone,
+      ]) {
+        const i = byHost.get(host)
+        if (i !== undefined) order.add(i)
+      }
+      for (let i = 0; i < hosts.length; i++) order.add(i)
+    }
     const sc = Math.min(w * 0.66, h * 0.68) * zoom
     const c = Math.cos(yaw),
       u = Math.sin(yaw),
@@ -188,8 +257,7 @@ export async function mount(
     for (let i = 0; i < stars.length; i++) {
       const [x, y, z] = stars[i].xyz,
         d = x * u + y * c,
-        distance = stars[i].sy_dist * 3.26156,
-        factor = (sc * Math.log1p(distance / 3)) / Math.log1p(82 / 3) / distance
+        factor = sc * scales[i]
       coords[i * 3] = (x * c - y * u) * factor
       coords[i * 3 + 1] = (d * j - z * v) * factor
       coords[i * 3 + 2] = d * v + z * j
@@ -210,20 +278,6 @@ export async function mount(
     if (Math.abs(offsetX) + Math.abs(offsetY) < 0.05) offsetX = offsetY = 0
     tx = targetX + offsetX
     ty = targetY + offsetY
-    if (
-      (delta > 0.0002 ||
-        Math.abs(tx - targetX) + Math.abs(ty - targetY) > 0.08 ||
-        el.matches(":active")) === wasMoving &&
-      !offsetX &&
-      !offsetY &&
-      !paths.flights.size &&
-      state === previous &&
-      delta < 0.0001 &&
-      Math.abs(tx - targetX) + Math.abs(ty - targetY) < 0.05
-    )
-      return
-    previous = state
-
     if (frame++ > 50 && dt > 44) slow++
     const q =
       map.quality === "High"
@@ -242,7 +296,7 @@ export async function mount(
     const moving =
       delta > 0.0002 ||
       Math.abs(tx - targetX) + Math.abs(ty - targetY) > 0.08 ||
-      el.matches(":active")
+      active
     wasMoving = moving
     const next = new Set<number>()
     const rects: number[][] = []
@@ -251,18 +305,6 @@ export async function mount(
       dots.height = h
       ctx.fillStyle = "#ddf1ff"
     }
-    const order = new Set(
-      [
-        ...paths.flights.keys(),
-        hosts[0],
-        ...paths.top,
-        ...paths.queued,
-        ...paths.done,
-      ]
-        .map((host) => hosts.indexOf(host))
-        .filter((i) => i >= 0),
-    )
-    for (let i = 0; i < hosts.length; i++) order.add(i)
     for (const i of order) {
       const p = i * 3,
         x = (coords[p] += tx),
@@ -270,13 +312,13 @@ export async function mount(
         b = markers[i],
         s = stars[i]
       const on = i === si,
-        done = map.visited.includes(s.hostname)
+        seen = visited.has(s.hostname)
       if (!gpu) {
         ctx.beginPath()
         ctx.arc(x, y, 1.4, 0, 7)
         ctx.fill()
       }
-      const priority = paths.top.includes(s.hostname)
+      const priority = priorityHosts.has(s.hostname)
       const label =
         map.labels &&
         !map.tour &&
@@ -327,15 +369,15 @@ export async function mount(
       }
       const cls =
         (on ? "selected " : label ? "label " : "") +
-        (map.coverage && done ? "visited " : "") +
+        (map.coverage && seen ? "visited " : "") +
         (paths.flights.has(s.hostname)
           ? "scanning "
-          : paths.done.includes(s.hostname)
+          : done.has(s.hostname)
             ? "screened "
             : priority
               ? "promising "
               : "") +
-        (i === 0 || targets.includes(s.hostname) ? "radioNode " : "") +
+        (i === 0 || radio.has(s.hostname) ? "radioNode " : "") +
         (coverage && coverage.measured ? "measured " : "") +
         (coverage && coverage.eligible ? "checkable " : "") +
         (coverage && coverage.active ? "occupied " : "") +
@@ -349,7 +391,19 @@ export async function mount(
     sol.style.transform = "translate(" + tx + "px," + ty + "px)"
     sol.hidden = map.tour
     if (!map.tour)
-      drawNetwork(overlay, w, h, tx, ty, zoom, yaw, pitch, hosts, coords, time)
+      animating = drawNetwork(
+        overlay,
+        w,
+        h,
+        tx,
+        ty,
+        zoom,
+        yaw,
+        pitch,
+        byHost,
+        coords,
+        time,
+      )
     scale.style.width = "100px"
     const unit = zoom.toFixed(1) + "× · LOG SCALE"
     if (scale.textContent !== unit) scale.textContent = unit

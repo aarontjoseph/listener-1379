@@ -11,7 +11,7 @@ import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
 import planets from "./planets.json"
-import { launch, paths } from "./routes"
+import { flightDuration, launch, paths } from "./routes"
 import { api, useResearch } from "./expedition"
 
 import "./survey.css"
@@ -1014,7 +1014,7 @@ export function useSurvey(
             (p.flux ? p.flux + "× Earth flux" : "flux unavailable"),
         }
       }
-      const remaining = 1150 - (performance.now() - started)
+      const remaining = flightDuration - (performance.now() - started)
       if (remaining > 0)
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)

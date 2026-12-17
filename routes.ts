@@ -1,4 +1,5 @@
 import type { Coverage } from "./standings"
+export const flightDuration = 1150
 type Flight = { started: number; paint: string; engine: string; lane: number }
 export function launch(host: string, ship: Omit<Flight, "lane">) {
   const group = paths.flights.get(host) ?? []
@@ -6,16 +7,19 @@ export function launch(host: string, ship: Omit<Flight, "lane">) {
   while (group.some((f) => f.lane === lane)) lane++
   const flight = { ...ship, lane }
   paths.flights.set(host, [...group, flight])
+  paths.flightRevision++
   return () => {
     const remaining = paths.flights.get(host)?.filter((f) => f !== flight)
     if (remaining?.length) paths.flights.set(host, remaining)
     else paths.flights.delete(host)
+    paths.flightRevision++
   }
 }
 export const paths = {
   coverage: new Map<string, Coverage>(),
   revision: 0,
   flights: new Map<string, Flight[]>(),
+  flightRevision: 0,
   done: [] as string[],
   top: [] as string[],
   queued: [] as string[],
@@ -38,7 +42,7 @@ export function drawNetwork(
   zoom: number,
   yaw: number,
   pitch: number,
-  hosts: string[],
+  byHost: ReadonlyMap<string, number>,
   coords: Float32Array,
   time: number,
 ) {
@@ -91,9 +95,10 @@ export function drawNetwork(
     g.fill()
   }
   g.restore()
-  for (let i = 0; i < hosts.length; i++) {
-    const group = paths.flights.get(hosts[i])
-    if (!group) continue
+  let animating = false
+  for (const [host, group] of paths.flights) {
+    const i = byHost.get(host)
+    if (i === undefined) continue
     const dx = coords[3 * i] - x,
       dy = coords[3 * i + 1] - y,
       length = Math.hypot(dx, dy)
@@ -115,7 +120,11 @@ export function drawNetwork(
       g.quadraticCurveTo(length / 2, bend, length, 0)
       g.stroke()
       {
-        const t = Math.max(0, Math.min(1, (time - flight.started) / 1150))
+        const t = Math.max(
+          0,
+          Math.min(1, (time - flight.started) / flightDuration),
+        )
+        if (t < 1) animating = true
         const progress = t * (0.55 + 0.45 * t)
         const pose = arcPose(length, bend, progress)
         g.setLineDash([])
@@ -161,4 +170,5 @@ export function drawNetwork(
   g.shadowColor = "black"
   g.fillText("SOL  /  HOME", x, y + radius * 0.62 + 16)
   g.shadowBlur = 0
+  return animating
 }
