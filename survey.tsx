@@ -1410,6 +1410,8 @@ export function Survey({
     if (mode === "AI") return a.stopSaved
   }, [mode])
   const [catalog, setModels] = useState<string[]>([]),
+    [registered, remember] = useState(false),
+    [forgotten, showForgotten] = useState(false),
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
@@ -1558,6 +1560,7 @@ export function Survey({
     estimated: "Estimated radii",
   }
   async function connect(newAccount = false) {
+    showForgotten(false)
     notify("")
     wait(true)
     try {
@@ -1575,11 +1578,13 @@ export function Survey({
       wait(false)
     }
   }
-  async function disconnect() {
+  async function disconnect(forget = false) {
     wait(true)
     a.stopAI()
     try {
-      await api("chat/disconnect", {})
+      const result = await api(forget ? "chat/forget" : "chat/disconnect", {})
+      remember(!!result.registered)
+      showForgotten(forget)
       chatChanges?.postMessage(null)
       setModels([])
       a.configure(defaults)
@@ -1593,6 +1598,8 @@ export function Survey({
   useEffect(() => {
     if (!chatChanges || c.provider !== "ChatGPT") return
     const changed = () => {
+      showForgotten(false)
+      remember(false)
       a.stopAI()
       a.configure(defaults)
       setModels([])
@@ -1635,6 +1642,7 @@ export function Survey({
       api("chat/status", {})
         .then((data) => {
           if (!live) return
+          remember(!!(data.registered || data.expiresAt || data.connected))
           setModels(data.models || [])
           setLabels(data.labels || {})
           if (data.modelError) {
@@ -2152,7 +2160,7 @@ export function Survey({
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
-                <button disabled={loading} onClick={disconnect}>
+                <button disabled={loading} onClick={() => disconnect()}>
                   Disconnect ChatGPT
                 </button>
                 {!models.length && (
@@ -2186,6 +2194,25 @@ export function Survey({
                 </button>
               </>
             ))}
+          {c.provider === "ChatGPT" && loopback && registered && (
+            <details>
+              <summary>Saved ChatGPT registration</summary>
+              <p>
+                If sign-in keeps failing, forget this browser’s local
+                registration and sign in again. This disconnects ChatGPT here.
+                Your pilot, scans and daily usage stay saved. Manage provider
+                access in ChatGPT.
+              </p>
+              <button disabled={loading} onClick={() => disconnect(true)}>
+                Forget local registration
+              </button>
+            </details>
+          )}
+          {c.provider === "ChatGPT" && forgotten && (
+            <p role="status">
+              Local registration removed. Continue with ChatGPT to start fresh.
+            </p>
+          )}
           {(c.provider !== "ChatGPT" || loopback) && (
             <p>
               Automatically review results as you scan in this tab until you

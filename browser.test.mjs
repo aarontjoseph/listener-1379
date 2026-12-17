@@ -2,6 +2,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 import { once } from "node:events"
+import { createServer } from "node:http"
+import { DatabaseSync } from "node:sqlite"
+import { generateKeyPair, SignJWT } from "jose"
+import { connection } from "./chatgpt.mjs"
 import { existsSync, readFileSync } from "node:fs"
 import { compare } from "./cadence.mjs"
 import { shared } from "./shared.mjs"
@@ -72,6 +76,132 @@ test(
       })
       return p
     }
+    await t.test(
+      "browser returns from simulated authorization, reconnects and forgets only the local registration",
+      async (t) => {
+        const db = new DatabaseSync(":memory:")
+        const { privateKey, publicKey } = await generateKeyPair("RS256")
+        const clients = [],
+          unexpected = []
+        let nonce
+        const chat = connection(
+          db,
+          async (url) => {
+            if (url.endsWith("/models"))
+              return Response.json({
+                models: [{ slug: "test-model", visibility: "list" }],
+              })
+            if (!url.endsWith("/token")) {
+              unexpected.push("unexpected provider call")
+              throw Error()
+            }
+            const id_token = await new SignJWT({ nonce })
+              .setProtectedHeader({ alg: "RS256" })
+              .setIssuer("https://auth.openai.com")
+              .setSubject("fixture")
+              .setAudience("oaiapp_fixture")
+              .setIssuedAt()
+              .setExpirationTime("2m")
+              .sign(privateKey)
+            return Response.json({
+              id_token,
+              access_token: "fixture",
+              expires_in: 300,
+              scope: "chatgpt.tokens.use.direct",
+            })
+          },
+          publicKey,
+        )
+        // Exercise real browser cookies, redirects and signed callbacks. The
+        // fixture owns its own port and never replaces the app's auth handler.
+        const fixture = createServer(async (req, res) => {
+          const path = req.url.split("?")[0]
+          if (!path.startsWith("/api/chat/") && path !== "/auth/callback")
+            return server.emit("request", req, res)
+          let body = ""
+          for await (const chunk of req) body += chunk
+          await chat(
+            req,
+            res,
+            path,
+            JSON.parse(body || "{}"),
+            (data, status = 200) => {
+              res.writeHead(status, {
+                "Content-Type": "application/json",
+                "Cache-Control": "no-store",
+              })
+              res.end(JSON.stringify(data))
+            },
+          )
+        })
+        fixture.listen(0, "127.0.0.1")
+        await once(fixture, "listening")
+        const local = "http://127.0.0.1:" + fixture.address().port
+        const p = await browser.newPage({ serviceWorkers: "block" })
+        t.after(async () => {
+          await p.close()
+          fixture.close()
+          fixture.closeAllConnections()
+          db.close()
+        })
+        p.setDefaultTimeout(15000)
+        await p.context().route("**/*", (route) => {
+          const url = new URL(route.request().url())
+          if (url.origin === local && !url.pathname.startsWith("/community/"))
+            return route.continue()
+          if (
+            url.origin === "https://auth.openai.com" &&
+            url.pathname === "/api/accounts/authorize"
+          ) {
+            clients.push(url.searchParams.get("client_id"))
+            nonce = url.searchParams.get("nonce")
+            const callback = new URL(local + "/auth/callback")
+            callback.searchParams.set("state", url.searchParams.get("state"))
+            callback.searchParams.set("client_id", "oaiapp_fixture")
+            callback.searchParams.set("code", "fixture")
+            return route.fulfill({
+              contentType: "text/html",
+              body: '<a href="' + callback.href + '">Return to test app</a>',
+            })
+          }
+          unexpected.push(url.origin)
+          return route.abort()
+        })
+        await p.goto(local + "/?setup=ai")
+        const login = async () => {
+          await p.getByText("Continue with ChatGPT", { exact: true }).click()
+          await p.getByText("Return to test app").click()
+          await p.getByText(/ChatGPT connected/).waitFor()
+          assert.equal(new URL(p.url()).search, "")
+          assert.equal(
+            await p.getByLabel("Share for Listener").inputValue(),
+            "20",
+          )
+        }
+        await login()
+        await p.getByPlaceholder("Enter your total").fill("25000")
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await login()
+        await p.getByText("Saved ChatGPT registration").click()
+        await p.getByText("Forget local registration").click()
+        await p.getByText(/Local registration removed/).waitFor()
+        assert.equal(
+          db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,
+          0,
+        )
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "25000",
+        )
+        await login()
+        assert.deepEqual(clients, [
+          "dynamic_agent_client",
+          "oaiapp_fixture",
+          "dynamic_agent_client",
+        ])
+        assert.deepEqual(unexpected, [])
+      },
+    )
     await t.test(
       "callback explains missing cookies and retry restores model access without opting in",
       async () => {

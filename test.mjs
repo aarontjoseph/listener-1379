@@ -2158,7 +2158,10 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.match(await call(callbackPath()), /connected/)
   duringCatalog = () => new Response(null, { status: 401 })
   assert.match((await call("/api/chat/status")).error, /Session expired/)
-  assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  assert.deepEqual(await call("/api/chat/status"), {
+    connected: false,
+    registered: true,
+  })
   assert.equal(calls, 2)
   duringCatalog = undefined
   for (const action of ["disconnect", "start"]) {
@@ -2212,6 +2215,20 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     assert.equal(current.connected, action === "start")
     assert.notEqual(current.connectionId, session.connectionId)
   }
+  const remembered = cookies.registration
+  assert.deepEqual(await call("/api/chat/disconnect"), { registered: true })
+  assert.equal(cookies.registration, remembered)
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.equal(auth.get("client_id"), "oaiapp_test")
+  duringExchange = async () => {
+    await call("/api/chat/forget")
+  }
+  assert.match(await call(callbackPath()), /expired/)
+  assert.equal(cookies.registration, "registration=")
+  cookies.registration = remembered
+  assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.equal(auth.get("client_id"), "dynamic_agent_client")
   await assert.rejects(
     readReview(new Response('data: {"type":"response.failed"}\n').body),
   )

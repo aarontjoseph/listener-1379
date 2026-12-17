@@ -262,19 +262,27 @@ export function connection(db, request = fetch, jwks = keys) {
         )
       return send({ ready: true })
     }
-    if (path === "/api/chat/disconnect") {
+    const registration = cookie("registration")
+    const remembered = () =>
+      registration &&
+      db.prepare("SELECT 1 FROM registrations WHERE id=?").get(registration)
+        ? { registered: true }
+        : {}
+    if (path === "/api/chat/disconnect" || path === "/api/chat/forget") {
       cancelAuthorization()
       endSession(session)
-      res.setHeader("Set-Cookie", [
-        stamp("discovery", "", 0),
-        stamp("authorize", "", 0),
-      ])
-      return send({})
+      const cookies = [stamp("discovery", "", 0), stamp("authorize", "", 0)]
+      if (path === "/api/chat/forget") {
+        db.prepare("DELETE FROM registrations WHERE id=?").run(registration)
+        cookies.push(stamp("registration", "", 0))
+      }
+      res.setHeader("Set-Cookie", cookies)
+      return send(remembered())
     }
     if (!active || active.expires <= Date.now())
       return send(
         path === "/api/chat/status"
-          ? { connected: false }
+          ? { connected: false, ...remembered() }
           : {
               error: "ChatGPT session expired. Reconnect from AI setup.",
               notSent: true,
