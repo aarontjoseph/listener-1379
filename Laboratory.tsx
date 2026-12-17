@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Interference, loadBand } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
+import { prepareRegistry } from "./registry.mjs"
+import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
 import { fetchWindow, replayPacket, packetLimit } from "./replay.mjs"
 import {
@@ -34,6 +36,7 @@ const methods = [
   "Calibration",
   "Archive",
   "Replay file",
+  "Radio registry",
   "Eclipse",
   "Open research",
 ]
@@ -1149,6 +1152,107 @@ function LocalReplay() {
     </>
   )
 }
+function RegistryCheck() {
+  const [rows, setRows] = useState<ReturnType<typeof prepareRegistry>>([])
+  const [busy, setBusy] = useState(false)
+  const [status, report] = useState("")
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
+  async function read(file: File) {
+    setBusy(true)
+    setRows([])
+    report("")
+    try {
+      if (file.size > packetLimit) return report("Registry exceeds 2 MiB.")
+      setRows(prepareRegistry(JSON.parse(await file.text())))
+    } catch {
+      report("Invalid radio registry. Check the file and campaign version.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function run() {
+    if (active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    setBusy(true)
+    let flags = 0,
+      done = 0
+    try {
+      for (const row of rows) {
+        report("Checking window #" + (row.id + 1))
+        const { result } = await measure(row.id, controller.signal)
+        controller.signal.throwIfAborted()
+        if (!row.matches(result))
+          return report("Measurement mismatch at window #" + (row.id + 1))
+        if (result.hits) flags++
+        done++
+      }
+      report("All measurements match · flagged windows " + flags)
+    } catch {
+      report(
+        controller.signal.aborted
+          ? "Stopped"
+          : "Could not verify window #" +
+              (rows[done].id + 1) +
+              ". Check your connection and release.",
+      )
+    } finally {
+      report(
+        (previous) => previous + " · " + done + "/" + rows.length + " verified",
+      )
+      active.current = null
+      setBusy(false)
+    }
+  }
+  const hip = rows.filter((row) => row.power).length
+  return (
+    <>
+      <h1>Verify a radio registry</h1>
+      <p>
+        Choose a JSON export from Network → History. Your file stays here.
+        Starting the check requests each listed observation from Listener and
+        runs two calculations on your device.
+      </p>
+      <input
+        type="file"
+        aria-label="Local registry JSON"
+        accept=".json"
+        disabled={busy}
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ""
+          if (file) void read(file)
+        }}
+      />
+      {rows.length > 0 && (
+        <section className="evidenceCheck">
+          <p>
+            {rows.length} total · {hip} HIP 35136 · {rows.length - hip} cadence
+          </p>
+          {hip > 0 && (
+            <p>
+              About {Math.ceil(hip * 0.28)} MB for HIP windows. A local server
+              may first download the 72 MB recording.
+            </p>
+          )}
+          {busy ? (
+            <button onClick={() => active.current?.abort()}>
+              Stop verification
+            </button>
+          ) : (
+            <button onClick={run}>Verify measurements</button>
+          )}
+          <p>
+            This checks the listed measurements only. It cannot confirm
+            coverage, repeat counts or signal origin.
+          </p>
+        </section>
+      )}
+      <p role="status">{status}</p>
+    </>
+  )
+}
 export function Laboratory() {
   const [mode, choose] = useState(methods[0])
   return (
@@ -1165,7 +1269,9 @@ export function Laboratory() {
         ))}
       </div>
       <p>Local research exercises · no model usage or leaderboard points</p>
-      {mode === "Replay file" ? (
+      {mode === "Radio registry" ? (
+        <RegistryCheck />
+      ) : mode === "Replay file" ? (
         <LocalReplay />
       ) : mode === "Calibration" ? (
         <CalibrationPanel />

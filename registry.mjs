@@ -1,5 +1,43 @@
 import { manifest } from "./campaigns.mjs"
 import { count } from "./science.mjs"
+import { same } from "./replay.mjs"
+
+// Check the entire file before permitting even the first observation request.
+export function prepareRegistry({ results, ...header }) {
+  const { windows } = manifest()
+  if (
+    !same({ ...header, results: [] }, registry([])) ||
+    !Array.isArray(results) ||
+    !results.length ||
+    results.length > windows.length
+  )
+    throw Error("Invalid registry")
+  let last = -1
+  return results.map((row) => {
+    const { id, repeatChecks } = row
+    if (
+      !Number.isInteger(id) ||
+      id <= last ||
+      id >= windows.length ||
+      !Number.isInteger(repeatChecks) ||
+      repeatChecks < 0 ||
+      repeatChecks > 3
+    )
+      throw Error("Invalid row")
+    last = id
+    const measurement = project(windows[id], row.measurement)
+    if (
+      (!measurement.hits && repeatChecks) ||
+      !same(row, { ...windows[id], measurement, repeatChecks })
+    )
+      throw Error("Invalid record")
+    return {
+      id,
+      power: id < count,
+      matches: (actual) => same(measurement, actual),
+    }
+  })
+}
 
 // Rebuild labels from release metadata. Never copy arbitrary run properties.
 function project(window, result) {

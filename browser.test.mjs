@@ -739,6 +739,51 @@ test(
         await lab.getByText(/Published measurement does not match/).waitFor()
         assert.equal(await lab.getByText(/Verified locally/).count(), 0)
         assert.deepEqual(requests, [])
+        await lab.getByText("Radio registry", { exact: true }).click()
+        const upload = () =>
+          lab.getByLabel("Local registry JSON").setInputFiles({
+            name: "registry.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(snapshot)),
+          })
+        const verify = lab.getByText("Verify measurements", { exact: true })
+        await upload()
+        await verify.waitFor()
+        assert.deepEqual(requests, [])
+        await verify.click()
+        await lab
+          .getByText(
+            /All measurements match · flagged windows 1 · 1\/1 verified/,
+          )
+          .waitFor()
+        snapshot.results[0].measurement.hits++
+        await upload()
+        await verify.click()
+        await lab
+          .getByText(/Measurement mismatch at window #263 · 0\/1 verified/)
+          .waitFor()
+        await lab
+          .context()
+          .route("**/api/cadence/262", (route) => route.abort(), {
+            times: 1,
+          })
+        await verify.click()
+        await lab.getByText(/Could not verify window #263/).waitFor()
+        const pending = Promise.withResolvers()
+        await lab
+          .context()
+          .route("**/api/cadence/262", (route) => pending.resolve(route), {
+            times: 1,
+          })
+        await verify.click()
+        await lab.getByText("Stop verification").click()
+        await lab.getByText(/Stopped · 0\/1 verified/).waitFor()
+        requests.length = 0
+        snapshot.results[0].data = "https://example.invalid/"
+        await upload()
+        await lab.getByText(/Invalid radio registry/).waitFor()
+        assert.equal(await verify.count(), 0)
+        assert.deepEqual(requests, [])
         await lab.close()
         const sheet = p.waitForEvent("download")
         await p.getByText("Download review worksheet", { exact: true }).click()

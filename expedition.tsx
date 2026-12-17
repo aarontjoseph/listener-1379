@@ -1689,7 +1689,8 @@ export function Expedition({
                           Download radio registry
                         </button>
                         <p>
-                          To verify the measurements offline, run{" "}
+                          Open Research lab → Radio registry to check this file.
+                          To verify offline, run{" "}
                           <code>
                             node verify-registry.mjs listener-registry.json
                           </code>{" "}

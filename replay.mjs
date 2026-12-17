@@ -36,7 +36,7 @@ export async function fetchWindow(id, signal) {
   return bytes
 }
 
-function same(a, b) {
+export function same(a, b) {
   if (a === b) return true
   if (
     !a ||
