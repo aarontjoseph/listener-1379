@@ -161,6 +161,7 @@ export function useResearch() {
     pending = useRef<Promise<boolean> | null>(null)
   const [network, set] = useState(empty),
     [offline, error] = useState("")
+  const [foreground, setForeground] = useState(false)
   function refresh() {
     return (pending.current = readState(++latest.current))
   }
@@ -200,6 +201,7 @@ export function useResearch() {
         set(data)
       }
       error("")
+      setForeground(!document.hidden)
       return true
     } catch (e) {
       if (request !== latest.current) return pending.current!
@@ -211,6 +213,7 @@ export function useResearch() {
     refresh()
     const poll = () => {
       if (!document.hidden) void refresh()
+      else setForeground(false)
     }
     const timer = setInterval(poll, 18000)
     document.addEventListener("visibilitychange", poll)
@@ -219,7 +222,7 @@ export function useResearch() {
       document.removeEventListener("visibilitychange", poll)
     }
   }, [])
-  return { network, refresh, offline, ready: network !== empty }
+  return { network, refresh, offline, foreground, ready: network !== empty }
 }
 function Waterfall({ data }: { data: Float32Array }) {
   const ref = useRef<HTMLCanvasElement>(null)

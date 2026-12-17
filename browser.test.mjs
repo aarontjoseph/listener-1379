@@ -846,6 +846,115 @@ test(
       },
     )
     await t.test(
+      "Watch waits without claims, repeats a new flag once and respects campaign, stop and expiry",
+      async () => {
+        const p = await page(390, 844)
+        const now = Date.now()
+        await p.clock.setFixedTime(new Date(now))
+        let available = false
+        const requests = []
+        const before = reviews.length
+        await p.route(origin + "/api/state", async (route) => {
+          if (available) return route.continue()
+          return route.fulfill({
+            json: {
+              player: "",
+              runs: [],
+              active: [],
+              reviews: [],
+              leaderboard: [],
+            },
+          })
+        })
+        p.on("request", (r) => {
+          if (r.method() === "POST") requests.push(new URL(r.url()).pathname)
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const duration = p.getByLabel("Time limit")
+        const start = p.getByText("Auto scan", { exact: true })
+        const stop = p.getByText("Stop auto", { exact: true })
+        const idle = p.getByText(/Watching for eligible flags/)
+        const refresh = () =>
+          p.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          )
+        await mode.selectOption("Watch")
+        assert.equal(await duration.inputValue(), "15")
+        assert.equal(await duration.locator('option[value="0"]').count(), 0)
+        await duration.selectOption("1")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await start.click()
+        await idle.waitFor()
+        available = true
+        await refresh()
+        await p.locator(".markers .checkable").waitFor({ state: "attached" })
+        await stop.click()
+        await p.getByText(/Stopped · 0 scanned/).waitFor()
+        assert.deepEqual(requests, [])
+        await start.click()
+        await idle.waitFor()
+        await p.clock.setFixedTime(new Date(now + 61000))
+        await refresh()
+        await p.getByText(/Time limit reached · 0 scanned/).waitFor()
+        assert.deepEqual(requests, [])
+        await start.click()
+        await idle.waitFor()
+        await p.route(
+          origin + "/api/state",
+          (route) =>
+            route.fulfill({ status: 503, json: { error: "Unavailable" } }),
+          { times: 1 },
+        )
+        await refresh()
+        await p.getByText(/Watch stopped while offline/).waitFor()
+        assert.ok(await start.isDisabled())
+        await refresh()
+        await start.click()
+        await idle.waitFor()
+        await p.route(
+          origin + "/api/state",
+          (route) =>
+            route.fulfill({
+              json: {
+                player: "NewPilot",
+                runs: [],
+                active: [],
+                reviews: [],
+                leaderboard: [],
+              },
+            }),
+          { times: 1 },
+        )
+        await refresh()
+        await p.getByText(/Watch stopped after a pilot change/).waitFor()
+        assert.deepEqual(requests, [])
+        // Mask the existing flag until the next poll on a fresh page.
+        available = false
+        await p.reload()
+        await mode.selectOption("Watch")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        await start.click()
+        await idle.waitFor()
+        assert.deepEqual(requests, [])
+        const claim = p.waitForRequest(origin + "/api/claim")
+        available = true
+        await refresh()
+        const body = (await claim).postDataJSON()
+        assert.equal(body.verify, true)
+        assert.equal(body.campaign, "cadence-v1")
+        await p.getByText(/Auto · Watch · 1/).waitFor()
+        await idle.waitFor()
+        await stop.click()
+        await mode.selectOption("Verify")
+        assert.equal(await duration.inputValue(), "0")
+        assert.ok(await start.isDisabled())
+        assert.deepEqual(requests, ["/api/pilot", "/api/claim", "/api/submit"])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile timer prevents new radio claims after slow guest registration",
       async () => {
         const p = await page(390, 844)

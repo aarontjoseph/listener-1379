@@ -17,7 +17,14 @@ import { api, useResearch } from "./expedition"
 import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode =
-  "Planets" | "Nearby" | "Matches" | "TESS" | "Radio" | "Verify" | "Priority"
+  | "Planets"
+  | "Nearby"
+  | "Matches"
+  | "TESS"
+  | "Radio"
+  | "Verify"
+  | "Priority"
+  | "Watch"
 const radii = [5, 10, 15, 20, 30, 50, 80]
 const centers = [...stars].sort((a, b) => name(a).localeCompare(name(b)))
 // Use the original Cartesian catalog positions in light-years, before
@@ -32,7 +39,10 @@ type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const usesRadio = (mode: AutoMode) =>
-  mode === "Radio" || mode === "Verify" || mode === "Priority"
+  mode === "Radio" ||
+  mode === "Verify" ||
+  mode === "Priority" ||
+  mode === "Watch"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -515,7 +525,10 @@ export function useSurvey(
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
-  const [minutes, setMinutes] = useState(0)
+  const [runMinutes, setRunMinutes] = useState(0)
+  const [watchMinutes, setWatchMinutes] = useState(15)
+  const minutes = scanMode === "Watch" ? watchMinutes : runMinutes
+  const watchPilot = useRef("")
   const [endTime, setEndTime] = useState(0)
   const deadline = useRef({ wall: Infinity, monotonic: Infinity })
   const expired = () =>
@@ -918,6 +931,15 @@ export function useSurvey(
           player = (await joining.current).player
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
+        if (automatic === "Watch") {
+          if (watchPilot.current && watchPilot.current !== player)
+            throw Error("Pilot changed during watch.")
+          watchPilot.current = player
+          if (document.hidden) {
+            remainingScans.current++
+            return
+          }
+        }
         const reservation = await claimWindow(api, player, vessel, {
           host: s.hostname,
           campaign: automatic && campaign ? campaign : undefined,
@@ -1152,6 +1174,28 @@ export function useSurvey(
     .filter((s): s is Star => !!s)
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
+    if (auto === "Watch") {
+      // The first successful guest claim can precede its network refresh.
+      const changingGuest =
+        !network.network.player && waiting.current.length > 0
+      if (
+        network.offline ||
+        (network.foreground &&
+          !changingGuest &&
+          watchPilot.current !== network.network.player)
+      ) {
+        stopAuto(
+          network.offline
+            ? "Watch stopped while offline"
+            : "Watch stopped after a pilot change",
+        )
+        if (controller.current) stopAI()
+        return
+      }
+      // On resume wait for the normal poll, including a successful 304,
+      // before trusting an old list of flags and the active pilot identity.
+      if (!network.foreground || document.hidden) return
+    }
     // Sibling probes can both finish between a render and its effect.
     // Wait for the latest reports before refilling from the target list.
     if (records !== current.current) return
@@ -1189,14 +1233,18 @@ export function useSurvey(
         if (!usesRadio(auto!)) break
       }
     }
-    if (auto === "Verify" || auto === "Priority") fill(verifyChoices, true)
+    if (auto === "Verify" || auto === "Priority" || auto === "Watch")
+      fill(verifyChoices, true)
     if (auto === "Radio" || auto === "Priority") fill(radioPool)
     if (auto === "Matches") fill(matchTargets)
     if (auto === "TESS") fill(tessTargets)
     if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
     if (auto === "Nearby") fill(nearby)
     if (!next.length) {
-      if (!waiting.current.length) stopAuto("No available targets left")
+      // Watch uses the existing network poll. An empty queue must not
+      // register a guest, send a claim or schedule its own retry timer.
+      if (auto !== "Watch" && !waiting.current.length)
+        stopAuto("No available targets left")
       return
     }
     remainingScans.current -= next.length
@@ -1208,6 +1256,8 @@ export function useSurvey(
     queue,
     records,
     network.network,
+    network.offline,
+    network.foreground,
     campaignHosts,
     includeEstimates,
     vicinity,
@@ -1261,7 +1311,7 @@ export function useSurvey(
     autoReviews: autoReviews.current,
     autoAIEnabled: autoConsent.current,
     minutes,
-    setMinutes,
+    setMinutes: scanMode === "Watch" ? setWatchMinutes : setRunMinutes,
     endTime,
     scanned,
     outcome,
@@ -1277,6 +1327,8 @@ export function useSurvey(
         activeAuto.current ||
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
+        (mode === "Watch" &&
+          (!minutes || !network.ready || !!network.offline)) ||
         !reviewLimits.includes(reviewLimit) ||
         !Number.isSafeInteger(scanLimit) ||
         scanLimit < 0 ||
@@ -1284,6 +1336,7 @@ export function useSurvey(
       )
         return
       remainingScans.current = scanLimit || Infinity
+      watchPilot.current = network.network.player
       const duration = minutes ? minutes * 60000 : Infinity
       deadline.current = {
         wall: Date.now() + duration,
@@ -1386,6 +1439,7 @@ export function Survey({
   }, [mode])
   const unavailable =
     budgetUnsaved(c.provider) ||
+    !!a.auto ||
     !!a.queue.length ||
     !c.model ||
     (c.provider === "ChatGPT"
@@ -1757,6 +1811,7 @@ export function Survey({
               <option value="TESS">TESS · {a.tessRemaining}</option>
               <option>Radio</option>
               <option value="Verify">Verify · {a.checks}</option>
+              <option value="Watch">Watch flags</option>
               <option value="Priority">Verify + radio</option>
             </select>
             <button
@@ -1893,11 +1948,13 @@ export function Survey({
               value={a.minutes}
               onChange={(e) => a.setMinutes(Number(e.target.value))}
             >
-              {scanMinutes.map((m) => (
-                <option key={m} value={m}>
-                  {m ? m + (m === 1 ? " minute" : " minutes") : "No timer"}
-                </option>
-              ))}
+              {scanMinutes
+                .filter((m) => m || scanMode !== "Watch")
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {m ? m + (m === 1 ? " minute" : " minutes") : "No timer"}
+                  </option>
+                ))}
             </select>
           </label>
           {a.credits > 0 && (
@@ -1938,19 +1995,23 @@ export function Survey({
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "Nearby"
-              ? "Screens planets within " + region + ". Probes launch from Sol."
-              : scanMode === "Matches"
-                ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
-                : scanMode === "TESS"
-                  ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
-                  : scanMode === "Planets"
-                    ? "Screens unvisited catalog targets in priority order."
-                    : scanMode === "Verify"
-                      ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                      : scanMode === "Priority"
-                        ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                        : "Claims unsearched radio windows."}{" "}
+            {scanMode === "Watch"
+              ? "Checks other pilots’ flagged radio windows as they become available. Keep this tab visible. No first passes."
+              : scanMode === "Nearby"
+                ? "Screens planets within " +
+                  region +
+                  ". Probes launch from Sol."
+                : scanMode === "Matches"
+                  ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+                  : scanMode === "TESS"
+                    ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                    : scanMode === "Planets"
+                      ? "Screens unvisited catalog targets in priority order."
+                      : scanMode === "Verify"
+                        ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                        : scanMode === "Priority"
+                          ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                          : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -1998,7 +2059,10 @@ export function Survey({
                 const n = a.queue.filter((q) => q === t).length
                 return name(t) + (n > 1 ? " × " + n : "")
               })
-              .join(" · ") || "Finding targets…"}
+              .join(" · ") ||
+              (a.auto === "Watch"
+                ? "Watching for eligible flags · checks about every 18 seconds while visible."
+                : "Finding targets…")}
           </p>
         </div>
       )}
