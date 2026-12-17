@@ -362,6 +362,119 @@ test(
       },
     )
     await t.test(
+      "overlapping tabs share one review and retain unrelated autonomous results",
+      async () => {
+        const p = await page(1440, 900, true)
+        const q = await p.context().newPage()
+        const before = reviews.length
+        const tabs = [p, q]
+        for (const tab of tabs) {
+          await tab.goto(origin + "/?setup=ai")
+          await tab.getByText(/ChatGPT connected/).waitFor()
+          await tab.getByPlaceholder("Enter your total").fill("50000")
+          await tab
+            .getByText("Enable automatic reviews", { exact: true })
+            .click()
+          await tab.getByLabel("Include enabled AI reviews").check()
+          await tab.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        }
+        const launch = (tab) =>
+          tab.getByText("Auto scan", { exact: true }).click()
+        const finish = (tab) =>
+          tab.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        // Force both tabs to select the same system before either can save.
+        await p.evaluate(
+          () =>
+            new Promise((ready) => {
+              navigator.locks.request(
+                "survey1",
+                () =>
+                  new Promise((release) => {
+                    window.releaseLog = release
+                    ready()
+                  }),
+              )
+            }),
+        )
+        await Promise.all(tabs.map(launch))
+        await p.waitForFunction(
+          async () =>
+            (await navigator.locks.query()).pending.filter(
+              (l) => l.name === "survey1",
+            ).length === 2,
+        )
+        await p.evaluate(() => window.releaseLog())
+        await Promise.all(tabs.map(finish))
+        assert.equal(reviews.length, before + 1)
+        assert.equal(
+          await p.evaluate(
+            () => JSON.parse(localStorage.getItem("ledger:ChatGPT")).used,
+          ),
+          37,
+        )
+        await q.getByLabel("Autonomous scan targets").selectOption("TESS")
+        await Promise.all(tabs.map(launch))
+        await Promise.all(tabs.map(finish))
+        for (const tab of tabs)
+          await tab.getByText(/^3 \/ \d+ SYSTEMS$/).waitFor()
+        const log = await q.evaluate(() =>
+          Object.values(JSON.parse(localStorage.getItem("survey1"))),
+        )
+        assert.equal(log.length, 3)
+        assert.equal(log.filter((r) => r.transit).length, 1)
+        assert.equal(log.filter((r) => r.ai).length, 1)
+        assert.equal(reviews.length, before + 1)
+        await p.context().close()
+      },
+    )
+    await t.test(
+      "a failed log write pauses auto and the next save merges pending and external scans",
+      async () => {
+        const p = await page(1440, 900)
+        await p.goto(origin)
+        await p.getByLabel("Scan limit").selectOption("1")
+        await p.evaluate(() => {
+          const save = Storage.prototype.setItem
+          Storage.prototype.setItem = function (key, value) {
+            if (key === "survey1") {
+              Storage.prototype.setItem = save
+              throw Error("storage unavailable")
+            }
+            return save.call(this, key, value)
+          }
+        })
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/Could not save to this browser/).waitFor()
+        await p.getByText("Log", { exact: true }).click()
+        const pending = p.waitForEvent("download")
+        await p.getByText("Download private log", { exact: true }).click()
+        const saved = JSON.parse(
+          readFileSync(await (await pending).path(), "utf8"),
+        )
+        assert.equal(Object.keys(saved.systems).length, 1)
+        await p.evaluate(() => {
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "51 Peg": { windowId: 256, summary: "Other tab", ai: "Private" },
+            }),
+          )
+        })
+        await p.getByText("Back", { exact: true }).click()
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        const log = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("survey1")),
+        )
+        assert.equal(Object.keys(log).length, 3)
+        assert.equal(log["51 Peg"].ai, "Private")
+        const [first] = Object.keys(saved.systems)
+        assert.deepEqual(log[first], saved.systems[first])
+        await p.close()
+      },
+    )
+    await t.test(
       "malformed usage keeps the reserve and stops queued reviews without stopping probes",
       async () => {
         const p = await page(1440, 900)

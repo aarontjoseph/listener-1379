@@ -20,6 +20,8 @@ To build from source, use Node 24 and tar. Install with `npm ci`, then run `npm 
 
 ## First expedition
 
+Tabs on the same site, network and browser profile share a private Log. In browsers with Web Locks, concurrent scans merge their results and keep earlier radio windows. If two tabs request a review of the same system or radio window, the second waits and skips its request once the first review is saved. An interrupted or unsaved review can still consume tokens and leave the target eligible for another request. Local and public network logs stay separate. If saving fails, download the private log from the affected tab before closing it.
+
 Choose **Matches** in the star cloud to highlight and automatically screen only unvisited systems that pass the size and starlight criteria. Six planets in three systems have matching published radii in this snapshot. **Include estimated radii** adds 18 planets across 13 more systems. These estimates need confirmation. The counts describe the bundled catalog and provide no probability of life.
 
 Choose **Log → Download planet matches** to export the matching planets in systems you have screened. The JSON includes host names, radius sources, orbital periods, starlight, distances and screening thresholds. It reveals which matching systems you visited. AI reviews, notes and pilot details stay out of this export.

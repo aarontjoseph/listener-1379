@@ -222,6 +222,41 @@ type Report = {
   tokens?: number
 }
 type Records = Record<string, Report>
+const logKey = workspaceKey("survey1")
+function readLog(): Records {
+  const data = JSON.parse(localStorage.getItem(logKey) ?? "{}")
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    throw Error("Invalid survey log")
+  return data
+}
+type LogUpdate = { host: string; report: Report; supplement: boolean }
+function mergeReport(log: Records, { host, report, supplement }: LogUpdate) {
+  const last = log[host]
+  if (!last) return report
+  // A late review belongs to its original window. Keep both the measured
+  // summary and the position of that window in the pilot's history.
+  function update(item: Report) {
+    if (item.ai) return item
+    if (!supplement) return { ...item, ...report }
+    return {
+      ...item,
+      ai: report.ai,
+      model: report.model,
+      tokens: report.tokens,
+    }
+  }
+  if (last.windowId === report.windowId) return update(last)
+  const { previous = [], ...latest } = last
+  if (previous.some((item) => item.windowId === report.windowId))
+    return {
+      ...latest,
+      previous: previous.map((item) =>
+        item.windowId === report.windowId ? update(item) : item,
+      ),
+    }
+  if (supplement) return { ...latest, previous: [...previous, report] }
+  return { ...report, previous: [latest, ...previous] }
+}
 function reviewedWindow(records: Records, id: number) {
   const entry = records[hostFor(id)]
   return (
@@ -375,10 +410,15 @@ export function useSurvey(
   network: ReturnType<typeof useResearch>,
   choose: (s: Star | null) => void,
 ) {
-  const [records, set] = useState<Records>(() =>
-    JSON.parse(localStorage.getItem(workspaceKey("survey1")) || "{}"),
-  )
+  const [records, set] = useState<Records>(() => {
+    try {
+      return readLog()
+    } catch {
+      return {}
+    }
+  })
   const current = useRef(records)
+  const unsaved = useRef<LogUpdate[]>([])
   const [queue, list] = useState<Star[]>([]),
     waiting = useRef<ScanTask[]>([])
   const [reviewing, busy] = useState(false)
@@ -462,45 +502,88 @@ export function useSurvey(
       !queue.includes(t) &&
       (includeEstimates || published.has(t)),
   )
-  const register = (s: Star, r: Report) => {
-    const last = current.current[s.hostname]
-    if (r.windowId !== undefined && last?.windowId !== undefined) {
-      const { previous = [], ...latest } = last
-      // Updating a window with its AI review replaces only that entry.
-      if (
-        last.windowId !== r.windowId &&
-        previous.some((old) => old.windowId === r.windowId)
-      ) {
-        const { previous: _, ...review } = r
-        persist(s, {
-          ...latest,
-          previous: previous.map((old) =>
-            old.windowId === r.windowId ? review : old,
-          ),
-        })
-        return
-      }
-      r = {
-        ...r,
-        previous:
-          last.windowId === r.windowId ? previous : [latest, ...previous],
-      }
-    }
-    persist(s, r)
-  }
-  function persist(s: Star, r: Report) {
-    const next = { ...current.current, [s.hostname]: r }
+  function displayLog(next: Records) {
     current.current = next
     set(next)
+  }
+  useEffect(() => {
+    function syncLog(event: StorageEvent) {
+      if (
+        event.storageArea !== localStorage ||
+        event.key !== logKey ||
+        unsaved.current.length
+      )
+        return
+      // Events may arrive after our own write. Read the latest snapshot.
+      try {
+        displayLog(readLog())
+      } catch {
+        warn(
+          "Cannot read the saved log. Download your private log before closing this tab.",
+        )
+      }
+    }
+    window.addEventListener("storage", syncLog)
+    return () => window.removeEventListener("storage", syncLog)
+  }, [])
+  async function register(s: Star, report: Report, supplement = false) {
+    const change = { host: s.hostname, report, supplement }
+    function commit() {
+      const next = readLog()
+      for (const entry of [...unsaved.current, change])
+        next[entry.host] = mergeReport(next, entry)
+      localStorage.setItem(logKey, JSON.stringify(next))
+      unsaved.current = []
+      displayLog(next)
+    }
     try {
-      localStorage.setItem(workspaceKey("survey1"), JSON.stringify(next))
+      // Hold the lock only during read/merge/write, never for scans or AI.
+      if (navigator.locks) await navigator.locks.request(logKey, commit)
+      else commit()
     } catch {
+      unsaved.current.push(change)
+      displayLog({
+        ...current.current,
+        [s.hostname]: mergeReport(current.current, change),
+      })
       if (activeAuto.current) stopAuto("Paused because storage is unavailable")
       stopAI()
       warn(
         "Could not save to this browser. Download your private log before closing this tab.",
       )
     }
+  }
+  // Hold a separate lock for the same result across tabs through the save.
+  // A waiting tab checks again before reserving any of its daily allocation.
+  async function reviewOnce(
+    approval: Approval,
+    config: Config,
+    s: Star,
+    report: Report,
+    signal: AbortSignal,
+    measurement?: Awaited<ReturnType<typeof measure>>,
+  ) {
+    if (!navigator.locks)
+      throw Error("Budget tracking needs a secure browser with Web Locks.")
+    const id = report.windowId
+    const key = logKey + ":review:" + (id ?? s.hostname)
+    return navigator.locks.request(key, { signal }, async () => {
+      signal.throwIfAborted()
+      const log = readLog()
+      if (id === undefined ? log[s.hostname]?.ai : reviewedWindow(log, id))
+        return
+      const reviewed = await interpret(
+        approval,
+        config,
+        s,
+        report,
+        signal,
+        measurement,
+      )
+      signal.throwIfAborted()
+      await register(s, reviewed, true)
+      return reviewed
+    })
   }
   function stopAI() {
     if (savedBatch.current) {
@@ -614,8 +697,7 @@ export function useSurvey(
               " · Interference remains possible.",
           }
         }
-        const id = report.windowId
-        const reviewed = await interpret(
+        const reviewed = await reviewOnce(
           approval,
           config,
           s,
@@ -624,23 +706,7 @@ export function useSurvey(
           measurement,
         )
         ctl.signal.throwIfAborted()
-        const last = current.current[s.hostname]
-        const supplemental = {
-          ai: reviewed.ai,
-          model: reviewed.model,
-          tokens: reviewed.tokens,
-        }
-        if (!last) persist(s, reviewed)
-        else if (last.windowId === id) persist(s, { ...last, ...supplemental })
-        else {
-          const prior = last.previous ?? []
-          const previous = prior.some((r) => r.windowId === id)
-            ? prior.map((r) =>
-                r.windowId === id ? { ...r, ...supplemental } : r,
-              )
-            : [...prior, reviewed]
-          persist(s, { ...last, previous })
-        }
+        if (!reviewed) continue
         done++
         if (!reportedTokens(reviewed.tokens))
           throw Error("Usage unavailable. Reserve retained.")
@@ -833,7 +899,7 @@ export function useSurvey(
       const remaining = 1150 - (performance.now() - started)
       if (remaining > 0)
         await new Promise((resolve) => setTimeout(resolve, remaining))
-      register(s, report)
+      await register(s, report)
       if (automatic) tally((n) => n + 1)
       if (
         approval &&
@@ -852,7 +918,7 @@ export function useSurvey(
           controller.current = ctl
           const timer = setTimeout(() => ctl.abort(), 60000)
           try {
-            const reviewed = await interpret(
+            const reviewed = await reviewOnce(
               automatic ? { ...approval, expired } : approval,
               settings.current,
               s,
@@ -860,7 +926,7 @@ export function useSurvey(
               ctl.signal,
               radioMeasurement,
             )
-            if (approval !== budget.current) return
+            if (!reviewed || approval !== budget.current) return
             // Reviews run serially even when probes finish together. Close
             // consent before the next queued review can start.
             const stats = autoReviews.current
@@ -872,7 +938,6 @@ export function useSurvey(
               if (stats.limit && stats.completed >= stats.limit)
                 autoConsent.current = false
             }
-            register(s, reviewed)
             if (!reportedTokens(reviewed.tokens))
               throw Error("Provider did not report usage. Reserve retained.")
             if (budget.current) {
