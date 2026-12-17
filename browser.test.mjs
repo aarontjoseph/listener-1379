@@ -1191,7 +1191,7 @@ test(
       },
     )
     await t.test(
-      "TESS auto scan completes both targets once without uploading data",
+      "TESS scans stay local until opt-in and replay paired controls without private log text",
       async () => {
         const p = await page(1440, 900)
         const writes = []
@@ -1220,6 +1220,60 @@ test(
         await mode.selectOption("TESS")
         assert.ok(await start.isDisabled())
         assert.deepEqual(writes, [])
+        const before = reviews.length
+        await p.evaluate(() => {
+          const log = JSON.parse(localStorage.getItem("survey1"))
+          log["HD 39091"].summary = "PRIVATE note"
+          log["HD 39091"].transit.summary = "PRIVATE summary"
+          log["HD 39091"].transit.observations[0].url = "PRIVATE url"
+          log["LHS 3844"].transit.observations[1].depth += 100
+          localStorage.setItem("survey1", JSON.stringify(log))
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const choice = p.getByLabel("TESS target", { exact: true })
+        await choice.selectOption("LHS 3844")
+        const submit = p.getByText("Review TESS transits", { exact: true })
+        await p.getByText(/Saved TESS measurements differ/).waitFor()
+        assert.ok(await submit.isDisabled())
+        assert.equal(reviews.length, before)
+        await choice.selectOption("HD 39091")
+        await p.getByText(/Preview next prompt/).click()
+        await p.getByPlaceholder("Enter your total").fill("100")
+        await p.getByText(/The next review needs/).waitFor()
+        assert.ok(await submit.isDisabled())
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const prompt = await p.locator(".autoScan pre").textContent()
+        assert.doesNotMatch(prompt, /PRIVATE|pilot|session|url|https:/i)
+        const data = JSON.parse(prompt.slice(prompt.indexOf("{")))
+        assert.equal(data.measurement.method, "tess-phase-2")
+        assert.equal(data.measurement.tic, 261136679)
+        assert.deepEqual(
+          data.measurement.observations.map((o) => o.sector),
+          [1, 27, 28],
+        )
+        for (const [i, actual] of data.measurement.observations.entries()) {
+          const ref = records["HD 39091"].transit.observations[i]
+          assert.equal(actual.depthPpm, ref.depth)
+          assert.equal(actual.oppositePpm, ref.opposite)
+          assert.equal(actual.pairedVisits, ref.visits.pairs.length)
+          assert.equal(actual.medianContrastPpm, ref.visits.contrast)
+        }
+        await submit.click()
+        await p.getByText(/Saved 1 private review in Log/).waitFor()
+        assert.equal(reviews.length, before + 1)
+        assert.equal(reviews.at(-1).input, prompt)
+        const saved = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("survey1")),
+        )
+        assert.equal(saved["HD 39091"].summary, "PRIVATE note")
+        assert.equal(saved["HD 39091"].ai, "Simulated review")
+        assert.equal(saved["LHS 3844"].ai, undefined)
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
         await p.close()
       },
     )

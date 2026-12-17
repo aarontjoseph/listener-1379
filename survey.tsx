@@ -26,7 +26,7 @@ function separation(target: Star, center: Star | null) {
   const [cx, cy, cz] = center?.xyz ?? [0, 0, 0]
   return Math.hypot(x - cx, y - cy, z - cz)
 }
-type SavedMode = "radio" | "published" | "estimated"
+type SavedMode = "radio" | "published" | "estimated" | "tess"
 type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
@@ -304,6 +304,45 @@ type Config = {
 import { chatChanges, loopback, publicMode, workspaceKey } from "./workspace"
 const localOnly = loopback && !publicMode
 const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
+// Send only reproducible measurements, never a locally stored summary or URL.
+function transitMetrics(t: Transit) {
+  return {
+    method: "tess-phase-2",
+    tic: t.tic,
+    planet: t.planet,
+    periodDays: t.period,
+    durationMinutes: t.minutes,
+    observations: t.observations?.map((o) => ({
+      sector: o.sector,
+      phaseBin: o.peak,
+      binCount: o.bins.length,
+      depthPpm: o.depth,
+      oppositePpm: o.opposite,
+      cycles: o.cycles,
+      pairedVisits: o.visits.pairs.length,
+      deeperVisits: o.visits.deeper,
+      medianContrastPpm: o.visits.contrast,
+    })),
+  }
+}
+async function replayTransit(s: Star, saved?: Transit) {
+  if (!hasLightCurve(s.hostname)) throw Error("No TESS data for this star.")
+  const transit = await analyzeLight(s.hostname)
+  let matches = false
+  try {
+    matches =
+      saved?.host === s.hostname &&
+      JSON.stringify(transitMetrics(saved)) ===
+        JSON.stringify(transitMetrics(transit))
+  } catch {
+    // Older one-sector records do not contain the paired controls.
+  }
+  if (!matches)
+    throw Error(
+      "Saved TESS measurements differ from this release. Check the star in Research lab → Eclipse. This result cannot be sent.",
+    )
+  return transit
+}
 function reviewPrompt(
   s: Star,
   report?: Pick<Report, "windowId" | "transit">,
@@ -312,7 +351,9 @@ function reviewPrompt(
   const catalog = profile(s)
   const guidance = radioMeasurement
     ? "HIP 35136 is a single GBT pointing, 2861 Hz bins without controls. When a measurement includes repeated hits, it compares three target pointings with three interleaved controls. "
-    : "This planet screen contains no radio or biosignature evidence. Explain what measurements could change the priority for follow-up. "
+    : report?.transit
+      ? "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
+      : "This planet screen contains no radio or biosignature evidence. Explain what measurements could change the priority for follow-up. "
   return (
     "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. " +
     guidance +
@@ -330,12 +371,14 @@ function reviewPrompt(
                 ? radioMeasurement.thirds
                 : undefined,
           }
-        : (report?.transit?.summary ?? {
-            method: "catalog-screen-1",
-            criteria,
-            matches: catalog.matches,
-            complete: catalog.complete,
-          }),
+        : report?.transit
+          ? transitMetrics(report.transit)
+          : {
+              method: "catalog-screen-1",
+              criteria,
+              matches: catalog.matches,
+              complete: catalog.complete,
+            },
       archiveChecks: radioContext(report?.windowId),
     })
   )
@@ -653,13 +696,25 @@ export function useSurvey(
   })
   const savedQueues = {
     radio: pendingRadio,
+    tess: ranked.filter((s) => {
+      const saved = records[s.hostname]
+      return (
+        hasLightCurve(s.hostname) &&
+        saved?.transit &&
+        !saved.ai &&
+        saved.windowId === undefined
+      )
+    }),
     published: pendingMatches.filter((s) => published.has(s)),
     estimated: pendingMatches.filter((s) => !published.has(s)),
   }
   const stopSaved = () => savedBatch.current?.abort()
   useEffect(() => stopSaved, [network.network.player])
-  async function reviewSaved(mode: SavedMode, limit: number) {
-    const pending = savedQueues[mode]
+  async function reviewSaved(mode: SavedMode, limit: number, tessHost: string) {
+    const pending =
+      mode === "tess" && tessHost
+        ? savedQueues.tess.filter((s) => s.hostname === tessHost)
+        : savedQueues[mode]
     if (
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
@@ -697,13 +752,16 @@ export function useSurvey(
           if (
             !saved ||
             saved.ai ||
-            saved.transit ||
+            Boolean(saved.transit) !== (mode === "tess") ||
             saved.windowId !== undefined
           )
             continue
           showBatch(`Reviewing ${done + 1} of ${limit} · ${s.hostname}`)
-          // interpret builds the catalog prompt from public fields only.
-          report = saved
+          if (mode === "tess") {
+            const transit = await replayTransit(s, saved.transit)
+            ctl.signal.throwIfAborted()
+            report = { transit, summary: transit.summary }
+          } else report = saved
         } else {
           const { id, result } = item
           const target = stars.find((t) => t.hostname === hostFor(id))
@@ -1309,8 +1367,14 @@ export function Survey({
   useEffect(() => {
     const update = () => refreshSettings((n) => n + 1)
     window.addEventListener("listener-budget", update)
-    return () => window.removeEventListener("listener-budget", update)
-  }, [])
+    window.addEventListener("storage", update)
+    const timer = mode === "AI" ? setInterval(update, 30000) : undefined
+    return () => {
+      window.removeEventListener("listener-budget", update)
+      window.removeEventListener("storage", update)
+      clearInterval(timer)
+    }
+  }, [mode])
   const unavailable =
     budgetUnsaved(c.provider) ||
     !!a.queue.length ||
@@ -1318,21 +1382,75 @@ export function Survey({
     (c.provider === "ChatGPT"
       ? loading || !c.connectionId || !models.includes(c.model)
       : c.provider !== "Ollama" && !c.key)
-  const savedModes = (["radio", "published", "estimated"] as const).filter(
-    (key) => a.savedQueues[key].length,
-  )
+  const savedModes = (
+    ["radio", "published", "estimated", "tess"] as const
+  ).filter((key) => a.savedQueues[key].length)
   const savedMode = savedModes.includes(savedChoice)
     ? savedChoice
     : savedModes[0]
-  useEffect(() => changeBatch(1), [savedMode])
-  const batch = savedMode ? a.savedQueues[savedMode] : []
+  const [tessChoice, chooseTess] = useState("")
+  const tessHost =
+    savedMode === "tess" &&
+    a.savedQueues.tess.some((t) => t.hostname === tessChoice)
+      ? tessChoice
+      : ""
+  useEffect(() => changeBatch(1), [savedMode, tessHost])
+  const batch = tessHost
+    ? a.savedQueues.tess.filter((s) => s.hostname === tessHost)
+    : savedMode
+      ? a.savedQueues[savedMode]
+      : []
   const nextSaved = batch[0]
-  const nextPrompt =
-    mode === "AI" && nextSaved && "hostname" in nextSaved
+  const tessStar =
+    mode === "AI" &&
+    savedMode === "tess" &&
+    nextSaved &&
+    "hostname" in nextSaved
+      ? nextSaved
+      : undefined
+  const storedTransit = tessStar && a.records[tessStar.hostname]?.transit
+  const [preview, setPreview] = useState<{
+    source?: Transit
+    prompt?: string
+    error?: string
+  }>({})
+  useEffect(() => {
+    if (!tessStar || !storedTransit) return
+    let active = true
+    replayTransit(tessStar, storedTransit)
+      .then((transit) => {
+        if (active)
+          setPreview({
+            source: storedTransit,
+            prompt: reviewPrompt(tessStar, { transit }),
+          })
+      })
+      .catch((error) => {
+        if (active) setPreview({ source: storedTransit, error: String(error) })
+      })
+    return () => {
+      active = false
+    }
+  }, [tessStar, storedTransit])
+  const nextPrompt = tessStar
+    ? preview.source === storedTransit
+      ? preview.prompt
+      : ""
+    : mode === "AI" && nextSaved && "hostname" in nextSaved
       ? reviewPrompt(nextSaved)
       : ""
+  const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
+  const missing = nextReserve
+    ? nextReserve -
+      available({
+        provider: c.provider,
+        day: dayKey(),
+        limit: allocation(preference(c.provider)),
+      })
+    : 0
   const savedTitles = {
     radio: "Radio windows",
+    tess: "TESS transits",
     published: "Published radii",
     estimated: "Estimated radii",
   }
@@ -1470,7 +1588,7 @@ export function Survey({
     )
     return () => clearTimeout(timer)
   }, [c.provider, c.connectionId, c.expiresAt])
-  const available = a.openHosts,
+  const availableHosts = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
   const { scanMode, scanType } = a
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
@@ -2033,9 +2151,9 @@ export function Survey({
                     </p>
                   ) : (
                     <p>
-                      The browser sends catalog or radio measurements directly
-                      to the provider. Keys stay in memory. Reviews are saved on
-                      this device.
+                      The browser sends catalog, TESS or radio measurements
+                      directly to the provider. Keys stay in memory. Reviews are
+                      saved on this device.
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
@@ -2061,6 +2179,24 @@ export function Survey({
                           </select>
                         </label>
                       )}
+                      {savedMode === "tess" &&
+                        a.savedQueues.tess.length > 1 && (
+                          <label>
+                            TESS target
+                            <select
+                              aria-label="TESS target"
+                              value={tessHost}
+                              onChange={(e) => chooseTess(e.target.value)}
+                            >
+                              <option value="">All unreviewed</option>
+                              {a.savedQueues.tess.map((t) => (
+                                <option key={t.hostname} value={t.hostname}>
+                                  {name(t)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                       {"id" in nextSaved ? (
                         <p>
                           {batch.length} unreviewed · flagged windows first.
@@ -2074,21 +2210,25 @@ export function Survey({
                           {batch.length} unreviewed{" "}
                           {batch.length === 1 ? "system" : "systems"} ·{" "}
                           {savedTitles[savedMode]}. Next is {name(nextSaved)}.{" "}
-                          Each review sends public catalog measurements for one
-                          matching system to {c.provider}. Your log stays
-                          private.
+                          {savedMode === "tess"
+                            ? "Each review rechecks three TESS sectors and sends transit depths, control measurements and catalog context to "
+                            : "Each review sends public catalog measurements for one matching system to "}
+                          {c.provider}. Your log stays private.
                           {savedMode === "estimated" &&
                             " Estimated sizes need confirmation."}
+                        </p>
+                      )}
+                      {tessStar && !nextPrompt && (
+                        <p role="status">
+                          {(preview.source === storedTransit &&
+                            preview.error) ||
+                            "Rechecking TESS measurements…"}
                         </p>
                       )}
                       {nextPrompt && (
                         <details>
                           <summary>
-                            Preview next prompt ·{" "}
-                            {reserveSize(
-                              c.provider,
-                              nextPrompt,
-                            ).toLocaleString()}{" "}
+                            Preview next prompt · {nextReserve.toLocaleString()}{" "}
                             tokens reserved on send
                           </summary>
                           <pre
@@ -2100,6 +2240,12 @@ export function Survey({
                             {nextPrompt}
                           </pre>
                         </details>
+                      )}
+                      {missing > 0 && (
+                        <p role="status">
+                          The next review needs {missing.toLocaleString()} more
+                          tokens than today's remaining allocation.
+                        </p>
                       )}
                       <label>
                         Maximum reviews
@@ -2115,17 +2261,23 @@ export function Survey({
                       <button
                         disabled={
                           unavailable ||
+                          (savedMode === "tess" && !nextPrompt) ||
+                          missing > 0 ||
                           !Number.isSafeInteger(batchSize) ||
                           batchSize < 1 ||
                           batchSize > batch.length
                         }
-                        onClick={() => void a.reviewSaved(savedMode, batchSize)}
+                        onClick={() =>
+                          void a.reviewSaved(savedMode, batchSize, tessHost)
+                        }
                       >
                         {savedMode === "radio"
                           ? "Review saved windows"
-                          : savedMode === "published"
-                            ? "Review planet matches"
-                            : "Review estimated matches"}
+                          : savedMode === "tess"
+                            ? "Review TESS transits"
+                            : savedMode === "published"
+                              ? "Review planet matches"
+                              : "Review estimated matches"}
                       </button>
                       <p>
                         Uses today’s allocation. Closing AI setup stops this
@@ -2210,7 +2362,7 @@ export function Survey({
                   {report?.summary ||
                     (a.queue.includes(s)
                       ? "Queued for research…"
-                      : available.has(s.hostname)
+                      : availableHosts.has(s.hostname)
                         ? "Select Next band to research."
                         : "")}
                 </p>
@@ -2273,12 +2425,14 @@ export function Survey({
                     disabled={
                       a.queue.includes(s) ||
                       (radio(s) &&
-                        (!available.has(s.hostname) || !a.ready || !!a.offline))
+                        (!availableHosts.has(s.hostname) ||
+                          !a.ready ||
+                          !!a.offline))
                     }
                     onClick={() => launch([s])}
                   >
                     {radio(s)
-                      ? available.has(s.hostname)
+                      ? availableHosts.has(s.hostname)
                         ? "Next band"
                         : coverage?.measured === coverage?.windows
                           ? "All bands checked"
@@ -2373,7 +2527,7 @@ export function Survey({
                   <Radio /> RADIO SEARCH
                 </small>
                 <button onClick={() => show("Missions")}>
-                  {available.size} available
+                  {availableHosts.size} available
                 </button>
               </div>
               <div className="bands">

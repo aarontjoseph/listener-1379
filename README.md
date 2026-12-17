@@ -173,6 +173,8 @@ Open **Research lab → Atmosphere** to compare the known WASP-39 b feature acro
 
 Choose **TESS** in the star cloud and select **Auto scan** to check all unvisited TESS targets. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.
 
+For a private second look, open **AI setup → Review completed scans** and choose **TESS transits**. Pick one star or set a maximum batch size. Listener replays all three sectors locally and blocks a review if the saved measurements disagree. Preview the next prompt and estimated reserve before choosing **Review TESS transits**. The prompt includes reference depths, half-orbit controls and paired visit statistics from the replay, plus public catalog context. The model is asked to assess uncertainty in a known transit. Saved summaries and raw light curves stay on your device. This uses the same daily allocation as other reviews and leaves automatic reviews off.
+
 The paired comparison asks whether a dip repeats across distinct orbits. It compares each visit at the reference phase with the next visit half an orbit later and skips incomplete pairs. Results measure recovery of known transits. They do not establish a new planet or evidence of life.
 
 Select π Mensae or LHS 3844 under Stellar dimming to run the local browser analysis. The light curves are downloaded on demand from the app. This is a benchmark on known planets. No points are awarded. The folded period is supplied from planets.json. A dip alone cannot distinguish a transit from stellar or instrumental variation.
