@@ -673,6 +673,21 @@ test(
           .click()
         await p.getByText("Control matches · 2 of 2 hits").waitFor()
         await p.getByText("View network", { exact: true }).click()
+        await p.getByText("History", { exact: true }).click()
+        const registryDownload = p.waitForEvent("download")
+        await p.getByText("Download radio registry", { exact: true }).click()
+        const snapshot = JSON.parse(
+          readFileSync(await (await registryDownload).path(), "utf8"),
+        )
+        assert.equal(snapshot.results.length, 1)
+        assert.equal(snapshot.results[0].window, 263)
+        assert.equal(snapshot.results[0].repeatChecks, 1)
+        assert.deepEqual(snapshot.results[0].measurement, state.runs[0].result)
+        assert.doesNotMatch(
+          JSON.stringify(snapshot),
+          /"player"|"probe"|"team"|"reviews"/,
+        )
+        await p.getByText("Leaderboard", { exact: true }).click()
         await p.getByLabel("Rank by").selectOption("firsts")
         assert.equal(await p.locator(".rankWindows").count(), 0)
         await p

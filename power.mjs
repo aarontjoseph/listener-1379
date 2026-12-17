@@ -45,12 +45,13 @@ function cacheRecording(file, raw) {
   }
 }
 
-async function openRecording() {
+async function openRecording(offline) {
   const file = process.env.LISTENER_RECORDING || "hip.fil"
   const present = existsSync(file)
   let raw
   if (present) raw = readFileSync(file)
   else {
+    if (offline) throw Error("Offline recording unavailable")
     const response = await fetch(source, { signal: AbortSignal.timeout(55000) })
     if (!response.ok) throw Error("Telescope recording unavailable.")
     raw = Buffer.from(await response.arrayBuffer())
@@ -71,8 +72,8 @@ async function openRecording() {
 }
 
 let pending
-export function loadRecording() {
-  pending ??= openRecording().catch((error) => {
+export function loadRecording({offline = false} = {}) {
+  pending ??= openRecording(offline).catch((error) => {
     pending = undefined
     throw error
   })

@@ -6,6 +6,7 @@ import {
   submitMeasurement,
 } from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
+import { registry } from "./registry.mjs"
 import { Interference } from "./InterferencePanel"
 import { caseIndex, reviewSheet } from "./cases.mjs"
 import historyEvents from "./case-history.json"
@@ -1653,6 +1654,46 @@ export function Expedition({
                 {tab === "History" && (
                   <>
                     {!n.runs.length && <p>No completed windows yet.</p>}
+                    {!!n.runs.length && (
+                      <>
+                        <p>
+                          {done.length} distinct windows · {flagged.length}{" "}
+                          flagged ·{" "}
+                          {done.filter((j) => j.runs.length > 1).length} checked
+                          again. Export the latest loaded results from this
+                          network without pilot names, teams or AI reviews.
+                        </p>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            perform(async () => {
+                              const snapshot = registry(n.runs)
+                              const link = document.createElement("a")
+                              link.href = URL.createObjectURL(
+                                new Blob([JSON.stringify(snapshot, null, 2)], {
+                                  type: "application/json",
+                                }),
+                              )
+                              link.download = "listener-registry.json"
+                              link.click()
+                              setTimeout(
+                                () => URL.revokeObjectURL(link.href),
+                                1000,
+                              )
+                            })
+                          }
+                        >
+                          Download radio registry
+                        </button>
+                        <p>
+                          To verify the measurements offline, run{" "}
+                          <code>
+                            node verify-registry.mjs listener-registry.json
+                          </code>{" "}
+                          in the local app folder with the recording available.
+                        </p>
+                      </>
+                    )}
                     {n.runs
                       .slice()
                       .reverse()

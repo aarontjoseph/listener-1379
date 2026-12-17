@@ -6,6 +6,7 @@ import references from "./.generated/references.json" with { type: "json" }
 import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
 import { replay } from "./replay.mjs"
+import { registry } from "./registry.mjs"
 import { claimWindow, submitMeasurement } from "./submission.ts"
 import { community } from "./community.mjs"
 import { Readable } from "node:stream"
@@ -22,6 +23,73 @@ import {
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 
+test("radio registry excludes private fields, groups repeats and replays both archives offline", (t) => {
+  const run = (id) => ({
+    id,
+    player: "PrivatePilot",
+    probe: "PrivateProbe",
+    team: "PrivateTeam",
+    points: 10,
+    result: { ...references[id].measurement, notes: "PrivateText" },
+  })
+  const check = { ...run(262), player: "PrivateCheck", points: 25 }
+  const snapshot = registry([check, run(0), run(262), run(256)])
+  assert.deepEqual(
+    snapshot.results.map((r) => r.id),
+    [0, 256, 262],
+  )
+  assert.equal(snapshot.results[2].repeatChecks, 1)
+  assert.doesNotMatch(
+    JSON.stringify(snapshot),
+    /Private|player|probe|team|notes/,
+  )
+  assert.throws(() => registry([check]), /history/)
+  assert.throws(() => registry([run(262), run(262)]), /Conflicting/)
+  assert.throws(
+    () =>
+      registry([run(262), { ...check, result: { ...check.result, hits: 0 } }]),
+    /Conflicting/,
+  )
+  assert.throws(
+    () =>
+      registry([{ ...run(0), result: { ...run(0).result, score: "Private" } }]),
+    /Invalid/,
+  )
+  const dir = mkdtempSync(join(tmpdir(), "listener-registry-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  function verify(value, env = process.env) {
+    const file = join(dir, "registry.json")
+    writeFileSync(file, JSON.stringify(value))
+    return spawnSync(process.execPath, ["verify-registry.mjs", file], {
+      encoding: "utf8",
+      timeout: 15000,
+      env,
+    })
+  }
+  const ok = verify(snapshot)
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(ok.stdout, /"verifiedWindows":3/)
+  const offline = {
+    ...process.env,
+    LISTENER_RECORDING: join(dir, "absent.fil"),
+  }
+  assert.match(verify(snapshot, offline).stderr, /No download attempted/)
+  assert.equal(verify(registry([run(262)]), offline).status, 0)
+  for (const alter of [
+    (r) => r.results[0].measurement.score++,
+    (r) => r.results[2].measurement.hits++,
+    (r) => (r.results[0].data = "https://invalid.example/Private"),
+    (r) => r.results.reverse(),
+    (r) => r.results.push(r.results[2]),
+    (r) => (r.campaigns[0].source = "Private"),
+  ]) {
+    const copy = structuredClone(snapshot)
+    alter(copy)
+    const failed = verify(copy)
+    assert.equal(failed.status, 1)
+    assert.doesNotMatch(failed.stderr, /Private/)
+  }
+})
 test("portable ZIP checks local ChatGPT setup without the checkout, npm, telescope file or pilot database", (t) => {
   const bytes = readFileSync("dist/listener-local.zip")
   assert.equal(
@@ -41,6 +109,27 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     writeFileSync(file, content, { flag: "wx" })
   }
   const root = join(dir, "Listener")
+  writeFileSync(
+    join(root, "sample.json"),
+    JSON.stringify(
+      registry([
+        {
+          id: 262,
+          player: "Test",
+          points: 10,
+          result: references[262].measurement,
+        },
+      ]),
+    ),
+  )
+  assert.match(
+    execFileSync(process.execPath, ["verify-registry.mjs", "sample.json"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 15000,
+    }),
+    /"verifiedWindows":1/,
+  )
   const output = execFileSync(process.execPath, ["listener.mjs", "--check"], {
     cwd: root,
     encoding: "utf8",
