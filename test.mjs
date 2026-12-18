@@ -71,6 +71,7 @@ import {
   checkedPower,
   checkedCadence,
   createPacket,
+  replayBatch,
   replayPacket,
   packetLimit,
 } from "./replay.mjs"
@@ -1293,11 +1294,59 @@ test("leased window, validation, verification, session recovery and concurrency"
   await assert.rejects(replayPacket("{"), /Invalid replay JSON/)
   const temp = mkdtempSync(join(tmpdir(), "listener-replay-"))
   const file = join(temp, "packet.json")
+  const powerFile = join(temp, "private-filename.json")
   writeFileSync(file, (await createPacket(registry, cadenceBytes, 262)).packet)
+  writeFileSync(powerFile, (await createPacket(powerRecord, samples, 2)).packet)
   t.after(() => {
     unlinkSync(file)
+    unlinkSync(powerFile)
     rmdirSync(temp)
   })
+  const cliBatch = ["verify-evidence.mjs", "--batch", file, powerFile, file]
+  const audit = JSON.parse(
+    execFileSync(process.execPath, cliBatch, { encoding: "utf8" }),
+  )
+  assert.deepEqual(
+    audit.windows.map((r) => r.window),
+    [3, 263],
+  )
+  assert.equal(audit.flaggedWindows, 2)
+  assert.equal(audit.duplicates, 1)
+  assert.deepEqual(audit.rejected, [])
+  assert.doesNotMatch(
+    JSON.stringify(audit),
+    /private-filename|observationBase64|player/,
+  )
+  assert.throws(
+    () => execFileSync(process.execPath, [...cliBatch, join(temp, "PRIVATE")]),
+    (err) => {
+      assert.equal(err.status, 1)
+      assert.doesNotMatch(err.stdout.toString(), /PRIVATE/)
+      assert.deepEqual(JSON.parse(err.stdout).rejected, [4])
+      return true
+    },
+  )
+  const ctl = new AbortController()
+  let reads = 0
+  const item = {
+    size: packetLimit,
+    text: async () => {
+      reads++
+      return readFileSync(file, "utf8")
+    },
+  }
+  await assert.rejects(replayBatch(Array(401).fill(item)), /400/)
+  assert.equal(reads, 0)
+  await assert.rejects(
+    replayBatch([item, item], ctl.signal, () => ctl.abort()),
+    { name: "AbortError" },
+  )
+  assert.equal(reads, 1)
+  assert.deepEqual(
+    (await replayBatch([{ ...item, size: packetLimit + 1 }])).rejected,
+    [1],
+  )
+  assert.equal(reads, 1)
   assert.match(
     execFileSync(process.execPath, ["verify-evidence.mjs", file], {
       encoding: "utf8",

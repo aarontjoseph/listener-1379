@@ -311,6 +311,8 @@ Open Network → Investigations to find flagged windows awaiting their first rep
 
 After a successful check, choose **Download replay file**. This JSON combines the verified input bytes, public source metadata and measurement without pilot names, submissions or AI text. In **Research lab → Replay file**, select the saved file to check it locally against this release. The check uses the embedded observation and never follows links in the file. The 2 MiB limit covers both campaigns. Normal multiplayer status polling can continue independently.
 
+To audit a team’s results, select multiple files in **Replay file** or run `node verify-evidence.mjs --batch first.json second.json` with up to 400 paths. Each file is checked separately, including duplicates. The JSON summary counts each verified campaign window once and lists failed file positions starting at 1 in selection or argument order. It excludes filenames, raw observations and pilot details. The CLI exits with code 1 if any file failed. Stopping a browser batch discards its partial report. Duplicate files cannot establish independent confirmation or earn points.
+
 For an offline check, use a trusted copy of this release and Node 24. Supply either the single replay file or the evidence JSON and corresponding unmodified samples or hit lists. Run one of the following commands from the project directory, substituting your actual filenames.
 
 ```sh

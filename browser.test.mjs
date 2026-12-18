@@ -1121,13 +1121,42 @@ test(
           .getByText("Verified locally · 2 hits", { exact: true })
           .waitFor()
         await lab.getByText(/51 Peg · Window #263/).waitFor()
+        const localFile = () => ({
+          name: "PRIVATE.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(packet)),
+        })
+        const good = localFile()
         packet.evidence.measurement.hits = 0
+        await input.setInputFiles([
+          good,
+          localFile(),
+          { ...good, name: "duplicate.json" },
+        ])
+        await lab.getByText("2 of 3 files verified").waitFor()
+        await lab.getByText(/Failed checks at file positions 2/).waitFor()
+        const reportDownload = lab.waitForEvent("download")
+        await lab.getByText("Download replay audit").click()
+        const reportText = readFileSync(
+          await (await reportDownload).path(),
+          "utf8",
+        )
+        assert.doesNotMatch(reportText, /PRIVATE|observationBase64|player/)
+        const audit = JSON.parse(reportText)
+        assert.deepEqual(audit.rejected, [2])
+        assert.equal(audit.duplicates, 1)
+        assert.equal(audit.flaggedWindows, 1)
+        assert.deepEqual(
+          audit.windows.map((r) => r.window),
+          [263],
+        )
         await input.setInputFiles({
           name: "changed.json",
           mimeType: "application/json",
           buffer: Buffer.from(JSON.stringify(packet)),
         })
         await lab.getByText(/Published measurement does not match/).waitFor()
+        assert.equal(await lab.getByText("Download replay audit").count(), 0)
         assert.equal(await lab.getByText(/Verified locally/).count(), 0)
         assert.deepEqual(requests, [])
         await lab.getByText("Radio registry", { exact: true }).click()

@@ -9,7 +9,12 @@ import { CalibrationPanel } from "./CalibrationPanel"
 import { prepareRegistry } from "./registry.mjs"
 import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
-import { fetchWindow, replayPacket, packetLimit } from "./replay.mjs"
+import {
+  fetchWindow,
+  replayPacket,
+  replayBatch,
+  packetLimit,
+} from "./replay.mjs"
 import {
   screenInfrared,
   wiseExample,
@@ -1164,45 +1169,126 @@ function DetectorCheck() {
   )
 }
 function LocalReplay() {
-  const [result, setResult] = useState<Awaited<
+  const [single, setResult] = useState<Awaited<
     ReturnType<typeof replayPacket>
   > | null>(null)
+  const [audit, setAudit] = useState<Awaited<
+    ReturnType<typeof replayBatch>
+  > | null>(null)
+  const [index, choose] = useState(0)
+  const [progress, report] = useState("")
+  const active = useRef<AbortController | null>(null)
+  useEffect(() => () => active.current?.abort(), [])
+  const result = single ?? audit?.windows[index]
   const [busy, setBusy] = useState(false)
   const [error, warn] = useState("")
-  async function read(file: File) {
+  async function read(files: File[]) {
+    const ctl = new AbortController()
+    active.current = ctl
     setBusy(true)
     setResult(null)
+    setAudit(null)
+    choose(0)
+    report("")
     warn("")
     try {
+      if (files.length > 1) {
+        const update = (n: number) =>
+          report("Checked " + n + " of " + files.length + " files")
+        update(0)
+        const summary = await replayBatch(files, ctl.signal, update)
+        ctl.signal.throwIfAborted()
+        setAudit(summary)
+        return
+      }
+      const file = files[0]
       if (file.size > packetLimit) throw Error("Replay file exceeds 2 MiB.")
-      setResult(await replayPacket(await file.text()))
+      const verified = await replayPacket(await file.text())
+      ctl.signal.throwIfAborted()
+      setResult(verified)
     } catch (e) {
-      warn(e instanceof Error ? e.message : "Unable to read replay file.")
+      warn(
+        ctl.signal.aborted
+          ? "Replay stopped. No partial report saved."
+          : e instanceof Error
+            ? e.message
+            : "Unable to read replay file.",
+      )
     } finally {
+      active.current = null
       setBusy(false)
     }
+  }
+  function download() {
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(audit, null, 2)], { type: "application/json" }),
+    )
+    link.download = "listener-replay-audit.json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
   return (
     <>
       <h1>Replay a radio measurement</h1>
       <p>
-        Choose a file saved with Download replay file after a successful
-        measurement replay. Listener checks the observation against this release
-        and runs both calculations locally. The file stays on your device.
+        Choose up to 400 replay files from probes or the evidence viewer, up to
+        2 MiB each. Listener checks each observation against this release and
+        runs both calculations locally. Files stay on your device.
       </p>
       <input
         type="file"
         aria-label="Local replay JSON"
+        multiple
         accept=".json"
         disabled={busy}
         onChange={(e) => {
-          const file = e.target.files?.[0]
+          const files = Array.from(e.target.files ?? [])
           e.target.value = ""
-          if (file) void read(file)
+          if (files.length) void read(files)
         }}
       />
-      {busy && <p role="status">Checking observation…</p>}
+      {busy && (
+        <>
+          <p role="status">{progress || "Checking observation…"}</p>
+          <button onClick={() => active.current?.abort()}>Stop replay</button>
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
+      {audit && (
+        <section className="evidenceCheck">
+          <strong>
+            {audit.files - audit.rejected.length} of {audit.files} files
+            verified
+          </strong>
+          <p>
+            {audit.windows.length} distinct windows · {audit.flaggedWindows}{" "}
+            flagged · {audit.duplicates} duplicate files
+          </p>
+          {!!audit.rejected.length && (
+            <p role="alert">
+              Failed checks at file positions {audit.rejected.join(", ")}. These
+              files are excluded.
+            </p>
+          )}
+          {!!audit.windows.length && (
+            <label>
+              Verified window{" "}
+              <select
+                value={index}
+                onChange={(e) => choose(Number(e.target.value))}
+              >
+                {audit.windows.map((r, i) => (
+                  <option key={r.key} value={i}>
+                    {r.host} · #{r.window} · {r.hits} hits
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button onClick={download}>Download replay audit</button>
+        </section>
+      )}
       {result && (
         <section className="evidenceCheck">
           <h2>

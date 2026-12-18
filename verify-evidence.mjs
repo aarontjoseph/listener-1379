@@ -1,8 +1,26 @@
 import { readFileSync, statSync } from "node:fs"
-import { replay, replayPacket, packetLimit } from "./replay.mjs"
+import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (!recordFile || process.argv.length > 4) {
+if (recordFile === "--batch") {
+  const paths = process.argv.slice(3)
+  if (!paths.length || paths.length > 400) {
+    console.error("Supply 1 to 400 replay files after --batch.")
+    process.exitCode = 2
+  } else {
+    const audit = await replayBatch(
+      paths.map((path) => ({
+        get size() {
+          const stat = statSync(path)
+          return stat.isFile() ? stat.size : 0
+        },
+        text: () => readFileSync(path, "utf8"),
+      })),
+    )
+    console.log(JSON.stringify(audit, null, 2))
+    if (audit.rejected.length) process.exitCode = 1
+  }
+} else if (!recordFile || process.argv.length > 4) {
   console.error(
     "Usage: node verify-evidence.mjs REPLAY.json or node verify-evidence.mjs EVIDENCE.json OBSERVATION",
   )

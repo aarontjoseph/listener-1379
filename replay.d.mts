@@ -26,6 +26,18 @@ export function createPacket(
   verified: Awaited<ReturnType<typeof replay>>
 }>
 export function replayPacket(text: string): ReturnType<typeof replay>
+export function replayBatch(
+  files: Array<Pick<File, "size" | "text">>,
+  signal?: AbortSignal,
+  progress?: (completed: number) => void,
+): Promise<{
+  schema: "listener-replay-audit-1"
+  files: number
+  rejected: number[]
+  duplicates: number
+  flaggedWindows: number
+  windows: Awaited<ReturnType<typeof replay>>[]
+}>
 export function replay(
   record: unknown,
   bytes: ArrayBuffer,

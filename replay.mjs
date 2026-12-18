@@ -180,3 +180,38 @@ export async function replayPacket(text) {
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer
   return replay(packet.evidence, bytes)
 }
+
+// Recompute every file, even when it claims a key we already checked. Only
+// trusted, recomputed fields go into the summary. Indices are one-based.
+export async function replayBatch(files, signal, progress) {
+  if (!Array.isArray(files) || !files.length || files.length > 400)
+    throw Error("Choose 1 to 400 replay files.")
+  const unique = new Map()
+  const rejected = []
+  for (const [i, file] of files.entries()) {
+    signal?.throwIfAborted()
+    try {
+      const size = file.size
+      if (!Number.isSafeInteger(size) || size < 1 || size > packetLimit)
+        throw Error("Invalid file size.")
+      const text = await file.text()
+      signal?.throwIfAborted()
+      const row = await replayPacket(text)
+      unique.set(row.key, row)
+    } catch {
+      rejected.push(i + 1)
+    }
+    signal?.throwIfAborted()
+    progress?.(i + 1)
+  }
+  signal?.throwIfAborted()
+  const windows = [...unique.values()].sort((a, b) => a.window - b.window)
+  return {
+    schema: "listener-replay-audit-1",
+    files: files.length,
+    rejected,
+    duplicates: files.length - rejected.length - windows.length,
+    flaggedWindows: windows.filter((row) => row.hits > 0).length,
+    windows,
+  }
+}
