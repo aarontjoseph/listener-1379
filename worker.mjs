@@ -3,10 +3,19 @@ import { compute } from "./compute.mjs"
 import { scope, contains, identity } from "./campaigns.mjs"
 import { hostFor, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  statSync,
+  accessSync,
+  constants,
+} from "node:fs"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
-import { checkedPoints } from "./replay.mjs"
+import { checkedPoints, createPacket } from "./replay.mjs"
 
 class Rejection extends Error {
   constructor(action, status) {
@@ -25,6 +34,8 @@ export async function work({
   host,
   campaign,
   verify = false,
+  stopOnFlag = false,
+  replayDir,
   sessionFile,
   signal,
   log = console.log,
@@ -68,6 +79,19 @@ export async function work({
     )
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
+  if (typeof stopOnFlag !== "boolean" || (stopOnFlag && verify === true))
+    throw Error(
+      "Use STOP_ON_FLAG=1 with first passes or priority, or 0 to disable.",
+    )
+  if (replayDir !== undefined) {
+    try {
+      if (typeof replayDir !== "string" || !statSync(replayDir).isDirectory())
+        throw Error()
+      accessSync(replayDir, constants.W_OK)
+    } catch {
+      throw Error("Set FLAG_REPLAY_DIR to an existing writable folder.")
+    }
+  }
   if (continuous && !sessionFile)
     throw Error("Continuous work requires a persistent session.")
   if (team && !/^[a-zA-Z0-9_-]{3,20}$/.test(team))
@@ -221,6 +245,7 @@ export async function work({
     if (id === null) return false
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
+    let committed = false
     try {
       if (
         !contains(range, id) ||
@@ -229,7 +254,14 @@ export async function work({
       )
         throw Error("Assignment does not match the current pilot or target.")
       const bytes = await request((id < count ? "data/" : "cadence/") + id)
-      const result = await compute(id, bytes, slots > 1, signal)
+      // A worker thread takes ownership of its input. Keep the original for
+      // evidence checks only when the operator has requested local files.
+      const result = await compute(
+        id,
+        replayDir && slots > 1 ? bytes.slice(0) : bytes,
+        slots > 1,
+        signal,
+      )
       signal?.throwIfAborted()
       let receipt
       const matches = (row) => mine(row) && row.id === id
@@ -251,7 +283,33 @@ export async function work({
         }
       }
       const points = checkedPoints(receipt, result)
+      committed = true
       completed++
+      const trigger = stopOnFlag && !halted && points === 10 && result.hits > 0
+      if (trigger) halted = true
+      let replayFile
+      if (replayDir && result.hits > 0) {
+        try {
+          const record = await request("evidence/" + id)
+          const { packet } = await createPacket(record, bytes, id)
+          replayFile =
+            "listener-replay-" +
+            (id + 1) +
+            "-" +
+            randomBytes(6).toString("hex") +
+            ".json"
+          writeFileSync(join(replayDir, replayFile), packet, {
+            flag: "wx",
+            mode: 0o600,
+          })
+        } catch {
+          throw Error(
+            "Window " +
+              (id + 1) +
+              " was validated. Could not verify or save its replay. Check the evidence and FLAG_REPLAY_DIR.",
+          )
+        }
+      }
       log({
         player: pilot.player,
         host: hostFor(id),
@@ -259,11 +317,13 @@ export async function work({
         key: identity(id).key,
         points,
         hits: result.hits,
+        ...(trigger ? { stoppedOnFlag: true } : {}),
+        ...(replayFile ? { replayFile } : {}),
       })
     } catch (error) {
       // Stop other probes from refilling while this lease is released.
       halted = true
-      await request("stop", reservation, true).catch(() => {})
+      if (!committed) await request("stop", reservation, true).catch(() => {})
       throw error
     }
     return true
@@ -297,7 +357,7 @@ export async function work({
     )
     const error = outcomes.find((item) => item.status === "rejected")
     if (error) throw error.reason
-    if (!continuous || completed >= limit || !remainingMs()) break
+    if (halted || !continuous || completed >= limit || !remainingMs()) break
     // All slots are now idle. Share one wake-up across the fleet.
     await delay(Math.min(60000, Math.ceil(remainingMs())), undefined, {
       signal,
@@ -323,6 +383,13 @@ if (
           ? undefined
           : Number(process.env.RUN_MINUTES),
       continuous: process.env.WAIT_FOR_WORK === "1",
+      stopOnFlag:
+        process.env.STOP_ON_FLAG === "1"
+          ? true
+          : (process.env.STOP_ON_FLAG ?? "0") === "0"
+            ? false
+            : process.env.STOP_ON_FLAG,
+      replayDir: process.env.FLAG_REPLAY_DIR,
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       campaign: process.env.CAMPAIGN,

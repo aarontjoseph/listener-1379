@@ -12,6 +12,7 @@ hip.fil.*.tmp
 *.sqlite*
 listener-backup-*/
 radio-audit-1-*.json
+listener-replay-*.json
 *.gz
 *.fits
 *.session

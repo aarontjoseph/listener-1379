@@ -63,7 +63,9 @@ two radio windows in memory. It cannot confirm ChatGPT plan access.
 For local CPU research leave the local server running and open a second terminal
 in this directory. Run node worker.mjs to process one window. The worker uses
 a separate pilot. Keep listener-worker.session private. See README.md for
-bounded batches and explicit public participation.
+bounded batches and explicit public participation. Set STOP_ON_FLAG=1 to
+end new launches on a first-pass flag. Set FLAG_REPLAY_DIR to an existing
+folder to save checked replay files. Open them in Research lab > Replay file.
 Keep listener.sqlite, its side files and your browser profile private.
 The first HIP 35136 power request retrieves a 72 MB telescope file.
 Source code is in dist/listener-source.tar.gz. See README.md for details.

@@ -212,6 +212,27 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 - TARGET_STAR restricts work to one exact radio hostname. Otherwise first passes favor stars with fewer distinct windows already measured or reserved. In an empty campaign, the first 17 sequential unrestricted assignments cover all 17 hosts. VERIFY=1 requests only other pilots' flagged windows. VERIFY=priority tries a repeat first and falls back to a new window when no eligible checks remain. VERIFY=0 is the default and requests first passes only. Repeat scheduling favors windows with fewer submissions and pending checks, then older flags. Never use additional identities to verify your own work.
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
 
+### Stop on new flags and save offline evidence
+
+Set `STOP_ON_FLAG=1` to stop new launches on this worker when a validated first pass crosses the detector threshold. Assigned probes finish, even with `WAIT_FOR_WORK=1`. The triggering result includes `stoppedOnFlag`. This works with `VERIFY=0` and `VERIFY=priority`. A repeat alone never triggers the stop.
+
+Independently, set `FLAG_REPLAY_DIR` to an existing writable folder. For every flagged result, including repeats, the worker fetches the published evidence, checks the original bytes and measurement, then writes a uniquely named JSON replay. Each file is at most 2 MiB. If the check or save fails, the worker stops new launches and reports the credited window. The server keeps the validated submission. Both options default off.
+
+For example, with the local app running, use this in a second PowerShell terminal in the extracted folder. It processes up to nine windows for 51 Peg on the local server.
+
+```powershell
+New-Item -ItemType Directory -Force -Path .\replays
+$env:LISTENER_ORIGIN = "http://127.0.0.1:5190"
+$env:TARGET_STAR = "51 Peg"
+$env:WINDOWS = "9"
+$env:PROBES = "2"
+$env:STOP_ON_FLAG = "1"
+$env:FLAG_REPLAY_DIR = ".\replays"
+node worker.mjs
+```
+
+Open a saved file in **Research lab → Replay file** or run `node verify-evidence.mjs PATH_TO_FILE`. Share only the replay JSON. It omits pilot identities, sessions and reviews. Replaying a flag checks the calculation on the same observation. Interference remains possible.
+
 If cancellation interrupts a claim, the CPU worker checks for a matching reservation under its pilot and unique probe tag. It attempts to release only that reservation. The status check and release each have a five-second timeout. A claim that commits after the check or during an outage can remain busy until the two-minute lease expires.
 
 Updated clients echo the claim's expiry and probe name when submitting or releasing a window. An updated server ignores a stale release and rejects a stale submission if either field differs from the current reservation. These fields supplement the pilot session. Older clients that omit the expiry retain the previous pilot-and-window behavior.

@@ -1339,9 +1339,30 @@ test("leased window, validation, verification, session recovery and concurrency"
   const origin = new URL(base).origin
   const logs = []
   const recorder = { origin, log: (r) => logs.push(r) }
-  assert.equal(await work({ ...recorder, host: "51 Peg", verify: true }), 1)
+  const replayDir = mkdtempSync(join(tmpdir(), "listener-replays-"))
+  t.after(() => {
+    for (const file of readdirSync(replayDir)) unlinkSync(join(replayDir, file))
+    rmdirSync(replayDir)
+  })
+  assert.equal(
+    await work({
+      ...recorder,
+      host: "51 Peg",
+      verify: true,
+      replayDir,
+      slots: 2,
+    }),
+    1,
+  )
   assert.equal(logs[0].points, 25)
   assert.equal(logs[0].window, 263)
+  assert.match(logs[0].replayFile, /^listener-replay-263-[a-f0-9]{12}\.json$/)
+  const savedPacket = readFileSync(join(replayDir, logs[0].replayFile), "utf8")
+  assert.deepEqual(
+    await replayPacket(savedPacket),
+    await replay(registry, cadenceBytes),
+  )
+  assert.doesNotMatch(savedPacket, /"player"|"submissions"|"probe"|"cookie"/)
   assert.equal(await work({ ...recorder, host: "HIP 35136" }), 1)
   assert.equal(logs[1].points, 10)
   assert.equal(await work({ ...recorder, host: "Gl 49", verify: true }), 0)
@@ -1609,6 +1630,105 @@ test("CPU fleet reconciles lost writes by probe, retries reads and rejects false
   const state = await (await real(origin + "/api/state")).json()
   assert.equal(state.active.length, 0)
   assert.equal(state.runs.filter((r) => r.player === logs[0].player).length, 3)
+})
+test("CPU first-pass flag stops continuous refill while another probe finishes and exports a checked replay", async (t) => {
+  const { source, sha, band } = await import("./science.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-flag-"))
+  t.after(() => {
+    for (const file of readdirSync(dir)) unlinkSync(join(dir, file))
+    rmdirSync(dir)
+  })
+  const player = "PrivatePilot",
+    logs = []
+  let claims = 0,
+    stops = 0,
+    corrupt = false,
+    release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const timer = setTimeout(release, 5000)
+  t.after(() => clearTimeout(timer))
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (action === "claim") {
+      const id = 2 + claims++
+      return Response.json({
+        id,
+        player,
+        probe: JSON.parse(options.body).probe,
+        expires: Date.now() + 120000,
+      })
+    }
+    if (action === "data") {
+      if (index === "3") await gate
+      return new Response(slice(Number(index)).buffer)
+    }
+    if (action === "submit")
+      return Response.json({
+        points: 10,
+        result: JSON.parse(options.body).result,
+      })
+    if (action === "evidence") {
+      assert.equal(index, "2")
+      return Response.json({
+        schema: "listener-evidence-1",
+        id: 2,
+        window: 3,
+        host: "HIP 35136",
+        telescope: "Green Bank Telescope",
+        band: band(2),
+        provenance: {
+          source,
+          sha256: sha,
+          data: "/api/data/2",
+          mjd: 57563.808587962965,
+          format: "little-endian float32, 273 rows by 256 channels",
+        },
+        measurement: corrupt ? {} : analyze(slice(2), 2),
+        submissions: [{ player }],
+      })
+    }
+    if (action === "stop") stops++
+    throw Error("Unexpected action")
+  })
+  const config = {
+    slots: 2,
+    limit: 5,
+    stopOnFlag: true,
+    continuous: true,
+    sessionFile: join(dir, "private.session"),
+    replayDir: dir,
+    signal: AbortSignal.timeout(10000),
+    log: (r) => {
+      logs.push(r)
+      release()
+    },
+  }
+  await assert.rejects(work({ ...config, verify: true }), /STOP_ON_FLAG/)
+  await assert.rejects(work({ ...config, stopOnFlag: "yes" }), /STOP_ON_FLAG/)
+  await assert.rejects(
+    work({ ...config, replayDir: join(dir, "missing") }),
+    /FLAG_REPLAY_DIR/,
+  )
+  assert.equal(await work(config), 2)
+  assert.equal(claims, 2)
+  assert.equal(logs[0].stoppedOnFlag, true)
+  assert.equal(logs[1].replayFile, undefined)
+  const packet = readFileSync(join(dir, logs[0].replayFile), "utf8")
+  assert.equal((await replayPacket(packet)).window, 3)
+  assert.doesNotMatch(packet, /PrivatePilot|listener=|submissions/)
+  corrupt = true
+  claims = 0
+  await assert.rejects(work({ ...config, slots: 1 }), /Window 3 was validated/)
+  assert.equal(stops, 0)
+  assert.equal(readdirSync(dir).length, 2)
+  assert.equal(readFileSync(join(dir, logs[0].replayFile), "utf8"), packet)
 })
 test("a free CPU probe refills before a slow sibling finishes and shares its window cap", async (t) => {
   const player = "Parallel"
