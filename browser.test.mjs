@@ -1932,6 +1932,76 @@ test(
       },
     )
     await t.test(
+      "Nearby matches expand only on request and restrict highlights and launches to the selected radius evidence",
+      async () => {
+        const p = await page(360, 780)
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") posts.push(new URL(r.url()).pathname)
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        const scope = p.getByLabel("Nearby targets")
+        const radius = p.getByLabel("Search radius")
+        const start = p.getByText("Auto scan", { exact: true })
+        const priority = p.locator(".markers .promising")
+        const targets = p.locator(".survey button.target")
+        assert.equal(await scope.inputValue(), "all")
+        await scope.selectOption("published")
+        assert.ok(await start.isDisabled())
+        await p.getByText(/Gliese 12 · 39.8 ly from Sol/).waitFor()
+        assert.equal(await radius.inputValue(), "10")
+        await p.getByText("Expand to 50 ly", { exact: true }).click()
+        assert.equal(await radius.inputValue(), "50")
+        assert.equal(await targets.count(), 3)
+        assert.match(await targets.first().textContent(), /Gliese 12/)
+        await p.waitForFunction(
+          () => document.querySelectorAll(".markers .promising").length === 3,
+        )
+        assert.deepEqual(
+          (
+            await priority.evaluateAll((nodes) =>
+              nodes.map((n) => n.getAttribute("aria-label")),
+            )
+          ).sort(),
+          ["Gliese 12", "LHS 1140", "TRAPPIST-1"],
+        )
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          null,
+        )
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await start.click()
+        await p.getByText(/1 of 3 matching systems screened/).waitFor()
+        assert.match(await targets.first().textContent(), /TRAPPIST-1/)
+        await radius.selectOption("10")
+        await scope.selectOption("matches")
+        await p.getByText(/Includes estimated radii/).waitFor()
+        assert.equal(await targets.count(), 1)
+        assert.match(
+          await targets.first().textContent(),
+          /Proxima Centauri.*Provisional/,
+        )
+        await start.click()
+        await p.getByText(/1 of 1 matching systems screened/).waitFor()
+        await p.getByText("Expand to 15 ly", { exact: true }).waitFor()
+        assert.equal(await radius.inputValue(), "10")
+        assert.deepEqual(
+          await p.evaluate(() =>
+            Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
+          ),
+          ["Gliese 12", "Proxima Cen"],
+        )
+        assert.ok(
+          await p
+            .locator(".survey")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        )
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "saved planet runs freeze the ranked list and skip radio bookmarks and earlier screens",
       async () => {
         const p = await page(390, 844)

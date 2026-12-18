@@ -37,6 +37,12 @@ type AutoMode =
   | "Priority"
   | "Watch"
 const radii = [5, 10, 15, 20, 30, 50, 80]
+const nearbyFilters = {
+  all: "All planet systems",
+  published: "Published matches",
+  matches: "All matches",
+}
+type NearbyFilter = keyof typeof nearbyFilters
 const centers = [...stars].sort((a, b) => name(a).localeCompare(name(b)))
 // Use the original Cartesian catalog positions in light-years, before
 // compression, projection or camera rotation.
@@ -712,12 +718,22 @@ export function useSurvey(
   )
   const [center, setCenter] = useState<Star | null>(null)
   const [radius, setRadius] = useState(10)
+  const [nearbyFilter, setNearbyFilter] = useState<NearbyFilter>("all")
+  const regionCandidates = useMemo(() => {
+    const pool = nearbyFilter === "all" ? ranked : matchingSystems
+    return pool
+      .filter(
+        (t) => !radio(t) && (nearbyFilter !== "published" || published.has(t)),
+      )
+      .map((target) => ({ target, distance: separation(target, center) }))
+      .sort((a, b) => a.distance - b.distance)
+  }, [center, nearbyFilter])
   const vicinity = useMemo(
     () =>
-      ranked
-        .filter((t) => !radio(t) && separation(t, center) <= radius)
-        .sort((a, b) => separation(a, center) - separation(b, center)),
-    [center, radius],
+      regionCandidates
+        .filter((row) => row.distance <= radius)
+        .map((row) => row.target),
+    [regionCandidates, radius],
   )
   const [campaign, setCampaign] = useState("")
   const range = scope(campaign || undefined)!
@@ -795,6 +811,14 @@ export function useSurvey(
     (t) => !records[t.hostname] && !queue.includes(t),
   )
   const screenedNearby = vicinity.filter((t) => records[t.hostname]).length
+  const nextOutside =
+    scanMode === "Nearby" && !auto && !queue.length && !nearby.length
+      ? regionCandidates.find(
+          (row) => row.distance > radius && !records[row.target.hostname],
+        )
+      : undefined
+  const widerRadius =
+    nextOutside && radii.find((r) => r >= nextOutside.distance)
   const tessTargets = ranked.filter(
     (s) => hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname],
   )
@@ -1564,6 +1588,10 @@ export function useSurvey(
     setCenter,
     radius,
     setRadius,
+    nearbyFilter,
+    setNearbyFilter,
+    nextOutside,
+    widerRadius,
     screenedNearby,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
@@ -2165,7 +2193,12 @@ export function Survey({
               disabled={!!a.queue.length}
               value={scanMode}
               onChange={(e) => {
-                if (scanMode === "Team" || e.target.value === "Team")
+                if (
+                  scanMode === "Team" ||
+                  e.target.value === "Team" ||
+                  scanMode === "Nearby" ||
+                  e.target.value === "Nearby"
+                )
                   setAutoAI(false)
                 scanType(e.target.value as AutoMode)
               }}
@@ -2328,6 +2361,7 @@ export function Survey({
                     const target =
                       centers.find((t) => t.hostname === e.target.value) ?? null
                     a.setCenter(target)
+                    setAutoAI(false)
                     choose(target)
                   }}
                 >
@@ -2346,7 +2380,10 @@ export function Survey({
                   style={{ flex: 1 }}
                   disabled={!!a.queue.length}
                   value={a.radius}
-                  onChange={(e) => a.setRadius(Number(e.target.value))}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setRadius(Number(e.target.value))
+                  }}
                 >
                   {radii.map((n) => (
                     <option value={n} key={n}>
@@ -2355,17 +2392,72 @@ export function Survey({
                   ))}
                 </select>
               </label>
+              <label>
+                Targets
+                <select
+                  aria-label="Nearby targets"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!!a.queue.length}
+                  value={a.nearbyFilter}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setNearbyFilter(e.target.value as NearbyFilter)
+                  }}
+                >
+                  {Object.entries(nearbyFilters).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {a.nearbyFilter !== "all" && (
+                <p>
+                  Up to 1.8 Earth radii and 0.25–1.75× Earth’s starlight.{" "}
+                  {a.nearbyFilter === "published"
+                    ? "Requires a published radius."
+                    : "Includes estimated radii."}{" "}
+                  The chance of life is unknown.
+                </p>
+              )}
               <p role="status">
                 {a.regionSize
                   ? a.screenedNearby +
                     " of " +
                     a.regionSize +
-                    " catalog systems screened. " +
+                    (a.nearbyFilter === "all"
+                      ? " catalog systems screened. "
+                      : " matching systems screened. ") +
                     (a.screenedNearby === a.regionSize
-                      ? "Expand the radius or choose another center."
+                      ? "Search complete for this selection."
                       : "Nearest first, including the center if eligible.")
-                  : "No planet targets in range. Expand the radius or choose another center."}
+                  : "No eligible planet systems in range."}
               </p>
+              {a.nextOutside && a.widerRadius ? (
+                <>
+                  <p>
+                    Next unscreened system · {name(a.nextOutside.target)} ·{" "}
+                    {a.nextOutside.distance.toFixed(1)} ly from{" "}
+                    {a.center ? name(a.center) : "Sol"}
+                  </p>
+                  <button
+                    onClick={() => {
+                      setAutoAI(false)
+                      a.setRadius(a.widerRadius!)
+                    }}
+                  >
+                    Expand to {a.widerRadius} ly
+                  </button>
+                </>
+              ) : (
+                !a.queue.length &&
+                !a.nearby.length && (
+                  <p>
+                    No more eligible systems within 80 ly. Change the center or
+                    target filter.
+                  </p>
+                )
+              )}
             </>
           )}
           {scanMode === "Matches" && (
@@ -2548,8 +2640,8 @@ export function Survey({
           )}
           {a.auto === "Nearby" && (
             <p>
-              Within {region} · {a.screenedNearby} of {a.regionSize} systems
-              screened.
+              {nearbyFilters[a.nearbyFilter]} within {region} ·{" "}
+              {a.screenedNearby} of {a.regionSize} systems screened.
             </p>
           )}
           {a.autoAIEnabled && (
