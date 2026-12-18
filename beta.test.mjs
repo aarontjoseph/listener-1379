@@ -349,6 +349,14 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   })
   assert.match(output, /sign-in route passed/)
   assert.match(output, /single-use callback checks passed/)
+  assert.match(
+    output,
+    /Offline simulation passed for signed sign-in, model selection, review usage and sign-out/,
+  )
+  assert.doesNotMatch(
+    output,
+    /offline-model|offline-only|oaiapp_|connectionId|Bearer|id_token/,
+  )
   assert.match(output, /Two CPU probes validated separate radio windows/)
   assert.match(
     execFileSync(
@@ -391,6 +399,25 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
       timeout: 10000,
     })
   assert.equal(run("--chek").status, 2)
+  // A damaged model catalog reader should fail the offline check at the
+  // correct stage, even if the initial callback and identity checks pass.
+  const bridge = join(root, "chatgpt.mjs")
+  const intact = readFileSync(bridge, "utf8")
+  writeFileSync(
+    bridge,
+    intact.replace(
+      "active.labels = modelChoices(models)",
+      "active.labels = {}",
+    ),
+  )
+  const catalogFailure = run("--check")
+  assert.equal(catalogFailure.status, 1)
+  assert.match(catalogFailure.stderr, /simulated model access/)
+  assert.doesNotMatch(
+    catalogFailure.stderr,
+    /offline-only|oaiapp_|Bearer|id_token|127\.0\.0\.1/,
+  )
+  writeFileSync(bridge, intact)
   // Simulate an incomplete extraction only in this test's temporary ZIP copy.
   const index = join(root, "dist", "index.html")
   writeFileSync(

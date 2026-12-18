@@ -111,6 +111,10 @@ try {
       assert.equal(result.headers.get("set-cookie"), null)
     }
     console.log("Local cancellation and single-use callback checks passed.")
+    await checkSignIn(origin)
+    console.log(
+      "Offline simulation passed for signed sign-in, model selection, review usage and sign-out.",
+    )
     console.log(
       "Local app and sign-in route passed. ChatGPT access has not been tested.",
     )
@@ -143,4 +147,136 @@ try {
           ". Check Node.js and extract the complete ZIP into a writable folder.",
   )
   process.exitCode = 1
+}
+
+// Exercise the installed handler in isolation. This simulation has no HTTP
+// listener, persistent state or path to a live issuer or model.
+async function checkSignIn(origin) {
+  stage = "loading the local sign-in verifier"
+  const { DatabaseSync } = await import("node:sqlite")
+  const { generateKeyPair, SignJWT } = await import("jose")
+  const { connection } = await import("./chatgpt.mjs")
+  const { privateKey, publicKey } = await generateKeyPair("RS256")
+  const db = new DatabaseSync(":memory:")
+  const host = new URL(origin)
+  const cookies = new Map()
+  const client = "oaiapp_offline"
+  let nonce,
+    authorized = false,
+    reviews = 0
+  async function provider(url, options) {
+    if (url === "https://auth.openai.com/api/accounts/oauth/token") {
+      assert.equal(options.body.get("client_id"), client)
+      const id_token = await new SignJWT({ nonce })
+        .setProtectedHeader({ alg: "RS256" })
+        .setIssuer("https://auth.openai.com")
+        .setSubject("offline-check")
+        .setAudience(client)
+        .setIssuedAt()
+        .setExpirationTime("2m")
+        .sign(privateKey)
+      return Response.json({
+        id_token,
+        access_token: "offline-only",
+        expires_in: 120,
+        scope: authorized ? "chatgpt.tokens.use.direct" : "openid",
+      })
+    }
+    assert.ok(authorized)
+    assert.equal(options.headers.Authorization, "Bearer offline-only")
+    if (url === "https://api.openai.com/v1/models")
+      return Response.json({
+        models: [
+          { slug: "hidden", visibility: "hide" },
+          { slug: "offline-model", visibility: "list" },
+        ],
+      })
+    assert.equal(url, "https://api.openai.com/v1/responses")
+    reviews++
+    return new Response(
+      'data: {"type":"response.output_text.delta","delta":"offline"}\n\n' +
+        'data: {"type":"response.completed","response":{"usage":{"total_tokens":42}}}\n\n',
+    )
+  }
+  try {
+    const chat = connection(db, provider, publicKey)
+    async function call(url, body = {}) {
+      let result
+      const req = {
+        url,
+        socket: {
+          localPort: Number(host.port),
+          localAddress: host.hostname,
+          remoteAddress: host.hostname,
+        },
+        headers: {
+          origin,
+          host: host.host,
+          cookie: [...cookies.values()].join("; "),
+        },
+      }
+      const res = {
+        once() {},
+        end() {},
+        writeHead(status, headers) {
+          assert.equal(status, 303)
+          result = headers.Location
+        },
+        setHeader(name, values) {
+          if (name !== "Set-Cookie") return
+          for (const value of [values].flat())
+            cookies.set(value.split("=")[0], value.split(";")[0])
+        },
+      }
+      await chat(req, res, url.split("?")[0], body, (value) => {
+        result = value
+      })
+      return result
+    }
+    async function signIn(wrongNonce = false) {
+      const { searchParams } = new URL((await call("/api/chat/start")).url)
+      nonce = wrongNonce ? "wrong-return" : searchParams.get("nonce")
+      assert.ok(nonce)
+      const query = new URLSearchParams({
+        state: searchParams.get("state"),
+        code: "offline",
+        client_id: client,
+      })
+      return call("/auth/callback?" + query)
+    }
+    stage = "checking rejection of a mismatched signed return offline"
+    assert.equal(await signIn(true), "/?discovery=invalid")
+    assert.deepEqual(await call("/api/chat/status"), { connected: false })
+    stage = "checking refusal of missing plan permission offline"
+    assert.equal(await signIn(), "/?discovery=permission")
+    assert.deepEqual(await call("/api/chat/status"), { connected: false })
+    stage = "verifying a simulated signed ChatGPT return"
+    authorized = true
+    assert.equal(await signIn(), "/?discovery=connected")
+    stage = "checking simulated model access and session isolation"
+    const status = await call("/api/chat/status")
+    assert.deepEqual(status.models, ["offline-model"])
+    assert.ok(status.connectionId)
+    const sample = { input: "offline", model: status.models[0] }
+    assert.equal((await call("/api/chat/review", sample)).notSent, true)
+    assert.equal(reviews, 0)
+    stage = "checking simulated review output and token reporting"
+    assert.deepEqual(
+      await call("/api/chat/review", {
+        ...sample,
+        connectionId: status.connectionId,
+      }),
+      { ai: "offline", tokens: 42 },
+    )
+    assert.equal(reviews, 1)
+    stage = "clearing the simulated local registration"
+    await call("/api/chat/forget")
+    assert.deepEqual(await call("/api/chat/status"), { connected: false })
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,
+      0,
+    )
+  } finally {
+    db.close()
+  }
 }
