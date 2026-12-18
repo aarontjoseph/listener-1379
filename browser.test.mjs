@@ -685,6 +685,99 @@ test(
       },
     )
     await t.test(
+      "filtered AI reviews spend only on published planet matches and validated radio flags",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let claims = 0
+        const runs = []
+        const player = "FilterPilot"
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) =>
+          r.fulfill({
+            json: {
+              id: claims++,
+              player,
+              probe: r.request().postDataJSON().probe,
+              expires: Date.now() + 60000,
+            },
+          }),
+        )
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 10,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("100000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const consent = p.getByLabel("Include enabled AI reviews")
+        const filter = p.getByLabel("AI review targets")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const start = p.getByText("Auto scan", { exact: true })
+        await consent.check()
+        assert.equal(await filter.inputValue(), "all")
+        await filter.selectOption("published")
+        await limit.selectOption("5")
+        await start.click()
+        await p.getByText(/Scan limit reached · 5 scanned/).waitFor()
+        await p
+          .getByText(
+            /3 AI reviews · 111 reported tokens · Published matches · 2 outside filter/,
+          )
+          .waitFor()
+        assert.equal(reviews.length, before + 3)
+        const systems = reviews
+          .slice(before)
+          .map((r) => JSON.parse(r.input.slice(r.input.indexOf("{"))).system)
+        assert.deepEqual(systems.sort(), [
+          "Gliese 12",
+          "LHS 1140",
+          "TRAPPIST-1",
+        ])
+        await consent.check()
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        assert.equal(await consent.isChecked(), false)
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await limit.selectOption("3")
+        await consent.check()
+        await filter.selectOption("flags")
+        await p.getByLabel("AI review limit").selectOption("1")
+        await start.click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        await p
+          .getByText(
+            /1 AI review of 1 · 37 reported tokens · Radio flags only · 2 outside filter/,
+          )
+          .waitFor()
+        assert.equal(runs.length, 3)
+        assert.equal(reviews.length, before + 4)
+        assert.match(reviews.at(-1).input, /persistent-1\/2"/)
+        assert.equal(
+          await p.evaluate(
+            () => JSON.parse(localStorage.getItem("ledger:ChatGPT")).used,
+          ),
+          148,
+        )
+        assert.equal(await consent.isChecked(), false)
+        await p.close()
+      },
+    )
+    await t.test(
       "overlapping tabs share one review and retain unrelated autonomous results",
       async () => {
         const p = await page(1440, 900, true)

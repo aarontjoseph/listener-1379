@@ -60,6 +60,18 @@ type ScanTask = {
 }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
+const reviewFilters = {
+  all: "All eligible results",
+  flags: "Radio flags only",
+  published: "Published matches",
+  matches: "All planet matches",
+}
+type ReviewFilter = keyof typeof reviewFilters
+function reviewOptions(mode: AutoMode): ReviewFilter[] {
+  if (mode === "Radio" || mode === "Priority") return ["all", "flags"]
+  if (usesRadio(mode) || mode === "TESS") return ["all"]
+  return ["all", "published", "matches"]
+}
 const usesRadio = (mode: AutoMode) =>
   mode === "Radio" ||
   mode === "Verify" ||
@@ -767,6 +779,8 @@ export function useSurvey(
   const autoConsent = useRef(false)
   const [reviewLimit, setReviewLimit] = useState(0)
   const autoReviews = useRef<{
+    filter: ReviewFilter
+    skipped: number
     limit: number
     completed: number
     tokens: number
@@ -1288,6 +1302,21 @@ export function useSurvey(
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)
       if (automatic) tally((n) => n + 1)
+      // Filter the measurement before it can enter the provider queue.
+      // A skipped result still counts toward numerical survey coverage.
+      const runStats = automatic && autoReviews.current
+      if (runStats && runStats.filter !== "all") {
+        const eligible =
+          runStats.filter === "flags"
+            ? !!radioMeasurement && radioMeasurement.result.hits > 0
+            : runStats.filter === "published"
+              ? published.has(s)
+              : matchingSystems.includes(s)
+        if (!eligible) {
+          runStats.skipped++
+          return
+        }
+      }
       if (
         approval &&
         approval === budget.current &&
@@ -1649,7 +1678,7 @@ export function useSurvey(
       dispatch()
     },
     dismissAlerts: () => setAlerts([]),
-    startAuto: (mode: AutoMode, includeAI: boolean) => {
+    startAuto: (mode: AutoMode, includeAI: boolean, filter: ReviewFilter) => {
       if (
         activeAuto.current ||
         waiting.current.length ||
@@ -1657,6 +1686,7 @@ export function useSurvey(
         (mode === "Watch" &&
           (!minutes || !network.ready || !!network.offline)) ||
         !reviewLimits.includes(reviewLimit) ||
+        !reviewOptions(mode).includes(filter) ||
         !Number.isSafeInteger(scanLimit) ||
         scanLimit < 0 ||
         scanLimit > 400
@@ -1679,7 +1709,14 @@ export function useSurvey(
       activeAuto.current = true
       autoConsent.current = includeAI && !!budget.current
       autoReviews.current = autoConsent.current
-        ? { limit: reviewLimit, completed: 0, tokens: 0, unmetered: false }
+        ? {
+            filter,
+            skipped: 0,
+            limit: reviewLimit,
+            completed: 0,
+            tokens: 0,
+            unmetered: false,
+          }
         : null
       automate(mode)
       choose(mode === "Nearby" ? center : null)
@@ -2091,12 +2128,21 @@ export function Survey({
   const { scanMode, scanType } = a
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all")
+  const options = reviewOptions(scanMode)
+  const selectedFilter = options.includes(reviewFilter) ? reviewFilter : "all"
   const stats = a.autoReviews
   const reviewSummary = stats && (
     <p role="status">
       {stats.completed} AI {stats.completed === 1 ? "review" : "reviews"}
       {stats.limit > 0 && " of " + stats.limit} ·{" "}
       {stats.tokens.toLocaleString()} reported tokens
+      {stats.filter !== "all" &&
+        " · " +
+          reviewFilters[stats.filter] +
+          " · " +
+          stats.skipped +
+          " outside filter"}
       {stats.unmetered && " · Last review unmetered, reserve retained"}
       {a.auto && !a.autoAIEnabled && " · Continuing scans without AI"}
     </p>
@@ -2220,13 +2266,7 @@ export function Survey({
               disabled={!!a.queue.length}
               value={scanMode}
               onChange={(e) => {
-                if (
-                  scanMode === "Team" ||
-                  e.target.value === "Team" ||
-                  scanMode === "Nearby" ||
-                  e.target.value === "Nearby"
-                )
-                  setAutoAI(false)
+                setAutoAI(false)
                 scanType(e.target.value as AutoMode)
               }}
             >
@@ -2255,7 +2295,7 @@ export function Survey({
                 (usesRadio(scanMode) && (!a.ready || !!a.offline))
               }
               onClick={() => {
-                a.startAuto(scanMode, includeAI)
+                a.startAuto(scanMode, includeAI, selectedFilter)
                 setAutoAI(false)
                 document.querySelector(".survey")?.scrollTo(0, 0)
               }}
@@ -2493,7 +2533,10 @@ export function Survey({
                 type="checkbox"
                 disabled={!!a.queue.length}
                 checked={a.includeEstimates}
-                onChange={(e) => a.setIncludeEstimates(e.target.checked)}
+                onChange={(e) => {
+                  setAutoAI(false)
+                  a.setIncludeEstimates(e.target.checked)
+                }}
               />
               Include estimated radii
             </label>
@@ -2506,7 +2549,10 @@ export function Survey({
                 style={{ flex: 1 }}
                 disabled={!!a.queue.length}
                 value={a.campaign}
-                onChange={(e) => a.setCampaign(e.target.value)}
+                onChange={(e) => {
+                  setAutoAI(false)
+                  a.setCampaign(e.target.value)
+                }}
               >
                 <option value="">All radio data</option>
                 {campaigns.map((c) => (
@@ -2582,6 +2628,36 @@ export function Survey({
           )}
           {a.credits > 0 && includeAI && (
             <>
+              {options.length > 1 && (
+                <label>
+                  Review
+                  <select
+                    aria-label="AI review targets"
+                    style={{ flex: 1, minWidth: 0 }}
+                    value={selectedFilter}
+                    onChange={(e) =>
+                      setReviewFilter(e.target.value as ReviewFilter)
+                    }
+                  >
+                    {options.map((key) => (
+                      <option key={key} value={key}>
+                        {reviewFilters[key]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {selectedFilter !== "all" && (
+                <p>
+                  {selectedFilter === "flags"
+                    ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
+                    : "Only systems matching the size and starlight screen go to the model. " +
+                      (selectedFilter === "published"
+                        ? "Requires a published radius."
+                        : "Includes estimated radii.")}{" "}
+                  Other results stay out of the AI queue and use no tokens.
+                </p>
+              )}
               <label>
                 AI review limit
                 <select
