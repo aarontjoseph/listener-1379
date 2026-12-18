@@ -762,6 +762,9 @@ export function useSurvey(
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
   const [stopOnFlag, setStopOnFlag] = useState(false)
+  const [stopOnPublished, setStopOnPublished] = useState(false)
+  const runMatches = useRef(new Set<Star>())
+  const publishedStop = useRef(false)
   // A sibling can finish and request a refill before React renders a receipt.
   const flaggedWindow = useRef<number | null>(null)
   const [runMinutes, setRunMinutes] = useState(0)
@@ -1302,7 +1305,19 @@ export function useSurvey(
       if (remaining > 0)
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)
-      if (automatic) tally((n) => n + 1)
+      if (automatic) {
+        if (matchingSystems.includes(s)) {
+          runMatches.current.add(s)
+          if (
+            activeAuto.current &&
+            stopOnPublished &&
+            automatic !== "TESS" &&
+            published.has(s)
+          )
+            publishedStop.current = true
+        }
+        tally((n) => n + 1)
+      }
       // Filter the measurement before it can enter the provider queue.
       // A skipped result still counts toward numerical survey coverage.
       const runStats = automatic && autoReviews.current
@@ -1502,6 +1517,11 @@ export function useSurvey(
     // Sibling probes can both finish between a render and its effect.
     // Wait for the latest reports before refilling from the target list.
     if (records !== current.current) return
+    if (publishedStop.current) {
+      if (!waiting.current.some((t) => t.automatic))
+        stopAuto("Stopped on a published radius match")
+      return
+    }
     if (flaggedWindow.current !== null) {
       if (!waiting.current.some((t) => t.automatic))
         stopAuto("Stopped on a new radio flag")
@@ -1649,6 +1669,10 @@ export function useSurvey(
     scanLimit,
     setScanLimit,
     stopOnFlag,
+    stopOnPublished,
+    setStopOnPublished,
+    runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
+    publishedStop: publishedStop.current,
     setStopOnFlag,
     flaggedWindow: flaggedWindow.current,
     reviewLimit,
@@ -1703,6 +1727,8 @@ export function useSurvey(
         return
       remainingScans.current = scanLimit || Infinity
       flaggedWindow.current = null
+      runMatches.current.clear()
+      publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
       watchPilot.current = network.network.player
       const duration = minutes ? minutes * 60000 : Infinity
@@ -2576,6 +2602,17 @@ export function Survey({
               </select>
             </label>
           )}
+          {!usesRadio(scanMode) && scanMode !== "TESS" && (
+            <label title="Already assigned probes finish their scans.">
+              <input
+                type="checkbox"
+                checked={a.stopOnPublished}
+                disabled={!!a.queue.length}
+                onChange={(e) => a.setStopOnPublished(e.target.checked)}
+              />
+              Stop on first match with a published radius
+            </label>
+          )}
           {(scanMode === "Radio" || scanMode === "Priority") && (
             <label>
               <input
@@ -2780,6 +2817,41 @@ export function Survey({
                 ? "Watching for eligible flags · checks about every 18 seconds while visible."
                 : "Finding targets…")}
           </p>
+        </div>
+      )}
+      {!mode && a.runMatches.length > 0 && (
+        <div className="autoScan">
+          <strong>
+            This run · {a.runMatches.length} matching{" "}
+            {a.runMatches.length === 1 ? "system" : "systems"}
+          </strong>
+          <p>
+            {a.publishedStop && a.auto && "Finishing assigned probes. "}
+            Size and starlight screen only. Published radii rank first.
+          </p>
+          <select
+            style={{ width: "100%", margin: "6px 0" }}
+            aria-label="Inspect a match from this run"
+            value={s && a.runMatches.includes(s) ? s.hostname : ""}
+            onChange={(e) =>
+              choose(
+                a.runMatches.find((t) => t.hostname === e.target.value) ?? null,
+              )
+            }
+          >
+            <option value="">Inspect a system</option>
+            {a.runMatches.map((t) => (
+              <option key={t.hostname} value={t.hostname}>
+                {t.hostname} ·{" "}
+                {published.has(t) ? "Published" : "Estimated only"}
+              </option>
+            ))}
+          </select>
+          {!a.auto && !a.queue.length && (
+            <button onClick={() => downloadMatches(a.runMatches)}>
+              Download this run’s matches
+            </button>
+          )}
         </div>
       )}
       {!a.auto && a.queue.length > 0 && (

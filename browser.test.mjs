@@ -2369,6 +2369,74 @@ test(
       },
     )
     await t.test(
+      "published match stop drains assigned probes and isolates the next run's shortlist",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "2")
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Matches")
+        const stop = p.getByLabel("Stop on first match with a published radius")
+        assert.equal(await stop.isChecked(), false)
+        await stop.check()
+        await p.getByLabel("Include estimated radii").check()
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p
+          .getByText(/Stopped on a published radius match · 2 scanned/)
+          .waitFor()
+        const inspect = p.getByLabel("Inspect a match from this run")
+        const systems = () =>
+          inspect
+            .locator("option")
+            .evaluateAll((rows) => rows.map((r) => r.value).filter(Boolean))
+        const first = await systems()
+        assert.equal(first.length, 2)
+        await inspect.selectOption(first[0])
+        await p.locator(".reading h2").waitFor()
+        const save = p.waitForEvent("download")
+        await p.getByText("Download this run’s matches").click()
+        const report = JSON.parse(
+          readFileSync(await (await save).path(), "utf8"),
+        )
+        assert.deepEqual(
+          new Set(report.matches.map((m) => m.host)),
+          new Set(first),
+        )
+        await stop.uncheck()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await start.click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        const second = await systems()
+        assert.equal(second.length, 3)
+        assert.ok(second.every((host) => !first.includes(host)))
+        assert.match(
+          await inspect.locator("option").nth(1).textContent(),
+          /Published/,
+        )
+        assert.match(
+          await inspect.locator("option").nth(2).textContent(),
+          /Estimated only/,
+        )
+        assert.equal(
+          await p.evaluate(
+            () =>
+              Object.keys(JSON.parse(localStorage.getItem("survey1"))).length,
+          ),
+          5,
+        )
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "autonomous catalog matches separate published and estimated radii and export only public measurements",
       async () => {
         const p = await page(390, 844)
