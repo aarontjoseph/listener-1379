@@ -16,9 +16,11 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
+import { planetPlan, parsePlan, assignment, planLimit } from "./planet-plan"
 type AutoMode =
   | "Planets"
   | "Saved"
+  | "Team"
   | "Nearby"
   | "Matches"
   | "TESS"
@@ -111,6 +113,20 @@ const matchingSystems = ranked.filter(
   (s) => !radio(s) && profile(s).matches > 0,
 )
 const published = new Set(matchingSystems.filter((s) => profile(s).tier === 3))
+const planetCatalog = ranked.filter((t) => !radio(t)).map((t) => t.hostname)
+function downloadPlan(saved: Star[]) {
+  const plan = planetPlan(
+    planetCatalog,
+    saved.map((t) => t.hostname),
+  )
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" }),
+  )
+  link.download = "listener-planet-plan.json"
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 
 // Build the export from public catalog fields. Never serialize the pilot log.
 function downloadMatches(systems: Star[]) {
@@ -502,6 +518,39 @@ export function useSurvey(
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
+  const [plan, setPlan] = useState<string[]>([])
+  const [planStatus, reportPlan] = useState("")
+  const [size, setSize] = useState(1)
+  const [part, setPart] = useState(1)
+  const reading = useRef(0)
+  async function loadPlan(file?: File) {
+    const attempt = ++reading.current
+    setPlan([])
+    setSize(1)
+    setPart(1)
+    reportPlan(file ? "Checking survey plan…" : "")
+    if (!file) return
+    try {
+      if (file.size > planLimit) throw Error()
+      const hosts = parsePlan(await file.text(), planetCatalog)
+      if (attempt !== reading.current) return
+      setPlan(hosts)
+      reportPlan("")
+    } catch {
+      if (attempt === reading.current)
+        reportPlan(
+          "Invalid planet plan. Use an unchanged export from this release, up to 64 KiB.",
+        )
+    }
+  }
+  const teamPool = useMemo(() => {
+    if (!plan.length) return []
+    const assigned = new Set(assignment(plan, size, part))
+    return ranked.filter((t) => assigned.has(t.hostname))
+  }, [plan, size, part])
+  const teamTargets = teamPool.filter(
+    (t) => !records[t.hostname] && !queue.includes(t),
+  )
   const savedRun = useRef<Star[]>([])
   const savedPlanets = useMemo(() => {
     const names = new Set(bookmarks)
@@ -1243,6 +1292,7 @@ export function useSurvey(
     if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
     if (auto === "Nearby") fill(nearby)
     if (auto === "Saved") fill(savedTargets)
+    if (auto === "Team") fill(teamTargets)
     if (!next.length) {
       // Watch uses the existing network poll. An empty queue must not
       // register a guest, send a claim or schedule its own retry timer.
@@ -1275,15 +1325,17 @@ export function useSurvey(
       ]),
     ]
     const highlighted =
-      scanMode === "Saved"
-        ? savedTargets.slice(0, 5)
-        : scanMode === "Nearby"
-          ? nearby.slice(0, 5)
-          : scanMode === "Matches"
-            ? matchTargets.slice(0, 5)
-            : scanMode === "TESS"
-              ? tessTargets.filter((s) => !queue.includes(s))
-              : [initial, ...suggestions.slice(0, 5)]
+      scanMode === "Team"
+        ? teamTargets.slice(0, 5)
+        : scanMode === "Saved"
+          ? savedTargets.slice(0, 5)
+          : scanMode === "Nearby"
+            ? nearby.slice(0, 5)
+            : scanMode === "Matches"
+              ? matchTargets.slice(0, 5)
+              : scanMode === "TESS"
+                ? tessTargets.filter((s) => !queue.includes(s))
+                : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
   }, [
     records,
@@ -1293,10 +1345,24 @@ export function useSurvey(
     includeEstimates,
     vicinity,
     savedPool,
+    teamPool,
   ])
   return {
     records,
     savedTargets,
+    savedPlanets,
+    teamTargets,
+    teamPool,
+    plan,
+    planStatus,
+    loadPlan,
+    size,
+    part,
+    setPart,
+    resizeTeam: (n: number) => {
+      setPart(1)
+      setSize(n)
+    },
     savedTotal: savedPool.length,
     nearby,
     center,
@@ -1763,15 +1829,17 @@ export function Survey({
           .reverse()
           .map((key) => stars.find((t) => t.hostname === key)!)
           .filter(Boolean)
-      : (scanMode === "Saved"
-          ? a.savedTargets
-          : scanMode === "Nearby"
-            ? a.nearby
-            : scanMode === "Matches"
-              ? a.matchTargets
-              : scanMode === "TESS"
-                ? a.tessTargets.filter((t) => !a.queue.includes(t))
-                : a.suggestions
+      : (scanMode === "Team"
+          ? a.teamTargets
+          : scanMode === "Saved"
+            ? a.savedTargets
+            : scanMode === "Nearby"
+              ? a.nearby
+              : scanMode === "Matches"
+                ? a.matchTargets
+                : scanMode === "TESS"
+                  ? a.tessTargets.filter((t) => !a.queue.includes(t))
+                  : a.suggestions
         ).slice(0, 3)
   return (
     <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
@@ -1822,9 +1890,14 @@ export function Survey({
               aria-label="Autonomous scan targets"
               disabled={!!a.queue.length}
               value={scanMode}
-              onChange={(e) => scanType(e.target.value as AutoMode)}
+              onChange={(e) => {
+                if (scanMode === "Team" || e.target.value === "Team")
+                  setAutoAI(false)
+                scanType(e.target.value as AutoMode)
+              }}
             >
               <option>Planets</option>
+              <option value="Team">Team survey</option>
               <option value="Saved">
                 Saved planets · {a.savedTargets.length}
               </option>
@@ -1842,6 +1915,7 @@ export function Survey({
                 (scanMode === "Verify" && !a.checks) ||
                 (scanMode === "Nearby" && !a.nearby.length) ||
                 (scanMode === "Saved" && !a.savedTargets.length) ||
+                (scanMode === "Team" && !a.teamTargets.length) ||
                 (scanMode === "TESS" && !a.tessRemaining) ||
                 (scanMode === "Matches" && !a.matchTargets.length) ||
                 (usesRadio(scanMode) && (!a.ready || !!a.offline))
@@ -1865,6 +1939,99 @@ export function Survey({
               <button onClick={() => show("Star catalog")}>
                 Choose saved targets
               </button>
+              {!!a.savedPlanets.length && (
+                <>
+                  <button onClick={() => downloadPlan(a.savedPlanets)}>
+                    Download planet plan
+                  </button>
+                  <p>
+                    Includes all {a.savedPlanets.length} bookmarked planet
+                    systems, even completed ones. Only system names and format
+                    version are exported. Open in Team survey.
+                  </p>
+                </>
+              )}
+            </>
+          )}
+          {scanMode === "Team" && (
+            <>
+              <p>
+                Open a plan from Saved planets. Give each pilot the same file
+                and team size, then choose distinct parts. The file stays in
+                this tab.
+              </p>
+              <input
+                aria-label="Planet survey plan"
+                type="file"
+                accept=".json"
+                style={{ maxWidth: "100%" }}
+                disabled={!!a.queue.length}
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ""
+                  if (file) {
+                    setAutoAI(false)
+                    void a.loadPlan(file)
+                  }
+                }}
+              />
+              {a.planStatus && <p role="status">{a.planStatus}</p>}
+              {!!a.plan.length && (
+                <>
+                  <label>
+                    Team size
+                    <select
+                      value={a.size}
+                      disabled={!!a.queue.length}
+                      onChange={(e) => {
+                        setAutoAI(false)
+                        a.resizeTeam(Number(e.target.value))
+                      }}
+                    >
+                      {a.plan.map((host, i) => (
+                        <option key={host} value={i + 1}>
+                          {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    My part
+                    <select
+                      value={a.part}
+                      disabled={!!a.queue.length}
+                      onChange={(e) => {
+                        setAutoAI(false)
+                        a.setPart(Number(e.target.value))
+                      }}
+                    >
+                      {Array.from({ length: a.size }, (_, i) => (
+                        <option key={i} value={i + 1}>
+                          {i + 1}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <details>
+                    <summary>
+                      {a.teamTargets.length} left in part {a.part} of {a.size} ·{" "}
+                      {a.plan.length} total systems
+                    </summary>
+                    {a.teamPool.map((t) => (
+                      <p key={t.hostname}>
+                        {name(t)} ·{" "}
+                        {a.records[t.hostname] ? "Screened" : priority(t)}
+                      </p>
+                    ))}
+                  </details>
+                  <button
+                    disabled={!!a.queue.length}
+                    onClick={() => void a.loadPlan()}
+                  >
+                    Close plan
+                  </button>
+                </>
+              )}
             </>
           )}
           {scanMode === "Nearby" && (
@@ -2030,25 +2197,27 @@ export function Survey({
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "Saved"
-              ? "Screens your saved planet systems in priority order. Skips radio targets and completed screens. Bookmark edits apply to the next run."
-              : scanMode === "Watch"
-                ? "Checks other pilots’ flagged radio windows as they become available. Keep this tab visible. No first passes."
-                : scanMode === "Nearby"
-                  ? "Screens planets within " +
-                    region +
-                    ". Probes launch from Sol."
-                  : scanMode === "Matches"
-                    ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
-                    : scanMode === "TESS"
-                      ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
-                      : scanMode === "Planets"
-                        ? "Screens unvisited catalog targets in priority order."
-                        : scanMode === "Verify"
-                          ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                          : scanMode === "Priority"
-                            ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                            : "Claims unsearched radio windows."}{" "}
+            {scanMode === "Team"
+              ? "Only your assigned systems are screened. Results stay in Log. No shared claims or points."
+              : scanMode === "Saved"
+                ? "Screens your saved planet systems in priority order. Skips radio targets and completed screens. Bookmark edits apply to the next run."
+                : scanMode === "Watch"
+                  ? "Checks other pilots’ flagged radio windows as they become available. Keep this tab visible. No first passes."
+                  : scanMode === "Nearby"
+                    ? "Screens planets within " +
+                      region +
+                      ". Probes launch from Sol."
+                    : scanMode === "Matches"
+                      ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+                      : scanMode === "TESS"
+                        ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                        : scanMode === "Planets"
+                          ? "Screens unvisited catalog targets in priority order."
+                          : scanMode === "Verify"
+                            ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                            : scanMode === "Priority"
+                              ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                              : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -2075,6 +2244,11 @@ export function Survey({
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
           {reviewSummary}
+          {a.auto === "Team" && (
+            <p>
+              Part {a.part} of {a.size} · {a.teamPool.length} systems assigned
+            </p>
+          )}
           {a.auto === "Saved" && (
             <p>
               Saved planet systems only. Bookmark edits apply to the next run.

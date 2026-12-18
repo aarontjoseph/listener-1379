@@ -1610,6 +1610,80 @@ test(
       },
     )
     await t.test(
+      "team surveys distribute a private bookmark selection without importing reviews or enabling AI",
+      async () => {
+        const p = await page(390, 844)
+        const q = await page(1440, 900)
+        const writes = []
+        for (const tab of [p, q])
+          tab.on("request", (r) => {
+            if (r.method() !== "GET") writes.push(r.url())
+          })
+        await p.addInitScript(() => {
+          localStorage.setItem(
+            "saved",
+            JSON.stringify([
+              "HIP 35136",
+              "55 Cnc",
+              "TRAPPIST-1",
+              "Gliese 12",
+              "private",
+            ]),
+          )
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({ "55 Cnc": { ai: "PRIVATE" } }),
+          )
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Saved")
+        const download = p.waitForEvent("download")
+        await p.getByText("Download planet plan", { exact: true }).click()
+        const path = await (await download).path()
+        const packet = JSON.parse(readFileSync(path, "utf8"))
+        assert.deepEqual(Object.keys(packet), ["schema", "hosts"])
+        assert.deepEqual([...packet.hosts].sort(), [
+          "55 Cnc",
+          "Gliese 12",
+          "TRAPPIST-1",
+        ])
+        assert.equal(packet.hosts[2], "55 Cnc")
+        await q.goto(origin)
+        for (const [index, tab] of [p, q].entries()) {
+          await tab.getByLabel("Autonomous scan targets").selectOption("Team")
+          const start = tab.getByText("Auto scan", { exact: true })
+          assert.ok(await start.isDisabled())
+          await tab.getByLabel("Planet survey plan").setInputFiles(path)
+          await tab.getByLabel("Team size").selectOption("2")
+          await tab.getByLabel("My part").selectOption(String(index + 1))
+          await tab.getByText(/1 left in part .* of 2/).waitFor()
+          await start.click()
+          await tab.getByText(/No available targets left · 1 scanned/).waitFor()
+          assert.ok(await start.isDisabled())
+          const records = await tab.evaluate(() =>
+            JSON.parse(localStorage.getItem("survey1")),
+          )
+          assert.ok(records[packet.hosts[index]])
+          assert.equal(records[packet.hosts[1 - index]], undefined)
+        }
+        assert.equal(
+          await q.evaluate(() => localStorage.getItem("saved")),
+          null,
+        )
+        await q.getByLabel("Planet survey plan").setInputFiles({
+          name: "altered.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({ ...packet, ai: true })),
+        })
+        await q.getByText(/Invalid planet plan/).waitFor()
+        assert.equal(await q.getByLabel("Team size").count(), 0)
+        assert.ok(await q.getByText("Auto scan", { exact: true }).isDisabled())
+        assert.deepEqual(writes, [])
+        await q.close()
+        await p.close()
+      },
+    )
+    await t.test(
       "autonomous catalog matches separate published and estimated radii and export only public measurements",
       async () => {
         const p = await page(390, 844)

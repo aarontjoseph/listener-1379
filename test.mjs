@@ -2394,6 +2394,51 @@ test("drift diagnostic handles clean, ambiguous and missing repeat tracks", () =
   scans[4].hits = []
   assert.equal(first().residuals, null)
 })
+test("planet plans restrict input to ranked catalog hosts and allocate each once", async () => {
+  const { planetPlan, parsePlan, assignment, planLimit } =
+    await import("./planet-plan.ts")
+  const catalog = ["a", "b", "c", "d", "e", "f", "g"]
+  const packet = planetPlan(catalog, ["d", "e", "private", "a", "a"])
+  assert.deepEqual(packet.hosts, ["a", "d", "e"])
+  assert.deepEqual(parsePlan(JSON.stringify(packet), catalog), packet.hosts)
+  for (const candidate of [
+    null,
+    { ...packet, notes: "private" },
+    { ...packet, schema: "future" },
+    ...[
+      [],
+      ["a", "a"],
+      ["b", "a"],
+      ["unknown"],
+      ["https://example.invalid"],
+      [1],
+      null,
+    ].map((hosts) => ({ ...packet, hosts })),
+  ])
+    assert.throws(() => parsePlan(JSON.stringify(candidate), catalog))
+  assert.throws(() =>
+    parsePlan(" ".repeat(planLimit) + JSON.stringify(packet), catalog),
+  )
+  for (let size = 1; size <= catalog.length; size++) {
+    const groups = Array.from({ length: size }, (_, i) =>
+      assignment(catalog, size, i + 1),
+    )
+    assert.deepEqual(groups.flat().sort(), catalog)
+    assert.ok(
+      groups.every(
+        (group) => group.length >= Math.floor(catalog.length / size),
+      ),
+    )
+  }
+  for (const [size, part] of [
+    [0, 1],
+    [1, 0],
+    [1, 2],
+    [8, 1],
+    [2, 1.5],
+  ])
+    assert.throws(() => assignment(catalog, size, part))
+})
 test("dotted paths appear only for the active target", async (t) => {
   const { drawNetwork, paths, arcPose, launch } = await import("./routes.ts")
   assert.equal(arcPose(200, 80, 0).x, 0)
