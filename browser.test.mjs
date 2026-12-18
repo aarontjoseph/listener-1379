@@ -1182,6 +1182,88 @@ test(
       },
     )
     await t.test(
+      "mobile flag alerts inspect and repeat only the chosen window",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const runs = []
+        const posts = []
+        const player = "Visitor"
+        await p.route(origin + "/api/state", (route) =>
+          route.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (route) => {
+          const body = route.request().postDataJSON()
+          posts.push(["claim", body.id])
+          if (body.id === 276)
+            return route.fulfill({
+              status: 422,
+              json: { error: "No slots left" },
+            })
+          return route.fulfill({
+            json: { ...body, player, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (route) => {
+          const body = route.request().postDataJSON()
+          posts.push(["submit", body.id])
+          const row = { ...body, player, points: 25, at: Date.now() }
+          runs.push(row)
+          return route.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByText("Auto scan", { exact: true }).click({ trial: true })
+        for (const id of [262, 276]) {
+          const scans = await (
+            await fetch(origin + "/api/cadence/" + id)
+          ).json()
+          runs.push({
+            id,
+            player: "Observer",
+            at: Date.now(),
+            points: 10,
+            probe: "Scout",
+            result: compare(scans, id),
+          })
+        }
+        const refresh = () =>
+          p.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          )
+        await refresh()
+        const button = (name) => p.getByRole("button", { name, exact: true })
+        await button("Inspect #263").click()
+        await p.getByText("Control matches · 2 of 2 hits").waitFor()
+        await p.locator('button[title="Close mission"]').click()
+        assert.deepEqual(posts, [])
+        await button("Next flag").click()
+        await button("Repeat #277").click()
+        await p.getByText(/No slots left/).waitFor()
+        assert.deepEqual(posts, [["claim", 276]])
+        await button("Next flag").click()
+        await button("Repeat #263").click()
+        await button("Repeat #263").waitFor({ state: "detached" })
+        await p
+          .getByText(/\+25 pts/)
+          .first()
+          .waitFor()
+        assert.deepEqual(posts, [
+          ["claim", 276],
+          ["claim", 262],
+          ["submit", 262],
+        ])
+        assert.deepEqual(runs[2].result, runs[0].result)
+        assert.equal(reviews.length, before)
+        await button("Dismiss alerts").click()
+        await refresh()
+        await button("Repeat #277").waitFor({ state: "detached" })
+        await p.close()
+      },
+    )
+    await t.test(
       "Watch waits without claims, repeats a new flag once and respects campaign, stop and expiry",
       async () => {
         const p = await page(390, 844)

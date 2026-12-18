@@ -46,7 +46,12 @@ function separation(target: Star, center: Star | null) {
   return Math.hypot(x - cx, y - cy, z - cz)
 }
 type SavedMode = "radio" | "published" | "estimated" | "tess"
-type ScanTask = { target: Star; automatic?: AutoMode; verify: boolean }
+type ScanTask = {
+  target: Star
+  automatic?: AutoMode
+  verify: boolean
+  alertId?: number
+}
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const usesRadio = (mode: AutoMode) =>
@@ -1096,7 +1101,7 @@ export function useSurvey(
   }
   async function run(task: ScanTask) {
     const { target: s, automatic, verify } = task
-    const approval = budget.current
+    const approval = task.alertId === undefined ? budget.current : null
     const ship: Ship =
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
       factory
@@ -1129,11 +1134,18 @@ export function useSurvey(
             return
           }
         }
-        const reservation = await claimWindow(api, player, vessel, {
-          host: s.hostname,
-          campaign: automatic && campaign ? campaign : undefined,
-          ...(automatic || verify ? { next: true, verify } : {}),
-        })
+        const reservation = await claimWindow(
+          api,
+          player,
+          vessel,
+          task.alertId !== undefined
+            ? { id: task.alertId }
+            : {
+                host: s.hostname,
+                campaign: automatic && campaign ? campaign : undefined,
+                ...(automatic || verify ? { next: true, verify } : {}),
+              },
+        )
         if (!reservation) {
           if (automatic) remainingScans.current++
           if (!(await network.refresh()))
@@ -1276,6 +1288,7 @@ export function useSurvey(
         await reviewChain.current
       }
     } catch (e) {
+      if (task.alertId !== undefined) await network.refresh()
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     } finally {
@@ -1540,6 +1553,26 @@ export function useSurvey(
     campaign,
     setCampaign,
     alerts,
+    nextAlert: () =>
+      setAlerts((old) => (old.length > 1 ? [...old.slice(1), old[0]] : old)),
+    repeatAlert: (id: number) => {
+      if (
+        !network.ready ||
+        network.offline ||
+        activeAuto.current ||
+        waiting.current.length ||
+        reviewing ||
+        !alerts.includes(id) ||
+        !verificationIds.includes(id)
+      )
+        return
+      const target = stars.find((t) => t.hostname === hostFor(id))
+      if (!target) return
+      warn("")
+      choose(target)
+      waiting.current.push({ target, verify: true, alertId: id })
+      dispatch()
+    },
     dismissAlerts: () => setAlerts([]),
     startAuto: (mode: AutoMode, includeAI: boolean) => {
       if (
@@ -2002,8 +2035,26 @@ export function Survey({
             {hostFor(a.alerts[0])} · {a.alerts.length} new flagged{" "}
             {a.alerts.length === 1 ? "window" : "windows"} available for repeat
             analysis. Interference is possible.
+            {!a.auto && " Repeat checks this window’s archived data without AI."}
+            {!localOnly && " Results are public."}
           </p>
           <div className="bar">
+            <button onClick={() => show("Inspect/" + a.alerts[0])}>
+              Inspect #{a.alerts[0] + 1}
+            </button>
+            {!a.auto && (
+              <button
+                disabled={
+                  !a.ready || !!a.offline || !!a.queue.length || a.reviewing
+                }
+                onClick={() => a.repeatAlert(a.alerts[0])}
+              >
+                Repeat #{a.alerts[0] + 1}
+              </button>
+            )}
+            {a.alerts.length > 1 && (
+              <button onClick={a.nextAlert}>Next flag</button>
+            )}
             {!a.auto && (
               <button
                 onClick={() => {
@@ -2014,10 +2065,10 @@ export function Survey({
                   a.dismissAlerts()
                 }}
               >
-                Select Verify
+                Select Verify for all campaigns
               </button>
             )}
-            <button onClick={a.dismissAlerts}>Dismiss</button>
+            <button onClick={a.dismissAlerts}>Dismiss alerts</button>
           </div>
         </div>
       )}
