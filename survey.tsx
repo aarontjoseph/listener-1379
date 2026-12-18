@@ -16,7 +16,15 @@ import { api, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
-import { planetPlan, parsePlan, assignment, planLimit } from "./planet-plan"
+import {
+  planetPlan,
+  parsePlan,
+  assignment,
+  planLimit,
+  partReport,
+  combineReports,
+  reportLimit,
+} from "./planet-plan"
 type AutoMode =
   | "Planets"
   | "Saved"
@@ -114,18 +122,23 @@ const matchingSystems = ranked.filter(
 )
 const published = new Set(matchingSystems.filter((s) => profile(s).tier === 3))
 const planetCatalog = ranked.filter((t) => !radio(t)).map((t) => t.hostname)
-function downloadPlan(saved: Star[]) {
-  const plan = planetPlan(
-    planetCatalog,
-    saved.map((t) => t.hostname),
-  )
+function downloadJSON(data: unknown, filename: string) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
   )
-  link.download = "listener-planet-plan.json"
+  link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+function downloadPlan(saved: Star[]) {
+  downloadJSON(
+    planetPlan(
+      planetCatalog,
+      saved.map((t) => t.hostname),
+    ),
+    "listener-planet-plan.json",
+  )
 }
 
 // Build the export from public catalog fields. Never serialize the pilot log.
@@ -154,13 +167,138 @@ function downloadMatches(systems: Star[]) {
       "Catalog screening only. Estimated radii need confirmation. No atmospheric measurements or probabilities of life.",
     matches,
   }
-  const link = document.createElement("a")
-  link.href = URL.createObjectURL(
-    new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
+  downloadJSON(report, "listener-planet-matches.json")
+}
+const planetStars = new Map(ranked.map((t) => [t.hostname, t]))
+function catalogScreen(host: string) {
+  return profile(planetStars.get(host)!).planets.map((p) => ({
+    planet: p.planet,
+    radiusEarth: p.radius,
+    estimatedRadius: p.estimated,
+    fluxEarth: p.flux,
+    match: p.match,
+  }))
+}
+function TeamReports({
+  plan,
+  size,
+  part,
+  records,
+}: {
+  plan: string[]
+  size: number
+  part: number
+  records: Records
+}) {
+  const [summary, setSummary] = useState<ReturnType<
+    typeof combineReports
+  > | null>(null)
+  const [status, notify] = useState("")
+  const [busy, setBusy] = useState(false)
+  const complete = new Set(
+    assignment(plan, size, part).filter((host) => records[host]),
   )
-  link.download = "listener-planet-matches.json"
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  async function check(files: File[]) {
+    setSummary(null)
+    setBusy(true)
+    notify("Checking catalog measurements…")
+    try {
+      if (
+        files.length > 512 ||
+        files.some((f) => f.size > reportLimit) ||
+        files.reduce((sum, f) => sum + f.size, 0) > 4 * 1024 * 1024
+      )
+        throw Error()
+      const inputs = await Promise.all(files.map((file) => file.text()))
+      setSummary(combineReports(plan, size, inputs, catalogScreen))
+      notify("")
+    } catch {
+      notify(
+        "Could not combine reports. Check the plan, team size, release and file limits.",
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <details>
+      <summary>Share and check results</summary>
+      <p>
+        Export {complete.size} screened{" "}
+        {complete.size === 1 ? "system" : "systems"} in part {part}, including
+        previous scans. The report contains the full target list and public
+        catalog measurements. It excludes private reviews and pilot details.
+      </p>
+      <button
+        disabled={!complete.size}
+        onClick={() =>
+          downloadJSON(
+            partReport(plan, size, part, complete, catalogScreen),
+            "listener-planets-" + part + "-of-" + size + ".json",
+          )
+        }
+      >
+        Download part report
+      </button>
+      <p>
+        Select all part reports together, including yours. Each selection
+        replaces the previous check. Up to 512 files, 256 KiB each and 4 MiB
+        total.
+      </p>
+      <input
+        aria-label="Team part reports"
+        type="file"
+        multiple
+        accept=".json"
+        disabled={busy}
+        style={{ maxWidth: "100%" }}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ""
+          if (files.length) void check(files)
+        }}
+      />
+      {status && <p role="status">{status}</p>}
+      {summary && (
+        <>
+          <p role="status">
+            {summary.checked.size} of {plan.length} catalog screens reproduced ·{" "}
+            {summary.matches} matching{" "}
+            {summary.matches === 1 ? "planet" : "planets"} ·{" "}
+            {summary.duplicates} duplicate{" "}
+            {summary.duplicates === 1 ? "entry" : "entries"}
+          </p>
+          <p>
+            These calculations match this catalog. They cannot confirm who ran
+            them or establish the presence of life. Your Log stays unchanged.
+          </p>
+          {!!summary.matches && (
+            <button
+              onClick={() =>
+                downloadMatches(
+                  ranked.filter((t) => summary.checked.has(t.hostname)),
+                )
+              }
+            >
+              Download team matches
+            </button>
+          )}
+          {!!summary.remaining.length && (
+            <button
+              onClick={() =>
+                downloadJSON(
+                  planetPlan(planetCatalog, summary.remaining),
+                  "listener-remaining-plan.json",
+                )
+              }
+            >
+              Download remaining plan · {summary.remaining.length}
+            </button>
+          )}
+        </>
+      )}
+    </details>
+  )
 }
 function priority(t: Star) {
   const { matches, complete, planets } = profile(t)
@@ -2024,6 +2162,13 @@ export function Survey({
                       </p>
                     ))}
                   </details>
+                  <TeamReports
+                    key={JSON.stringify([a.size, a.plan])}
+                    plan={a.plan}
+                    size={a.size}
+                    part={a.part}
+                    records={a.records}
+                  />
                   <button
                     disabled={!!a.queue.length}
                     onClick={() => void a.loadPlan()}

@@ -2439,6 +2439,65 @@ test("planet plans restrict input to ranked catalog hosts and allocate each once
   ])
     assert.throws(() => assignment(catalog, size, part))
 })
+test("team reports reproduce only assigned catalog screens, including partial and overlapping submissions", async () => {
+  const { partReport, combineReports, reportLimit } =
+    await import("./planet-plan.ts")
+  const plan = ["A", "B", "C", "D"]
+  const screen = (host) => [
+    {
+      planet: host + " b",
+      radiusEarth: 1.2,
+      estimatedRadius: true,
+      fluxEarth: host === "B" ? null : 1,
+      match: host !== "B",
+    },
+  ]
+  const make = (part, hosts) =>
+    partReport(plan, 2, part, new Set(hosts), screen)
+  const combine = (...files) =>
+    combineReports(
+      plan,
+      2,
+      files.map((f) => JSON.stringify(f)),
+      screen,
+    )
+  const first = make(1, ["A", "B", "PRIVATE"])
+  assert.deepEqual(
+    first.results.map((row) => row.host),
+    ["A"],
+  )
+  assert.throws(() => make(1, ["B"]))
+  const partial = combine(first, make(2, ["B"]), make(1, ["A", "C"]))
+  assert.deepEqual(partial.remaining, ["D"])
+  assert.equal(partial.matches, 2)
+  assert.equal(partial.duplicates, 1)
+  assert.equal(combine(make(2, plan), make(1, plan)).checked.size, 4)
+  for (const alter of [
+    (r) => (r.part = 2),
+    (r) => (r.size = 3),
+    (r) => r.plan.reverse(),
+    (r) => (r.extra = "PRIVATE"),
+    (r) => r.results.push(r.results[0]),
+    (r) => (r.results[0].host = "B"),
+    (r) => (r.results[0].planets[0].match = false),
+    (r) => (r.results[0].planets[0].radiusEarth = 2),
+    (r) => (r.results[0].planets[0].ai = "PRIVATE"),
+    (r) => (r.results = []),
+  ]) {
+    const copy = structuredClone(first)
+    alter(copy)
+    assert.throws(() => combine(first, copy))
+  }
+  assert.throws(() => combine())
+  assert.throws(() =>
+    combineReports(
+      plan,
+      2,
+      [" ".repeat(reportLimit) + JSON.stringify(first)],
+      screen,
+    ),
+  )
+})
 test("dotted paths appear only for the active target", async (t) => {
   const { drawNetwork, paths, arcPose, launch } = await import("./routes.ts")
   assert.equal(arcPose(200, 80, 0).x, 0)

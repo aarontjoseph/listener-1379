@@ -1,5 +1,6 @@
 import type { Scan, Comparison } from "./cadence.mjs"
 import type { analyze } from "./science.mjs"
+export function same(a: unknown, b: unknown): boolean
 export function checkedPoints(
   receipt: unknown,
   measurement: Comparison | ReturnType<typeof analyze>,

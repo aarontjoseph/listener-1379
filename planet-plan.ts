@@ -1,3 +1,5 @@
+import { same } from "./replay.mjs"
+
 const schema = "listener-planet-plan-1"
 export const planLimit = 65536
 
@@ -49,4 +51,79 @@ export function assignment(
   )
     throw Error("Invalid assignment.")
   return hosts.filter((_, i) => i % size === part - 1)
+}
+
+// Reports contain only catalog-derived measurements. The private log supplies
+// the set of completed hosts, never a measurement, label or free-text field.
+type Screen = (host: string) => readonly {
+  planet: string
+  radiusEarth: number | null
+  estimatedRadius: boolean
+  fluxEarth: number | null
+  match: boolean
+}[]
+
+export function partReport(
+  plan: readonly string[],
+  size: number,
+  part: number,
+  completed: ReadonlySet<string>,
+  screen: Screen,
+) {
+  const results = assignment(plan, size, part)
+    .filter((host) => completed.has(host))
+    .map((host) => ({ host, planets: screen(host) }))
+  if (!results.length) throw Error("Empty part.")
+  return {
+    schema: "listener-planet-part-1",
+    method: "catalog-screen-1",
+    plan,
+    size,
+    part,
+    results,
+  }
+}
+
+export const reportLimit = 256 * 1024
+export function combineReports(
+  plan: readonly string[],
+  size: number,
+  files: readonly string[],
+  screen: Screen,
+) {
+  if (!files.length || files.length > 512)
+    throw Error("Invalid number of reports.")
+  const checked = new Set<string>()
+  let duplicates = 0,
+    matches = 0,
+    bytes = 0
+  for (const text of files) {
+    const length = new TextEncoder().encode(text).length
+    bytes += length
+    if (length > reportLimit || bytes > 4 * 1024 * 1024)
+      throw Error("Reports too large.")
+    const input = JSON.parse(text)
+    if (!Array.isArray(input?.results) || input.results.length > plan.length)
+      throw Error("Invalid results.")
+    const hosts = new Set<string>(
+      input.results.map((row: { host: string }) => row.host),
+    )
+    const expected = partReport(plan, size, input.part, hosts, screen)
+    if (!same(expected, input))
+      throw Error("Unexpected assignment or measurement.")
+    for (const { host, planets } of expected.results) {
+      if (checked.has(host)) {
+        duplicates++
+        continue
+      }
+      checked.add(host)
+      matches += planets.filter((p) => p.match).length
+    }
+  }
+  return {
+    checked,
+    duplicates,
+    matches,
+    remaining: plan.filter((host) => !checked.has(host)),
+  }
 }

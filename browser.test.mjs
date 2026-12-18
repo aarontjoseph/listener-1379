@@ -1649,6 +1649,7 @@ test(
         ])
         assert.equal(packet.hosts[2], "55 Cnc")
         await q.goto(origin)
+        const reports = []
         for (const [index, tab] of [p, q].entries()) {
           await tab.getByLabel("Autonomous scan targets").selectOption("Team")
           const start = tab.getByText("Auto scan", { exact: true })
@@ -1665,7 +1666,62 @@ test(
           )
           assert.ok(records[packet.hosts[index]])
           assert.equal(records[packet.hosts[1 - index]], undefined)
+          await tab.getByText("Share and check results").click()
+          const reportDownload = tab.waitForEvent("download")
+          await tab.getByText("Download part report").click()
+          const data = readFileSync(await (await reportDownload).path(), "utf8")
+          assert.doesNotMatch(
+            data,
+            /PRIVATE|tokens|summary|review|player|session/i,
+          )
+          reports.push({
+            name: "part-" + index + ".json",
+            mimeType: "application/json",
+            buffer: Buffer.from(data),
+          })
         }
+        const originalLog = await q.evaluate(() =>
+          localStorage.getItem("survey1"),
+        )
+        const checks = q.getByLabel("Team part reports")
+        await checks.setInputFiles([reports[1]])
+        await q.getByText(/1 of 3 catalog screens reproduced/).waitFor()
+        const remaining = q.waitForEvent("download")
+        await q.getByText(/Download remaining plan/).click()
+        assert.deepEqual(
+          JSON.parse(readFileSync(await (await remaining).path(), "utf8"))
+            .hosts,
+          [packet.hosts[0], packet.hosts[2]],
+        )
+        await checks.setInputFiles([
+          ...reports,
+          { ...reports[1], name: "repeat.json" },
+        ])
+        await q
+          .getByText(/3 of 3 catalog screens reproduced .* 1 duplicate/)
+          .waitFor()
+        assert.equal(await q.getByText(/Download remaining plan/).count(), 0)
+        const matches = q.waitForEvent("download")
+        await q.getByText("Download team matches").click()
+        const results = JSON.parse(
+          readFileSync(await (await matches).path(), "utf8"),
+        )
+        assert.deepEqual(
+          [...new Set(results.matches.map((row) => row.host))].sort(),
+          ["Gliese 12", "TRAPPIST-1"],
+        )
+        const changed = JSON.parse(reports[0].buffer.toString())
+        changed.results[0].planets[0].fluxEarth = 12345
+        await checks.setInputFiles([
+          reports[1],
+          { ...reports[0], buffer: Buffer.from(JSON.stringify(changed)) },
+        ])
+        await q.getByText(/Could not combine reports/).waitFor()
+        assert.equal(await q.getByText("Download team matches").count(), 0)
+        assert.equal(
+          await q.evaluate(() => localStorage.getItem("survey1")),
+          originalLog,
+        )
         assert.equal(
           await q.evaluate(() => localStorage.getItem("saved")),
           null,
