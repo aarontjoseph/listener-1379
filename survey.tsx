@@ -733,6 +733,9 @@ export function useSurvey(
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
+  const [stopOnFlag, setStopOnFlag] = useState(false)
+  // A sibling can finish and request a refill before React renders a receipt.
+  const flaggedWindow = useRef<number | null>(null)
   const [runMinutes, setRunMinutes] = useState(0)
   const [watchMinutes, setWatchMinutes] = useState(15)
   const minutes = scanMode === "Watch" ? watchMinutes : runMinutes
@@ -1190,6 +1193,16 @@ export function useSurvey(
             reservation,
             measurement.result,
           )
+          if (
+            stopOnFlag &&
+            activeAuto.current &&
+            (automatic === "Radio" || automatic === "Priority") &&
+            !verify &&
+            points === 10 &&
+            measurement.result.hits > 0
+          ) {
+            flaggedWindow.current ??= id
+          }
           if ("thirds" in measurement) {
             const { result, thirds } = measurement
             report = {
@@ -1427,6 +1440,11 @@ export function useSurvey(
     // Sibling probes can both finish between a render and its effect.
     // Wait for the latest reports before refilling from the target list.
     if (records !== current.current) return
+    if (flaggedWindow.current !== null) {
+      if (!waiting.current.some((t) => t.automatic))
+        stopAuto("Stopped on a new radio flag")
+      return
+    }
     if (remainingScans.current === 0) {
       if (!waiting.current.some((t) => t.automatic))
         stopAuto("Scan limit reached")
@@ -1564,6 +1582,9 @@ export function useSurvey(
     auto,
     scanLimit,
     setScanLimit,
+    stopOnFlag,
+    setStopOnFlag,
+    flaggedWindow: flaggedWindow.current,
     reviewLimit,
     setReviewLimit,
     autoReviews: autoReviews.current,
@@ -1614,6 +1635,7 @@ export function useSurvey(
       )
         return
       remainingScans.current = scanLimit || Infinity
+      flaggedWindow.current = null
       if (mode === "Saved") savedRun.current = savedTargets
       watchPilot.current = network.network.player
       const duration = minutes ? minutes * 60000 : Infinity
@@ -2076,6 +2098,21 @@ export function Survey({
         </button>
       </div>
       {a.error && <p role="alert">{a.error}</p>}
+      {a.flaggedWindow !== null && (
+        <div className="autoScan" role="status">
+          <strong>{hostFor(a.flaggedWindow)} · New radio flag</strong>
+          <p>
+            {a.auto && "Finishing assigned work. No new launches. "}A threshold
+            crossing can be interference. Independent checks are needed.
+          </p>
+          <button
+            disabled={!!a.queue.length || !!a.offline}
+            onClick={() => show("Inspect/" + a.flaggedWindow)}
+          >
+            Inspect flagged window #{a.flaggedWindow + 1}
+          </button>
+        </div>
+      )}
       {!!a.alerts.length && (
         <div className="autoScan" role="status">
           <p>
@@ -2359,6 +2396,17 @@ export function Survey({
                   </option>
                 ))}
               </select>
+            </label>
+          )}
+          {(scanMode === "Radio" || scanMode === "Priority") && (
+            <label>
+              <input
+                type="checkbox"
+                checked={a.stopOnFlag}
+                disabled={!!a.queue.length}
+                onChange={(e) => a.setStopOnFlag(e.target.checked)}
+              />
+              Stop on first new radio flag
             </label>
           )}
           <label>

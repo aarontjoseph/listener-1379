@@ -1500,6 +1500,80 @@ test(
       },
     )
     await t.test(
+      "first validated radio flag drains sibling probes before opening the exact evidence",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "2")
+        })
+        const player = "Listener"
+        const runs = []
+        const claimed = []
+        const before = reviews.length
+        let release
+        const gate = new Promise((resolve) => {
+          release = resolve
+        })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const { probe } = r.request().postDataJSON()
+          const id = 2 + claimed.length
+          claimed.push(id)
+          return r.fulfill({
+            json: { player, id, probe, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", async (r) => {
+          const body = r.request().postDataJSON()
+          if (body.id === 3) await gate
+          const row = { ...body, player, points: 10, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const stop = p.getByLabel("Stop on first new radio flag")
+        assert.equal(await stop.count(), 0)
+        await mode.selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        assert.equal(await stop.isChecked(), false)
+        await stop.check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("5")
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        const evidence = p.getByText("Inspect flagged window #3", {
+          exact: true,
+        })
+        try {
+          await p.getByText(/Finishing assigned work/).waitFor()
+          await p.getByText(/Auto · Radio · 1 \/ 5/).waitFor()
+          assert.ok(await evidence.isDisabled())
+          assert.deepEqual(claimed, [2, 3])
+        } finally {
+          release()
+        }
+        await p.getByText(/Stopped on a new radio flag · 2 scanned/).waitFor()
+        assert.deepEqual(claimed, [2, 3])
+        assert.equal(runs.length, 2)
+        await evidence.click()
+        await p.getByText("HIP 35136 / WINDOW 3", { exact: true }).waitFor()
+        await p.getByText("Follow-up needed", { exact: true }).waitFor()
+        await p.locator('button[title="Close mission"]').click()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.equal(await evidence.count(), 0)
+        assert.deepEqual(claimed, [2, 3, 4])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "parallel auto scans reserve only the requested count and replace a lost assignment",
       async () => {
         const p = await page(1440, 900)
