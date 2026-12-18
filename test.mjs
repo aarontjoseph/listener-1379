@@ -2474,6 +2474,36 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     assert.equal(current.connected, action === "start")
     assert.notEqual(current.connectionId, session.connectionId)
   }
+  const linked = await call("/api/chat/status")
+  for (const [type, total] of [
+    ["response.incomplete", 6100],
+    ["response.failed", 51],
+    ["response.completed", 23],
+    ["response.failed", "PRIVATE"],
+    ["response.incomplete", 0],
+  ]) {
+    const terminal = {
+      type,
+      response: { error: "PRIVATE", usage: { total_tokens: total } },
+    }
+    duringReview = () =>
+      new Response(
+        (type === "response.completed"
+          ? ""
+          : 'data: {"type":"response.output_text.delta","delta":"PRIVATE"}\n\n') +
+          "data: " +
+          JSON.stringify(terminal) +
+          "\n\n",
+      )
+    const failure = await call("/api/chat/review", {
+      model: "model-test",
+      input: "example",
+      connectionId: linked.connectionId,
+    })
+    assert.match(failure.error, /No complete review/)
+    assert.equal(failure.tokens, total > 0 ? total : undefined)
+    assert.doesNotMatch(JSON.stringify(failure), /PRIVATE|notSent|"ai"/)
+  }
   registrationDb
     .prepare("INSERT INTO registrations VALUES(?,?,?)")
     .run("other", "separate-client", "separate-subject")
@@ -3116,6 +3146,26 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   assert.equal(ledger(provider).held, reserve * 2)
   await assert.rejects(send(review), /reserve/)
   assert.equal(calls, 1)
+  const beforeFailure = storage.get("ledger:" + provider)
+  for (const tokens of [32, 6000, -1, "123", 0, 0.5]) {
+    storage.set(
+      "ledger:" + provider,
+      JSON.stringify({ day: dayKey(), held: 100, used: 20 }),
+    )
+    await assert.rejects(
+      send(() =>
+        chatFailure(
+          Response.json({ error: "Incomplete", tokens }, { status: 502 }),
+        ),
+      ),
+      /Incomplete/,
+    )
+    const valid = Number.isSafeInteger(tokens) && tokens > 0
+    assert.equal(ledger(provider).held, 100 + (valid ? 0 : reserve))
+    assert.equal(ledger(provider).used, 20 + (valid ? tokens : 0))
+    if (tokens === 6000) await assert.rejects(send(review), /reserve/)
+  }
+  storage.set("ledger:" + provider, beforeFailure)
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
   assert.deepEqual(ledger(provider, dayKey(tomorrow)), {

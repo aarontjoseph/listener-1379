@@ -148,10 +148,17 @@ export function reportedTokens(tokens: unknown): tokens is number {
 export class ChatReviewError extends Error {
   readonly status: number
   readonly notSent: boolean
-  constructor(message: string, status: number, notSent: boolean) {
+  readonly tokens?: number
+  constructor(
+    message: string,
+    status: number,
+    notSent: boolean,
+    tokens?: number,
+  ) {
     super(message)
     this.status = status
     this.notSent = notSent
+    this.tokens = tokens
   }
 }
 export async function chatFailure(response: Response): Promise<never> {
@@ -160,6 +167,9 @@ export async function chatFailure(response: Response): Promise<never> {
     result.error || "ChatGPT review unavailable.",
     response.status,
     result.notSent === true && [400, 401, 409].includes(response.status),
+    response.status === 502 && reportedTokens(result.tokens)
+      ? result.tokens
+      : undefined,
   )
 }
 export async function withAllocation<T extends { tokens?: number }>(
@@ -226,13 +236,12 @@ async function dispatch<T extends { tokens?: number }>(
     try {
       result = await send(signal)
     } catch (error) {
-      // Only a definite loopback refusal before dispatch can undo this hold.
-      if (
-        provider === "ChatGPT" &&
-        error instanceof ChatReviewError &&
-        error.notSent
-      )
-        write(record)
+      // A terminal response can report usage even without a usable review.
+      if (provider === "ChatGPT" && error instanceof ChatReviewError) {
+        if (error.notSent) write(record)
+        else if (reportedTokens(error.tokens))
+          write({ ...record, used: record.used + error.tokens })
+      }
       throw error
     }
     if (reportedTokens(result.tokens))

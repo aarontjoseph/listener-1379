@@ -67,7 +67,9 @@ test(
           })
         if (url.pathname === "/api/chat/review") {
           reviews.push(request.postDataJSON())
-          return route.fulfill({ json: { ai: "Simulated review", tokens: 37 } })
+          return route.fulfill({
+            json: { ai: "Simulated review", tokens: 37 },
+          })
         }
         if (url.pathname.startsWith("/api/chat/")) {
           blocked.push(url.pathname)
@@ -1027,39 +1029,61 @@ test(
         await p.close()
       },
     )
-    await t.test(
-      "malformed usage keeps the reserve and stops queued reviews without stopping probes",
-      async () => {
-        const p = await page(1440, 900)
-        await p.addInitScript(() => {
-          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
-          localStorage.setItem("probes", "3")
-        })
-        let calls = 0
-        await p.route("**/api/chat/review", (r) => {
-          calls++
-          return r.fulfill({
-            json: { ai: "Simulated review", tokens: { invalid: true } },
+    for (const meteredFailure of [false, true])
+      await t.test(
+        meteredFailure
+          ? "an incomplete ChatGPT review records actual usage and stops AI while probes finish"
+          : "malformed usage keeps the reserve and stops queued reviews without stopping probes",
+        async () => {
+          const p = await page(1440, 900)
+          await p.addInitScript(() => {
+            Object.defineProperty(navigator, "hardwareConcurrency", {
+              value: 8,
+            })
+            localStorage.setItem("probes", "3")
           })
-        })
-        await p.goto(origin + "/?setup=ai")
-        await p.getByText(/ChatGPT connected/).waitFor()
-        await p.getByPlaceholder("Enter your total").fill("50000")
-        await p.getByText("Enable automatic reviews", { exact: true }).click()
-        await p.getByLabel("Include enabled AI reviews").check()
-        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
-        await p.getByText("Auto scan", { exact: true }).click()
-        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
-        await p.getByText(/Last review unmetered, reserve retained/).waitFor()
-        assert.equal(calls, 1)
-        const { used, held } = await p.evaluate(() =>
-          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
-        )
-        assert.equal(used, 0)
-        assert.ok(held > 0)
-        await p.close()
-      },
-    )
+          let calls = 0
+          await p.route("**/api/chat/review", (r) => {
+            calls++
+            return r.fulfill({
+              status: meteredFailure ? 502 : 200,
+              json: meteredFailure
+                ? {
+                    error:
+                      "No complete review. ChatGPT reported 11000 tokens used.",
+                    tokens: 11000,
+                  }
+                : { ai: "Simulated review", tokens: { invalid: true } },
+            })
+          })
+          await p.goto(origin + "/?setup=ai")
+          await p.getByText(/ChatGPT connected/).waitFor()
+          await p.getByPlaceholder("Enter your total").fill("50000")
+          await p.getByText("Enable automatic reviews", { exact: true }).click()
+          await p.getByLabel("Include enabled AI reviews").check()
+          await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+          await p.getByText("Auto scan", { exact: true }).click()
+          await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+          if (meteredFailure)
+            await p
+              .getByText(
+                /0 AI reviews · 11,000 reported tokens · Includes 11,000 from an incomplete review/,
+              )
+              .waitFor()
+          else
+            await p
+              .getByText(/Last review unmetered, reserve retained/)
+              .waitFor()
+          assert.equal(calls, 1)
+          const { used, held } = await p.evaluate(() =>
+            JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+          )
+          assert.equal(used, meteredFailure ? 11000 : 0)
+          if (meteredFailure) assert.equal(held, 0)
+          else assert.ok(held > 0)
+          await p.close()
+        },
+      )
     await t.test(
       "timed scans finish assigned work and skip AI even when a budget lock delays dispatch",
       async () => {

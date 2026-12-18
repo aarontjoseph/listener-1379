@@ -44,6 +44,12 @@ export function modelChoices(catalog) {
       ]),
   )
 }
+class UnusableReview extends Error {
+  constructor(tokens) {
+    super("Incomplete review")
+    if (Number.isSafeInteger(tokens) && tokens > 0) this.tokens = tokens
+  }
+}
 export async function readReview(stream) {
   let pending = "",
     text = ""
@@ -54,13 +60,21 @@ export async function readReview(stream) {
     for (const line of lines) {
       if (!line.startsWith("data:")) continue
       const event = JSON.parse(line.slice(5))
-      if (event.type === "response.output_text.delta") text += event.delta
+      if (event.type === "response.output_text.delta") {
+        if (typeof event.delta !== "string") throw Error("Invalid review")
+        text += event.delta
+      }
       if (event.type === "response.completed" && text.trim())
         return { ai: text, tokens: event.response?.usage?.total_tokens }
       if (
-        ["error", "response.failed", "response.incomplete"].includes(event.type)
+        [
+          "response.completed",
+          "response.failed",
+          "response.incomplete",
+        ].includes(event.type)
       )
-        throw Error("Incomplete review")
+        throw new UnusableReview(event.response?.usage?.total_tokens)
+      if (event.type === "error") throw Error("Incomplete review")
     }
   }
   throw Error("Incomplete review")
@@ -482,6 +496,16 @@ export function connection(db, request = fetch, jwks = keys) {
             : "Could not load ChatGPT models. Check the network and retry.",
         )
       if (replaced()) return interrupted()
+      if (error instanceof UnusableReview)
+        return send(
+          {
+            error: error.tokens
+              ? `No complete review. ChatGPT reported ${error.tokens} tokens used.`
+              : "No complete review. Usage unknown. Token reserve retained.",
+            tokens: error.tokens,
+          },
+          502,
+        )
       return send(
         { error: "ChatGPT connection failed. Check access or reconnect." },
         502,

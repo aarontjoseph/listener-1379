@@ -785,6 +785,7 @@ export function useSurvey(
     completed: number
     tokens: number
     unmetered: boolean
+    incompleteTokens?: number
   } | null>(null)
   const activeAuto = useRef(false)
   const misses = useRef(0)
@@ -1367,6 +1368,14 @@ export function useSurvey(
               }
             }
           } catch (e) {
+            if (
+              runStats &&
+              e instanceof ChatReviewError &&
+              reportedTokens(e.tokens)
+            ) {
+              runStats.tokens += e.tokens
+              runStats.incompleteTokens = e.tokens
+            }
             if (automatic && checkTime()) return
             if (controller.current === ctl)
               warn("AI review stopped. " + String(e) + " Local analysis saved.")
@@ -2137,6 +2146,10 @@ export function Survey({
       {stats.completed} AI {stats.completed === 1 ? "review" : "reviews"}
       {stats.limit > 0 && " of " + stats.limit} ·{" "}
       {stats.tokens.toLocaleString()} reported tokens
+      {stats.incompleteTokens &&
+        " · Includes " +
+          stats.incompleteTokens.toLocaleString() +
+          " from an incomplete review"}
       {stats.filter !== "all" &&
         " · " +
           reviewFilters[stats.filter] +
