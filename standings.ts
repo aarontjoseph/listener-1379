@@ -1,5 +1,5 @@
 import { hostFor, total } from "./cadence.mjs"
-import { contains, scope } from "./campaigns.mjs"
+import { contains, scope, identity } from "./campaigns.mjs"
 
 type Snapshot = {
   player: string
@@ -136,6 +136,104 @@ export function standings(
 }
 
 export type Metric = "points" | "firsts" | "checks" | "unique" | "reproduced"
+const levels = [
+  [0, "Observer"],
+  [10, "Listener"],
+  [25, "Operator"],
+  [50, "Navigator"],
+  [100, "Analyst"],
+  [200, "Pathfinder"],
+  [400, "Expedition Commander"],
+  [800, "Principal Investigator"],
+  [1600, "Vanguard"],
+  [3200, "Pioneer"],
+] as const
+
+// Lifetime game progress is independent of the selected leaderboard filters.
+// Only accepted radio submissions count. A window earns credit once per pilot.
+export function pilotProgress(
+  runs: (Contribution & { id: number })[],
+  player: string,
+) {
+  const repeated = new Set(
+    runs
+      .filter((r) => r.player && r.player !== player && r.points === 25)
+      .map((r) => r.id),
+  )
+  const own = runs
+    .filter(
+      (r) =>
+        player &&
+        r.player === player &&
+        Number.isInteger(r.id) &&
+        r.id >= 0 &&
+        r.id < total &&
+        (r.points === 10 || r.points === 25),
+    )
+    .sort((a, b) => a.at - b.at || a.id - b.id)
+  const distinct = new Set<number>()
+  const hosts = new Set<string>()
+  const releases = new Set<string>()
+  let points = 0,
+    first: number | undefined,
+    check: number | undefined,
+    echoed: number | undefined,
+    both: number | undefined,
+    fifth: number | undefined,
+    deep: number | undefined
+  for (const r of own) {
+    if (distinct.has(r.id)) continue
+    distinct.add(r.id)
+    points += r.points
+    if (r.points === 10) {
+      first ??= r.id
+      if (repeated.has(r.id)) echoed ??= r.id
+    } else check ??= r.id
+    hosts.add(hostFor(r.id))
+    releases.add(identity(r.id).campaign)
+    if (releases.size === 2) both ??= r.id
+    if (hosts.size === 5) fifth ??= r.id
+    if (distinct.size === 25) deep = r.id
+  }
+  const next = levels.find(([threshold]) => threshold > points)
+  const [, title] = levels[next ? levels.indexOf(next) - 1 : levels.length - 1]
+  const patches = [
+    { name: "First light", goal: "Make a first pass", id: first },
+    {
+      name: "Cross-check",
+      goal: "Repeat another pilot’s flagged window",
+      id: check,
+    },
+    {
+      name: "Echo",
+      goal: "Have another pilot repeat your first pass",
+      id: echoed,
+    },
+    {
+      name: "Two methods",
+      goal: "Radio campaigns · " + releases.size + "/2",
+      id: both,
+    },
+    {
+      name: "Sky survey",
+      goal: "Different stars · " + Math.min(hosts.size, 5) + "/5",
+      id: fifth,
+    },
+    {
+      name: "Deep field",
+      goal: "Distinct windows · " + Math.min(distinct.size, 25) + "/25",
+      id: deep,
+    },
+  ]
+  return {
+    title,
+    points,
+    next,
+    patches,
+    earned: patches.filter((p) => p.id !== undefined).length,
+  }
+}
+
 export function rankContributions(
   runs: (Contribution & { id: number })[],
   days: number,

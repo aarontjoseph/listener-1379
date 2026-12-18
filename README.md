@@ -292,6 +292,18 @@ Evidence filenames use the displayed window number. Raw filenames use the zero-b
 
 ## Research leaderboard
 
+Expand your **Game rank** in **Network → Leaderboard** for lifetime progress on this network. Use **View windows** on another pilot to see their patches. Changing the time period or campaign filters the leaderboard while lifetime progress stays the same. Game titles are cosmetic. They confer no scientific authority, extra points or compute privileges.
+
+| Game rank | Lifetime points | Game rank | Lifetime points |
+| --- | ---: | --- | ---: |
+| Observer | 0 | Pathfinder | 200 |
+| Listener | 10 | Expedition Commander | 400 |
+| Operator | 25 | Principal Investigator | 800 |
+| Navigator | 50 | Vanguard | 1,600 |
+| Analyst | 100 | Pioneer | 3,200 |
+
+Six patches recognize a first pass, a repeat check, another account repeating your first pass, participation in both radio campaigns, coverage of five stars and 25 distinct radio windows. Select an earned patch to open its evidence. Guest pilots should keep their browser session to retain access. A repeat reproduces a calculation on existing data and cannot identify a signal's source.
+
 In **Network → Leaderboard**, rank pilots or teams by points, first passes, repeat checks, distinct windows or reproduced first passes. Choose a radio campaign and a rolling 7-day, 30-day or all-time period. Each first pass covers a previously unmeasured window. A repeat checks the same data and adds no new sky coverage. Team scores use membership at submission time. Only contributors with a positive score in the selected category appear. Equal scores share a rank, so two pilots tied for first are followed by third place. Your position appears above the first 25 entries even when you rank lower. Local screens and private AI reviews earn no public points.
 
 **Distinct windows** counts each observation window once for a pilot or team, including when several teammates checked the same data. **Reproduced first passes** credits the original pilot and their team at submission time once a different account has repeated the calculation. Both submissions must fall in the selected period. A repeat confirms the calculation on the same data. It supplies no independent telescope observation or additional points for the original pilot.

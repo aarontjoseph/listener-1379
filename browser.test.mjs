@@ -920,8 +920,29 @@ test(
         await p.locator("nav button[title=Network]").click()
         await p.getByLabel("Rank by").selectOption("checks")
         await p.getByText(/Your rank · #1 of 1 .*1 check/).waitFor()
+        const mine = p.locator(".console .pilotProgress").first()
+        await mine.getByText(/Game rank Operator · 1\/6 patches/).click()
+        await mine.getByText("25 pts to Navigator").waitFor()
+        assert.equal(
+          await mine.getByRole("progressbar").evaluate((el) => el.position),
+          0.5,
+        )
+        await mine.getByText("Distinct windows · 1/25").waitFor()
+        assert.equal(
+          await mine.locator(".patchGrid button:disabled").count(),
+          5,
+        )
+        assert.ok(
+          await mine.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        )
+        await mine
+          .getByRole("button", { name: /Cross-check .* Window #263/ })
+          .click()
+        await p.getByText("Control matches · 2 of 2 hits").waitFor()
+        await p.getByText("View network", { exact: true }).click()
         await p.getByLabel("Leaderboard campaign").selectOption("hip35136-v1")
         await p.getByText(/No submissions in this view/).waitFor()
+        await mine.getByText(/Game rank Operator · 1\/6 patches/).waitFor()
         await p.getByLabel("Leaderboard campaign").selectOption("cadence-v1")
         await p.getByLabel("Rank by").selectOption("unique")
         await p.getByText(/Your rank · #1 of 2 .*1 distinct window/).waitFor()
@@ -932,6 +953,11 @@ test(
           .waitFor()
         assert.equal(await p.getByText(/Your rank ·/).count(), 0)
         await p.getByRole("button", { name: /Windows for / }).click()
+        const original = p.locator(".record .pilotProgress")
+        await original.getByText(/Game rank Listener · 2\/6 patches/).click()
+        await original
+          .getByRole("button", { name: /Echo .* Window #263/ })
+          .waitFor()
         await p
           .locator(".rankWindows")
           .getByText("51 Peg · #263", { exact: true })

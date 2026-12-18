@@ -30,7 +30,12 @@ function saveSheet(id: number, hash: string) {
 import { fetchWindow, createPacket, observationPath } from "./replay.mjs"
 import { Laboratory } from "./Laboratory"
 import { RadioChecks, radioContext } from "./RadioChecks"
-import { rankContributions, standings, type Metric } from "./standings"
+import {
+  pilotProgress,
+  rankContributions,
+  standings,
+  type Metric,
+} from "./standings"
 import {
   archive,
   targets,
@@ -48,7 +53,18 @@ import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
 import { approve, reserveSize, withAllocation, chatFailure } from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
-import { X, ArrowRight, Radio, ShieldCheck } from "lucide-react"
+import {
+  X,
+  ArrowRight,
+  Radio,
+  ShieldCheck,
+  Sunrise,
+  Orbit,
+  Telescope,
+  AudioLines,
+  Radar,
+  Award,
+} from "lucide-react"
 import "./expedition.css"
 type Result = ReturnType<typeof analyze>
 type Run = {
@@ -756,6 +772,78 @@ function metricLabel(metric: Metric, value: number) {
         : "pts"
   return value + " " + noun
 }
+const patchIcons = [Sunrise, ShieldCheck, Radio, AudioLines, Orbit, Telescope]
+function PilotRecord({
+  player,
+  runs,
+  inspect,
+}: {
+  player: string
+  runs: Run[]
+  inspect: (run: Run) => void
+}) {
+  const { next, points, title, patches, earned } = pilotProgress(runs, player)
+  return (
+    <details className="pilotProgress">
+      <summary>
+        <Award aria-hidden="true" /> {player} · Game rank {title} · {earned}/
+        {patches.length} patches
+      </summary>
+      <div className="levelStatus">
+        <strong>{points.toLocaleString()} lifetime points</strong>
+        {next ? (
+          <span>
+            {(next[0] - points).toLocaleString()} pts to {next[1]}
+          </span>
+        ) : (
+          <span>Highest game rank</span>
+        )}
+      </div>
+      {next && (
+        <progress
+          aria-label={"Progress toward " + next[1]}
+          value={points}
+          max={next[0]}
+        />
+      )}
+      <p>
+        Game ranks use validated radio work across all campaigns and dates on
+        this network. Select an earned patch to inspect its evidence.
+      </p>
+      <div className="patchGrid">
+        {patches.map(({ name, goal, id }, i) => {
+          const Icon = patchIcons[i]
+          const run =
+            id === undefined
+              ? undefined
+              : runs.find((r) => r.player === player && r.id === id)
+          return (
+            <button
+              key={name}
+              disabled={!run}
+              onClick={() => run && inspect(run)}
+            >
+              <span className="patchIcon">
+                <Icon aria-hidden="true" />
+              </span>
+              <span>
+                <strong>{name}</strong>
+                <span>{goal}</span>
+                <span>
+                  {run ? "Earned · Window #" + (run.id + 1) : "Locked"}
+                </span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <p>
+        Repeat checks use the same archived observation. Patches grant no points
+        or research privileges.
+      </p>
+    </details>
+  )
+}
 export function Expedition({
   running,
   page,
@@ -1442,6 +1530,14 @@ export function Expedition({
                 </div>
                 {tab === "Leaderboard" && (
                   <>
+                    {n.player && (
+                      <PilotRecord
+                        key={n.player}
+                        player={n.player}
+                        runs={n.runs}
+                        inspect={inspect}
+                      />
+                    )}
                     <p>
                       10 points per validated first pass. 25 per independent
                       account repeating a flagged window. Repetition confirms
@@ -1552,6 +1648,15 @@ export function Expedition({
                             : "View windows"}{" "}
                           · {r.windowIds.length}
                         </button>
+                        {expandedLeader === r.player &&
+                          !teams &&
+                          r.player !== n.player && (
+                            <PilotRecord
+                              player={r.player}
+                              runs={n.runs}
+                              inspect={inspect}
+                            />
+                          )}
                         {expandedLeader === r.player && (
                           <div className="rankWindows">
                             {r.windowIds.map((id) => (

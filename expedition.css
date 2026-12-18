@@ -224,6 +224,84 @@ main:has(.welcome)
   max-height: 28vh;
   overflow-y: auto;
 }
+.console .pilotProgress {
+  scroll-margin-top: 64px;
+  width: 100%;
+  min-width: 0;
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid #80e7db45;
+  background: linear-gradient(115deg, #12303b, #0b1624);
+  border-radius: 8px;
+}
+.pilotProgress summary {
+  color: #92f4df;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pilotProgress summary svg {
+  vertical-align: middle;
+}
+.levelStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  justify-content: space-between;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.pilotProgress progress {
+  width: 100%;
+  height: 9px;
+  accent-color: #80e7db;
+}
+.patchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 204px), 1fr));
+  gap: 6px;
+}
+.console .patchGrid button {
+  padding: 10px;
+  justify-content: flex-start;
+  text-align: left;
+  border: 1px solid #ffbd613d;
+  border-radius: 6px;
+  background: #070f1880;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.console .patchGrid button:disabled {
+  color: #ced8e7;
+  opacity: .72;
+  border-color: var(--line);
+}
+.patchGrid button:disabled strong {
+  color: inherit;
+}
+.patchGrid strong, .patchGrid span span {
+  display: block;
+}
+.patchGrid button:enabled strong, .patchGrid button:enabled .patchIcon {
+  color: #ffd18d;
+}
+.patchGrid button:enabled:hover {
+  border-color: #ffbd61;
+}
+.patchIcon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  height: 44px;
+  clip-path: polygon(50% 0,100% 24%,100% 76%,50% 100%,0 76%,0 24%);
+  background: currentColor;
+}
+.patchIcon svg {
+  width: 36px;
+  height: 40px;
+  padding: 7px;
+  background: #102432;
+  clip-path: inherit;
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(16, 1fr);

@@ -2582,6 +2582,51 @@ test("dotted paths appear only for the active target", async (t) => {
   assert.equal(clears, 6)
   assert.equal(arcs, 8)
 })
+test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
+  const { pilotProgress } = await import("./standings.ts")
+  const run = (id, points = 10, player = "pilot") => ({
+    id,
+    points,
+    player,
+    at: id + 1,
+  })
+  const progress = (runs) => pilotProgress(runs, "pilot")
+  const start = progress([run(-1), run(400), run(2, 500), run(3, 10, "other")])
+  assert.equal(start.title, "Observer")
+  assert.equal(start.earned, 0)
+  assert.deepEqual(start.next, [10, "Listener"])
+  const first = progress([run(0), run(0), run(0, 25)])
+  assert.equal(first.title, "Listener")
+  assert.equal(first.points, 10)
+  assert.equal(first.earned, 1)
+  assert.equal(first.patches[0].id, 0)
+  const check = progress([run(262, 25), run(262, 10, "other")])
+  assert.equal(check.title, "Operator")
+  assert.equal(check.patches[1].id, 262)
+  assert.equal(check.earned, 1)
+  const group = [
+    run(262),
+    run(262, 25, "other"),
+    run(262, 25, "third"),
+    run(271, 25),
+    run(280),
+    run(289),
+  ]
+  const all = progress(
+    [...group, ...Array.from({ length: 25 }, (_, i) => run(i))].reverse(),
+  )
+  assert.equal(all.earned, 6)
+  assert.equal(all.points, 305)
+  assert.equal(all.patches[2].id, 262)
+  assert.equal(all.patches[3].id, 262)
+  assert.equal(all.patches[4].id, 289)
+  assert.equal(all.patches[5].id, 24)
+  assert.deepEqual(all.next, [400, "Expedition Commander"])
+  const max = progress(Array.from({ length: 320 }, (_, i) => run(i)))
+  assert.equal(max.title, "Pioneer")
+  assert.equal(max.next, undefined)
+  assert.equal(max.points, 3200)
+})
 test("campaign ranks separate first passes from checks and share tied places", async () => {
   const { rankContributions } = await import("./standings.ts")
   const now = Date.now()
