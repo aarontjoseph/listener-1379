@@ -6,6 +6,26 @@ const issuer = "https://auth.openai.com",
 const nonce = () => randomBytes(32).toString("base64url")
 const digest = (s) => createHash("sha256").update(s).digest("base64url")
 const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
+// Return only fixed application codes. OAuth descriptions and provider
+// response bodies can contain account identifiers or authorization material.
+function signInFailure(error, saved, fallback) {
+  switch (error) {
+    case "invalid_client":
+    case "unauthorized_client":
+      return saved ? "registration" : "authorization"
+    case "invalid_grant":
+      return "grant"
+    case "invalid_scope":
+      return "scope"
+    case "access_denied":
+      return "denied"
+    case "temporarily_unavailable":
+    case "server_error":
+      return "temporary"
+    default:
+      return fallback
+  }
+}
 export function modelChoices(catalog) {
   // ChatGPT plan access returns slugs and visibility, unlike a standard API key.
   const choices = Array.isArray(catalog?.models)
@@ -120,7 +140,7 @@ export function connection(db, request = fetch, jwks = keys) {
       if (params.has("error")) {
         pending.delete(state)
         return back(
-          params.get("error") === "access_denied" ? "denied" : "authorization",
+          signInFailure(params.get("error"), flow.saved, "authorization"),
         )
       }
       const client = params.get("client_id") || flow.saved?.client,
@@ -150,7 +170,12 @@ export function connection(db, request = fetch, jwks = keys) {
             resource,
           }),
         })
-        if (!exchange.ok) return back("exchange")
+        if (!exchange.ok) {
+          if (exchange.status === 429) return back("limited")
+          if (exchange.status >= 500) return back("temporary")
+          const failure = await exchange.json().catch(() => null)
+          return back(signInFailure(failure?.error, flow.saved, "exchange"))
+        }
         const tokens = await exchange.json()
         step = "identity"
         const { payload } = await jwtVerify(tokens.id_token, jwks, {
@@ -167,6 +192,7 @@ export function connection(db, request = fetch, jwks = keys) {
           return back("invalid")
         if (pending.get(state) !== flow || flow.expires <= Date.now())
           return back("expired")
+        step = "storage"
         const reg = flow.saved?.id || nonce()
         db.prepare("INSERT OR REPLACE INTO registrations VALUES(?,?,?)").run(
           reg,

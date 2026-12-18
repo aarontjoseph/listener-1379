@@ -2046,7 +2046,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     async (url, options) => {
       if (url.endsWith("/token")) {
         exchanges++
-        await duringExchange?.()
+        const failure = await duringExchange?.()
+        if (failure instanceof Response) return failure
         assert.equal(options.body.get("client_id"), "oaiapp_test")
         assert.equal(
           createHash("sha256")
@@ -2256,6 +2257,44 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   tokenOverrides = {}
   const callbackPath = () =>
     "/auth/callback?state=" + auth.get("state") + "&code=test"
+  for (const [error, expected] of [
+    ["invalid_client", "registration"],
+    ["unauthorized_client", "registration"],
+    ["invalid_grant", "grant"],
+    ["invalid_scope", "scope"],
+    ["temporarily_unavailable", "temporary"],
+    ["PRIVATE", "authorization"],
+  ]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    assert.equal(
+      await call(
+        callbackPath() + "&error=" + error + "&error_description=PRIVATE",
+      ),
+      "/?discovery=" + expected,
+    )
+    assert.equal(await call(callbackPath()), "/?discovery=expired")
+  }
+  for (const [status, error, expected] of [
+    [400, "invalid_client", "registration"],
+    [400, "invalid_grant", "grant"],
+    [429, "PRIVATE", "limited"],
+    [503, "PRIVATE", "temporary"],
+    [400, "PRIVATE", "exchange"],
+  ]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    duringExchange = () =>
+      Response.json({ error, error_description: "PRIVATE" }, { status })
+    assert.equal(await call(callbackPath()), "/?discovery=" + expected)
+    assert.equal((await call("/api/chat/status")).connected, false)
+    assert.equal(await call(callbackPath()), "/?discovery=expired")
+  }
+  duringExchange = undefined
+  auth = new URL((await call("/api/chat/start", { newAccount: true })).url)
+    .searchParams
+  assert.equal(
+    await call(callbackPath() + "&error=invalid_client"),
+    "/?discovery=authorization",
+  )
   for (const action of ["disconnect", "start"]) {
     auth = new URL((await call("/api/chat/start")).url).searchParams
     let replacement

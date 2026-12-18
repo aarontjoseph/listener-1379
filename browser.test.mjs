@@ -84,7 +84,8 @@ test(
         const { privateKey, publicKey } = await generateKeyPair("RS256")
         const clients = [],
           unexpected = []
-        let nonce
+        let nonce,
+          rejectSaved = false
         const chat = connection(
           db,
           async (url) => {
@@ -95,6 +96,16 @@ test(
             if (!url.endsWith("/token")) {
               unexpected.push("unexpected provider call")
               throw Error()
+            }
+            if (rejectSaved) {
+              rejectSaved = false
+              return Response.json(
+                {
+                  error: "invalid_client",
+                  error_description: "PRIVATE provider response",
+                },
+                { status: 401 },
+              )
             }
             const id_token = await new SignJWT({ nonce })
               .setProtectedHeader({ alg: "RS256" })
@@ -205,8 +216,35 @@ test(
           "25000",
         )
         await login()
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        rejectSaved = true
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText("Return to test app").click()
+        await p.getByText(/ChatGPT rejected the saved registration/).waitFor()
+        assert.equal(new URL(p.url()).search, "")
+        assert.equal(
+          await p.getByText("Retry connection", { exact: true }).count(),
+          0,
+        )
+        assert.equal(await p.getByText(/PRIVATE provider response/).count(), 0)
+        assert.ok(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isDisabled(),
+        )
+        await login()
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "25000",
+        )
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
         assert.deepEqual(clients, [
           "dynamic_agent_client",
+          "dynamic_agent_client",
+          "oaiapp_fixture",
           "dynamic_agent_client",
           "oaiapp_fixture",
           "dynamic_agent_client",

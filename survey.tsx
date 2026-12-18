@@ -1750,6 +1750,7 @@ export function Survey({
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
+    [recovery, setRecovery] = useState<"status" | "signin" | "fresh">("status"),
     [loading, wait] = useState(false)
   const models = c.connectionId ? catalog : []
   const [, refreshSettings] = useState(0)
@@ -1908,6 +1909,7 @@ export function Survey({
     return () => window.removeEventListener("pageshow", resetReturn)
   }, [])
   async function connect(newAccount = false) {
+    setRecovery(newAccount ? "fresh" : "signin")
     showForgotten(false)
     notify("")
     wait(true)
@@ -1971,10 +1973,29 @@ export function Survey({
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
     if (callback) {
+      setRecovery(
+        callback === "registration"
+          ? "fresh"
+          : callback === "connected"
+            ? "status"
+            : "signin",
+      )
       if (callback === "connected") chatChanges?.postMessage(null)
       history.replaceState(null, "", location.pathname)
       const failures: Record<string, string> = {
         denied: "Authorization cancelled. Continue with ChatGPT to try again.",
+        registration:
+          "ChatGPT rejected the saved registration. Continue with ChatGPT starts a fresh registration. Your saved scans and daily usage stay on this device.",
+        grant:
+          "The sign-in code was rejected. Start again in this tab and use the newest sign-in page.",
+        scope:
+          "ChatGPT rejected the requested permissions. Check plan and workspace access before trying again.",
+        limited:
+          "ChatGPT is limiting sign-in requests. Wait before starting another sign-in.",
+        temporary:
+          "ChatGPT sign-in is temporarily unavailable. Try again later.",
+        storage:
+          "Listener could not save the registration. Check that the local app folder is writable and has space available.",
         expired:
           "Sign-in expired. Restart from this browser and finish within ten minutes.",
         exchange:
@@ -1997,7 +2018,10 @@ export function Survey({
     }
     if (loopback && c.provider === "ChatGPT" && mode === "AI") {
       let live = true
-      if (!callback) notify("")
+      if (!callback) {
+        notify("")
+        setRecovery("status")
+      }
       wait(true)
       api("chat/status", {})
         .then((data) => {
@@ -2006,6 +2030,7 @@ export function Survey({
           setModels(data.models || [])
           setLabels(data.labels || {})
           if (data.modelError) {
+            setRecovery("status")
             a.stopAI()
             a.configure({ ...defaults, expiresAt: data.expiresAt })
             notify(data.modelError)
@@ -2032,6 +2057,7 @@ export function Survey({
         })
         .catch((e) => {
           if (live) {
+            setRecovery("status")
             a.stopAI()
             a.configure(defaults)
             setModels([])
@@ -2053,6 +2079,7 @@ export function Survey({
         a.stopAI()
         a.configure(defaults)
         setModels([])
+        setRecovery("signin")
         notify("ChatGPT session expired. Sign in again to enable reviews.")
       },
       Math.max(0, c.expiresAt - Date.now()),
@@ -2684,12 +2711,14 @@ export function Survey({
           {c.provider === "ChatGPT" && authError && (
             <>
               <p role="alert">{authError}</p>
-              <button
-                disabled={loading}
-                onClick={() => reloadModels((n) => n + 1)}
-              >
-                Retry connection
-              </button>
+              {recovery === "status" && loopback && (
+                <button
+                  disabled={loading}
+                  onClick={() => reloadModels((n) => n + 1)}
+                >
+                  Retry connection
+                </button>
+              )}
             </>
           )}
           {c.provider === "ChatGPT" &&
@@ -2787,7 +2816,7 @@ export function Survey({
                   className="chatlogin"
                   data-oai-siwc-button=""
                   disabled={loading || !!a.queue.length}
-                  onClick={() => connect()}
+                  onClick={() => connect(recovery === "fresh")}
                 >
                   Continue with ChatGPT
                 </button>
