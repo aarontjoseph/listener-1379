@@ -8,7 +8,7 @@ import {
 import { campaigns, identity } from "./campaigns.mjs"
 import { registry } from "./registry.mjs"
 import { Interference } from "./InterferencePanel"
-import { caseIndex, reviewSheet } from "./cases.mjs"
+import { caseIndex } from "./cases.mjs"
 import historyEvents from "./case-history.json"
 const cases = caseIndex(historyEvents)
 const stageLabels: Record<string, string> = {
@@ -18,17 +18,8 @@ const stageLabels: Record<string, string> = {
   instrument: "Resolved · instrument",
   processing: "Resolved · processing",
 }
-function saveSheet(id: number, hash: string) {
-  const link = document.createElement("a")
-  link.href = URL.createObjectURL(
-    new Blob([reviewSheet(id, hash)], { type: "text/markdown" }),
-  )
-  link.download = "review-" + (id + 1) + ".md"
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
-}
 import { fetchWindow, createPacket, observationPath } from "./replay.mjs"
-import { Laboratory } from "./Laboratory"
+import { Laboratory, Worksheet } from "./Laboratory"
 import { RadioChecks, radioContext } from "./RadioChecks"
 import {
   pilotProgress,
@@ -378,11 +369,9 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
           </p>
         </div>
       )}
-      {hash && submissions[0]?.result.hits > 0 && (
+      {checked && checked.verified.hits > 0 && (
         <div>
-          <button onClick={() => saveSheet(id, hash)}>
-            Download review worksheet
-          </button>
+          <Worksheet packet={checked.packet} number={checked.verified.window} />
           <p>
             Complete it privately. To request scientific review, remove private
             information and open a{" "}

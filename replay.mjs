@@ -153,6 +153,9 @@ export async function createPacket(record, bytes, expectedId) {
   return { verified, packet }
 }
 export async function replayPacket(text) {
+  return (await verifiedPacket(text)).verified
+}
+export async function verifiedPacket(text) {
   if (typeof text !== "string" || text.length > packetLimit)
     throw Error("Replay file exceeds 2 MiB.")
   let packet
@@ -178,7 +181,7 @@ export async function replayPacket(text) {
   if (btoa(binary) !== packet.observationBase64)
     throw Error("Invalid observation encoding.")
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer
-  return replay(packet.evidence, bytes)
+  return { ...(await validate(packet.evidence, bytes, packet.evidence.id)), bytes }
 }
 
 // Recompute every file, even when it claims a key we already checked. Only

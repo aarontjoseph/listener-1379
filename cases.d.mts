@@ -7,3 +7,4 @@ type Event = {
 }
 export function caseIndex(events: unknown): Map<number, Event[]>
 export function reviewSheet(id: number, verifiedHash: string): string
+export function replayWorksheet(text: string): Promise<string>

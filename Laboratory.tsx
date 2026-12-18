@@ -7,6 +7,7 @@ import {
 } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
 import { prepareRegistry } from "./registry.mjs"
+import { replayWorksheet } from "./cases.mjs"
 import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
 import {
@@ -1168,7 +1169,48 @@ function DetectorCheck() {
     </section>
   )
 }
+export function Worksheet({
+  packet,
+  number,
+}: {
+  packet: string
+  number: number
+}) {
+  const [busy, setBusy] = useState(false)
+  const [failed, fail] = useState(false)
+  async function download() {
+    setBusy(true)
+    fail(false)
+    try {
+      const text = await replayWorksheet(packet)
+      const link = document.createElement("a")
+      link.href = URL.createObjectURL(
+        new Blob([text], { type: "text/markdown" }),
+      )
+      link.download = "review-" + number + ".md"
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch {
+      fail(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <button disabled={busy} onClick={download}>
+        Download review worksheet
+      </button>
+      {failed && (
+        <p role="alert">
+          Could not verify this worksheet. Replay the observation again.
+        </p>
+      )}
+    </>
+  )
+}
 function LocalReplay() {
+  const [packet, savePacket] = useState("")
   const [single, setResult] = useState<Awaited<
     ReturnType<typeof replayPacket>
   > | null>(null)
@@ -1187,6 +1229,7 @@ function LocalReplay() {
     active.current = ctl
     setBusy(true)
     setResult(null)
+    savePacket("")
     setAudit(null)
     choose(0)
     report("")
@@ -1203,8 +1246,10 @@ function LocalReplay() {
       }
       const file = files[0]
       if (file.size > packetLimit) throw Error("Replay file exceeds 2 MiB.")
-      const verified = await replayPacket(await file.text())
+      const text = await file.text()
+      const verified = await replayPacket(text)
       ctl.signal.throwIfAborted()
+      savePacket(text)
       setResult(verified)
     } catch (e) {
       warn(
@@ -1308,6 +1353,9 @@ function LocalReplay() {
             cannot establish signal origin, contributor identity or independent
             observation.
           </p>
+          {single && single.hits > 0 && (
+            <Worksheet packet={packet} number={single.window} />
+          )}
         </section>
       )}
     </>

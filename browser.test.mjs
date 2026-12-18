@@ -1252,6 +1252,19 @@ test(
           .getByText("Verified locally · 2 hits", { exact: true })
           .waitFor()
         await lab.getByText(/51 Peg · Window #263/).waitFor()
+        const offlineDownload = lab.waitForEvent("download")
+        await lab
+          .getByText("Download review worksheet", { exact: true })
+          .click()
+        const offlineSheet = readFileSync(
+          await (await offlineDownload).path(),
+          "utf8",
+        )
+        assert.match(offlineSheet, /1681\.417803/)
+        assert.doesNotMatch(
+          offlineSheet,
+          /observationBase64|submissions|pilot name/,
+        )
         const localFile = () => ({
           name: "PRIVATE.json",
           mimeType: "application/json",
@@ -1339,6 +1352,10 @@ test(
         const sheet = p.waitForEvent("download")
         await p.getByText("Download review worksheet", { exact: true }).click()
         assert.equal((await sheet).suggestedFilename(), "review-263.md")
+        assert.equal(
+          readFileSync(await (await sheet).path(), "utf8"),
+          offlineSheet,
+        )
         await p.getByText("Compare other pointings", { exact: true }).click()
         await p.getByText(/Checked 90 pointings/).waitFor()
         assert.equal(await p.locator(".matchTable").count(), 2)

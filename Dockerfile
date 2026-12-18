@@ -9,6 +9,7 @@ WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules/jose ./node_modules/jose
 COPY campaigns.mjs replay.mjs verify-evidence.mjs compute.mjs crosscheck.mjs window-hashes.json power.mjs ./
+COPY cases.mjs radio-diagnostics.json audit-cadence.mjs interference.mjs ./
 COPY timing-cluster.mjs cluster-hashes.json calibration.mjs interval.mjs methods.ts ./
 COPY detector-check.mjs detector-trial.mjs channel-check.mjs ./
 COPY local-schema.mjs backup.mjs ./

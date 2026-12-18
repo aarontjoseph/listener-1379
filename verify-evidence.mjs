@@ -2,7 +2,23 @@ import { readFileSync, statSync } from "node:fs"
 import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (recordFile === "--batch") {
+if (
+  recordFile === "--worksheet" &&
+  observationFile &&
+  process.argv.length === 4
+) {
+  try {
+    const { replayWorksheet } = await import("./cases.mjs")
+    const stat = statSync(observationFile)
+    if (!stat.isFile() || stat.size > packetLimit) throw Error()
+    console.log(await replayWorksheet(readFileSync(observationFile, "utf8")))
+  } catch {
+    console.error(
+      "Choose one verified replay file with a threshold crossing from this release.",
+    )
+    process.exitCode = 1
+  }
+} else if (recordFile === "--batch") {
   const paths = process.argv.slice(3)
   if (!paths.length || paths.length > 400) {
     console.error("Supply 1 to 400 replay files after --batch.")

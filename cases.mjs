@@ -1,6 +1,8 @@
 import hashes from "./window-hashes.json" with { type: "json" }
-import { count } from "./science.mjs"
+import { count, crossings, stability } from "./science.mjs"
 import { hostFor } from "./cadence.mjs"
+import { verifiedPacket } from "./replay.mjs"
+import diagnostics from "./radio-diagnostics.json" with { type: "json" }
 
 const resolutions = ["interference", "instrument", "processing"]
 const transitions = {
@@ -45,7 +47,80 @@ export function caseIndex(events, refs) {
   return index
 }
 
-export function reviewSheet(id, verifiedHash) {
+export async function replayWorksheet(text) {
+  const { verified, evidence, bytes } = await verifiedPacket(text)
+  if (!verified.hits)
+    throw Error("A review worksheet requires a flagged window.")
+  const notes = [
+    "## Verified measurement",
+    "",
+    "Campaign key · " + verified.key,
+    "Band · " + evidence.band,
+    "Source · " + evidence.provenance.source,
+    "",
+  ]
+  if (evidence.id < count) {
+    const data = new Float32Array(bytes)
+    const { result, details } = crossings(data, evidence.id)
+    const bins = stability(data, result.channel)
+    notes.push(
+      "Peak channel " +
+        result.channel +
+        " reached at least 1.25 times the row median in " +
+        bins.join(" / ") +
+        " rows across three successive blocks of 91 samples.",
+      "Scores are descriptive. No off-source control was recorded for this screen.",
+      "",
+      "| Channel | MHz | Robust score | Rows above threshold (of 273) |",
+      "| --- | --- | --- | --- |",
+      ...details.map(
+        (r) =>
+          "| " +
+          [r.channel, r.frequency.toFixed(6), r.score, r.persistent].join(
+            " | ",
+          ) +
+          " |",
+      ),
+    )
+  } else {
+    const row = diagnostics.find((r) => r.key === verified.key)
+    if (row?.hits.length !== verified.hits)
+      throw Error("Cadence diagnostics do not match this release.")
+    const m = evidence.measurement
+    notes.push(
+      m.input +
+        " initial hits · " +
+        m.recurring +
+        " recurring · " +
+        m.vetoed +
+        " vetoed by controls · " +
+        m.hits +
+        " retained",
+      "",
+      "The release also compares each retained hit with control pointings in " +
+        row.otherSequences +
+        " other archived sequences. These are counts of sequences at different times, without motion correction. Nearby frequencies may coincide by chance or through interference.",
+      "",
+      "| MHz | Drift (Hz/s) | S/N | ±10 Hz | ±100 Hz | ±600 Hz |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...row.hits.map(
+        (h) =>
+          "| " +
+          [
+            h.frequencyMHz.toFixed(6),
+            h.driftHzPerSecond,
+            h.snr,
+            h.controlMatchesWithin10Hz,
+            h.controlMatchesWithin100Hz,
+            h.controlMatchesWithin600Hz,
+          ].join(" | ") +
+          " |",
+      ),
+    )
+  }
+  return reviewSheet(evidence.id, verified.windowSha256, notes)
+}
+export function reviewSheet(id, verifiedHash, notes = []) {
   if (!Number.isInteger(id) || !verifiedHash || hashes[id] !== verifiedHash)
     throw Error("Replay this window first.")
   const method = id < count ? "persistent-1" : "cadence-1"
@@ -56,6 +131,8 @@ export function reviewSheet(id, verifiedHash) {
     "Window SHA-256 · " + verifiedHash,
     "Observation · /api/" + (id < count ? "data/" : "cadence/") + id,
     "Evidence · /api/evidence/" + id,
+    "",
+    ...notes,
     "",
     "## Reproduction",
     "Record the release or Git commit and whether you reproduced the measurement independently.",

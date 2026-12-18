@@ -1272,6 +1272,33 @@ test("leased window, validation, verification, session recovery and concurrency"
       record.id,
     )
     assert.deepEqual(await replayPacket(packet), verified)
+    const { replayWorksheet } = await import("./cases.mjs")
+    const sheet = await replayWorksheet(packet)
+    assert.ok(sheet.includes(verified.key))
+    assert.doesNotMatch(
+      sheet,
+      /PRIVATE REVIEW|submissions|player|observationBase64/,
+    )
+    if (record.id === 2) {
+      assert.ok(
+        sheet.includes(
+          stability(slice(2), record.measurement.channel).join(" / "),
+        ),
+      )
+      assert.ok(sheet.includes(record.measurement.frequency.toFixed(6)))
+    } else {
+      assert.ok(
+        sheet.includes("| 1681.417803 | -0.039412 | 10.627429 | 0 | 0 | 4 |"),
+      )
+    }
+    const modified = JSON.parse(packet)
+    modified.evidence.notes = "PRIVATE REVIEW"
+    assert.equal(await replayWorksheet(JSON.stringify(modified)), sheet)
+    modified.evidence.measurement.hits = 0
+    await assert.rejects(
+      replayWorksheet(JSON.stringify(modified)),
+      /measurement/,
+    )
     assert.doesNotMatch(packet, /PRIVATE REVIEW|"submissions"|"player"/)
     const obj = JSON.parse(packet)
     assert.deepEqual(
@@ -1303,6 +1330,13 @@ test("leased window, validation, verification, session recovery and concurrency"
     rmdirSync(temp)
   })
   const cliBatch = ["verify-evidence.mjs", "--batch", file, powerFile, file]
+  const worksheet = execFileSync(
+    process.execPath,
+    ["verify-evidence.mjs", "--worksheet", file],
+    { encoding: "utf8" },
+  )
+  assert.match(worksheet, /Verified measurement/)
+  assert.match(worksheet, /1681\.417803/)
   const audit = JSON.parse(
     execFileSync(process.execPath, cliBatch, { encoding: "utf8" }),
   )
