@@ -512,6 +512,12 @@ async function replayTransit(s: Star, saved?: Transit) {
     )
   return transit
 }
+const reviewInstructions =
+  "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. "
+// Every survey review must reserve at least the instructions and output.
+// The full measurement-dependent reserve is checked again under the ledger lock.
+const minimumReserve = (provider: string) =>
+  reserveSize(provider, reviewInstructions)
 function reviewPrompt(
   s: Star,
   report?: Pick<Report, "windowId" | "transit">,
@@ -524,7 +530,7 @@ function reviewPrompt(
       ? "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
       : "This planet screen contains no radio or biosignature evidence. Explain what measurements could change the priority for follow-up. "
   return (
-    "Review the supplied data as a skeptical SETI researcher in 65 words. Name the best follow-up measurement and explain one important uncertainty. Flux and radius are in Earth units, period in days. Estimated radii are model-derived. No life probabilities. " +
+    reviewInstructions +
     guidance +
     JSON.stringify({
       system: s.hostname,
@@ -1061,8 +1067,8 @@ export function useSurvey(
     const provider = config.provider
     const approval = approve(provider)
     const remaining = available(approval)
-    if (!remaining) {
-      warn("Enter a daily budget with tokens left for research.")
+    if (remaining < minimumReserve(provider)) {
+      warn("Too few tokens left to reserve an automatic review.")
       return false
     }
     settings.current = config
@@ -1076,7 +1082,7 @@ export function useSurvey(
     function refreshBudget() {
       if (!budget.current || controller.current) return
       const left = available(budget.current)
-      if (!left) stopAI()
+      if (left < minimumReserve(budget.current.provider)) stopAI()
       else arm(left)
     }
     window.addEventListener("storage", refreshBudget)
@@ -1286,8 +1292,13 @@ export function useSurvey(
               throw Error("Provider did not report usage. Reserve retained.")
             if (budget.current) {
               const remaining = available(budget.current)
-              if (remaining) arm(remaining)
-              else stopAI()
+              if (remaining >= minimumReserve(approval.provider)) arm(remaining)
+              else {
+                warn(
+                  "AI reviews stopped. Too few tokens remain for another review. Numerical scans can continue.",
+                )
+                stopAI()
+              }
             }
           } catch (e) {
             if (automatic && checkTime()) return
@@ -1826,7 +1837,9 @@ export function Survey({
         ? reviewPrompt(nextSaved)
         : ""
   const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
-  const missing = nextReserve ? nextReserve - available(approve(c.provider)) : 0
+  const remaining = mode === "AI" ? available(approve(c.provider)) : 0
+  const missing = nextReserve ? nextReserve - remaining : 0
+  const minimum = minimumReserve(c.provider)
   const savedTitles = {
     radio: "Radio windows",
     tess: "TESS transits",
@@ -2933,9 +2946,16 @@ export function Survey({
                       </p>
                     </div>
                   )}
+                  {remaining < minimum && (
+                    <p role="status">
+                      Automatic reviews need at least {minimum.toLocaleString()}{" "}
+                      tokens for instructions and output, plus the measurement
+                      data. Numerical scans work without AI.
+                    </p>
+                  )}
                   <button
                     className="primary"
-                    disabled={unavailable}
+                    disabled={unavailable || remaining < minimum}
                     onClick={() => {
                       if (a.enable()) open("")
                     }}

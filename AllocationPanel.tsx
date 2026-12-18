@@ -30,9 +30,12 @@ export function AllocationPanel({
       if (e.key === null || e.key === ledgerKey(provider)) update((n) => n + 1)
     }
     window.addEventListener("storage", refresh)
+    const local = () => change(preference(provider))
+    window.addEventListener("listener-budget", local)
     const timer = setInterval(() => update((n) => n + 1), 30000)
     return () => {
       window.removeEventListener("storage", refresh)
+      window.removeEventListener("listener-budget", local)
       clearInterval(timer)
     }
   }, [provider])
@@ -87,6 +90,13 @@ export function AllocationPanel({
       <strong>
         {left.toLocaleString()} of {cap.toLocaleString()} tokens left
       </strong>
+      {used > cap && (
+        <p role="alert">
+          Reported usage exceeds the current allocation by{" "}
+          {(used - cap).toLocaleString()} tokens. Further reviews are blocked
+          under this allocation. Numerical scans can continue.
+        </p>
+      )}
       {!locked && cap > 0 && (
         <button type="button" onClick={() => set({ ...setting, daily: 0 })}>
           Clear {provider} budget across tabs

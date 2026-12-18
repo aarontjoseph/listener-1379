@@ -212,11 +212,16 @@ async function dispatch<T extends { tokens?: number }>(
           " tokens. Check today's allocation.",
       )
     const record = ledger(provider)
+    function write(next: typeof record) {
+      localStorage.setItem(key, JSON.stringify(next))
+      // Storage events only reach other tabs. The survey and evidence
+      // controls in this tab also share the same allowance.
+      if (typeof window !== "undefined")
+        window.dispatchEvent(new Event("listener-budget"))
+    }
     // An interrupted request may still be charged. Keep its reserve on disk.
-    localStorage.setItem(
-      key,
-      JSON.stringify({ ...record, held: record.held + reserve }),
-    )
+    write({ ...record, held: record.held + reserve })
+    signal.throwIfAborted()
     let result: T
     try {
       result = await send(signal)
@@ -227,17 +232,11 @@ async function dispatch<T extends { tokens?: number }>(
         error instanceof ChatReviewError &&
         error.notSent
       )
-        localStorage.setItem(key, JSON.stringify(record))
+        write(record)
       throw error
     }
     if (reportedTokens(result.tokens))
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...record,
-          used: record.used + Number(result.tokens),
-        }),
-      )
+      write({ ...record, used: record.used + Number(result.tokens) })
     return result
   })
 }

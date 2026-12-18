@@ -842,6 +842,52 @@ test(
       },
     )
     await t.test(
+      "mobile ChatGPT budget blocks tiny grants, displays live holds and stops after an overrun",
+      async () => {
+        const p = await page(390, 844)
+        let calls = 0
+        let respond
+        await p.route("**/api/chat/review", async (r) => {
+          calls++
+          await new Promise((resolve) => {
+            respond = resolve
+          })
+          await r.fulfill({
+            json: { ai: "Simulated long review", tokens: 11234 },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        const daily = p.getByPlaceholder("Enter your total")
+        assert.ok(await enable.isDisabled())
+        await daily.fill("1000")
+        await p.getByText(/Automatic reviews need at least/).waitFor()
+        assert.ok(await enable.isDisabled())
+        await daily.fill("50000")
+        await enable.click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        const request = p.waitForRequest(origin + "/api/chat/review")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await request
+        await p.getByText(/AI · .*tokens/).click()
+        await p.getByText(/0 reported · [1-9][0-9,]* reserved/).waitFor()
+        respond()
+        await p
+          .getByText(
+            /Reported usage exceeds the current allocation by 1,234 tokens/,
+          )
+          .waitFor()
+        await p.getByText(/11,234 reported · 0 reserved/).waitFor()
+        assert.ok(await enable.isDisabled())
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        assert.equal(calls, 1)
+        await p.close()
+      },
+    )
+    await t.test(
       "malformed usage keeps the reserve and stops queued reviews without stopping probes",
       async () => {
         const p = await page(1440, 900)
