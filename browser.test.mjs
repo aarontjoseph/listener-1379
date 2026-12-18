@@ -14,7 +14,7 @@ import { benchmark as detectorDigest } from "./channel-check.mjs"
 
 test(
   "isolated desktop and mobile research flows",
-  { timeout: 200000 },
+  { timeout: 240000 },
   async (t) => {
     assert.ok(
       existsSync("hip.fil") && existsSync("dist/index.html"),
@@ -167,7 +167,17 @@ test(
           unexpected.push(url.origin)
           return route.abort()
         })
-        await p.goto(local + "/?setup=ai")
+        await p.goto(local)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText("Return to test app").waitFor()
+        await p.goBack()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(new URL(p.url()).search, "")
+        assert.equal(
+          await p.evaluate(() => history.state?.listenerSignIn),
+          undefined,
+        )
         const login = async () => {
           await p.getByText("Continue with ChatGPT", { exact: true }).click()
           await p.getByText("Return to test app").click()
@@ -195,6 +205,7 @@ test(
         )
         await login()
         assert.deepEqual(clients, [
+          "dynamic_agent_client",
           "dynamic_agent_client",
           "oaiapp_fixture",
           "dynamic_agent_client",
@@ -294,6 +305,48 @@ test(
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         await p.getByText(/Sign-in cookie missing/).waitFor()
         assert.equal(new URL(p.url()).origin, origin)
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
+      "cached history return revokes consent and rechecks ChatGPT without resetting the allocation",
+      async () => {
+        const p = await page(390, 844)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText("Stop auto", { exact: true }).waitFor()
+        await p.evaluate(() =>
+          window.dispatchEvent(
+            new PageTransitionEvent("pagehide", { persisted: true }),
+          ),
+        )
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        await p.evaluate(() =>
+          window.dispatchEvent(
+            new PageTransitionEvent("pageshow", { persisted: true }),
+          ),
+        )
+        await p.getByText(/Paused after navigation/).waitFor()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p
+          .getByText("Continue with ChatGPT", { exact: true })
+          .click({ trial: true })
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "50000",
+        )
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        await p.waitForFunction(() => !document.querySelector(".sending"))
         assert.equal(reviews.length, 0)
         await p.close()
       },

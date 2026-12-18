@@ -906,6 +906,21 @@ export function useSurvey(
     settings.current = defaults
     configure((c) => ({ ...c, key: "" }))
   }
+  function clearQueue(note = "Stopped") {
+    if (activeAuto.current) stopAuto(note)
+    waiting.current = waiting.current.filter((t) => running.current.has(t))
+    sync()
+    stopAI()
+  }
+  useEffect(() => {
+    // Browser history can freeze this document instead of unmounting it.
+    // Revoke consent synchronously before any queued work can resume.
+    const freeze = (event: PageTransitionEvent) => {
+      if (event.persisted) clearQueue("Paused after navigation")
+    }
+    window.addEventListener("pagehide", freeze)
+    return () => window.removeEventListener("pagehide", freeze)
+  }, [])
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1634,12 +1649,7 @@ export function useSurvey(
     configure,
     enable,
     stopAI,
-    clear: () => {
-      if (activeAuto.current) stopAuto()
-      waiting.current = waiting.current.filter((t) => running.current.has(t))
-      sync()
-      stopAI()
-    },
+    clear: () => clearQueue(),
   }
 }
 type Controls = ReturnType<typeof useSurvey>
@@ -1658,6 +1668,7 @@ export function Survey({
 }) {
   const [mode, open] = useState(
       location.search.includes("discovery=") ||
+        history.state?.listenerSignIn ||
         new URLSearchParams(location.search).get("setup") === "ai"
         ? "AI"
         : "",
@@ -1822,6 +1833,17 @@ export function Survey({
     published: "Published radii",
     estimated: "Estimated radii",
   }
+  useEffect(() => {
+    function resetReturn() {
+      if (!history.state?.listenerSignIn) return
+      const state = { ...history.state }
+      delete state.listenerSignIn
+      history.replaceState(state, "")
+    }
+    resetReturn()
+    window.addEventListener("pageshow", resetReturn)
+    return () => window.removeEventListener("pageshow", resetReturn)
+  }, [])
   async function connect(newAccount = false) {
     showForgotten(false)
     notify("")
@@ -1835,6 +1857,9 @@ export function Survey({
         await api("chat/ready", {
           state: new URL(url).searchParams.get("state"),
         })
+      // Back from an unfinished sign-in should reopen setup even when the
+      // browser reloads this history entry. Never persist the authorization URL.
+      history.replaceState({ ...history.state, listenerSignIn: true }, "")
       location.assign(url)
     } catch (e) {
       notify(String(e))
@@ -1859,7 +1884,7 @@ export function Survey({
     }
   }
   useEffect(() => {
-    if (!chatChanges || c.provider !== "ChatGPT") return
+    if (!loopback || c.provider !== "ChatGPT") return
     const changed = () => {
       showForgotten(false)
       remember(false)
@@ -1868,8 +1893,17 @@ export function Survey({
       setModels([])
       reloadModels((n) => n + 1)
     }
-    chatChanges.addEventListener("message", changed)
-    return () => chatChanges?.removeEventListener("message", changed)
+    const restored = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      wait(false)
+      changed()
+    }
+    window.addEventListener("pageshow", restored)
+    chatChanges?.addEventListener("message", changed)
+    return () => {
+      window.removeEventListener("pageshow", restored)
+      chatChanges?.removeEventListener("message", changed)
+    }
   }, [c.provider])
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
@@ -2035,7 +2069,8 @@ export function Survey({
             {hostFor(a.alerts[0])} · {a.alerts.length} new flagged{" "}
             {a.alerts.length === 1 ? "window" : "windows"} available for repeat
             analysis. Interference is possible.
-            {!a.auto && " Repeat checks this window’s archived data without AI."}
+            {!a.auto &&
+              " Repeat checks this window’s archived data without AI."}
             {!localOnly && " Results are public."}
           </p>
           <div className="bar">

@@ -424,7 +424,18 @@ function Review({
     [output, reply] = useState(""),
     [busy, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
-  useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => {
+    const freeze = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      controller.current?.abort()
+      keySet("")
+    }
+    window.addEventListener("pagehide", freeze)
+    return () => {
+      controller.current?.abort()
+      window.removeEventListener("pagehide", freeze)
+    }
+  }, [])
   const [models, setModels] = useState<string[]>([])
   const [connectionId, setConnectionId] = useState("")
   const [retry, retryConnection] = useState(0)
@@ -457,6 +468,10 @@ function Review({
       clearConnection()
       retryConnection((n) => n + 1)
     }
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) changed()
+    }
+    window.addEventListener("pageshow", restored)
     chatChanges?.addEventListener("message", changed)
     let current = true
     setChecking(true)
@@ -479,6 +494,7 @@ function Review({
       })
     return () => {
       current = false
+      window.removeEventListener("pageshow", restored)
       chatChanges?.removeEventListener("message", changed)
     }
   }, [provider, retry])
