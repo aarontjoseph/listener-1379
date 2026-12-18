@@ -181,30 +181,40 @@ export async function verifiedPacket(text) {
   if (btoa(binary) !== packet.observationBase64)
     throw Error("Invalid observation encoding.")
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0)).buffer
-  return { ...(await validate(packet.evidence, bytes, packet.evidence.id)), bytes }
+  return {
+    ...(await validate(packet.evidence, bytes, packet.evidence.id)),
+    bytes,
+  }
 }
 
 // Recompute every file, even when it claims a key we already checked. Only
 // trusted, recomputed fields go into the summary. Indices are one-based.
-export async function replayBatch(files, signal, progress) {
+export async function replayBatch(files, signal, progress, onFlag) {
   if (!Array.isArray(files) || !files.length || files.length > 400)
     throw Error("Choose 1 to 400 replay files.")
   const unique = new Map()
   const rejected = []
   for (const [i, file] of files.entries()) {
     signal?.throwIfAborted()
+    let packet
     try {
       const size = file.size
       if (!Number.isSafeInteger(size) || size < 1 || size > packetLimit)
         throw Error("Invalid file size.")
       const text = await file.text()
       signal?.throwIfAborted()
-      const row = await replayPacket(text)
-      unique.set(row.key, row)
+      packet = await verifiedPacket(text)
     } catch {
       rejected.push(i + 1)
     }
     signal?.throwIfAborted()
+    if (packet) {
+      const row = packet.verified
+      // Keep only the summary after this iteration. A worksheet failure is
+      // a processing error, not evidence that the input file was invalid.
+      if (row.hits && !unique.has(row.key)) onFlag?.(packet)
+      unique.set(row.key, row)
+    }
     progress?.(i + 1)
   }
   signal?.throwIfAborted()

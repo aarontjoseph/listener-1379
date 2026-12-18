@@ -1,7 +1,7 @@
 import hashes from "./window-hashes.json" with { type: "json" }
 import { count, crossings, stability } from "./science.mjs"
 import { hostFor } from "./cadence.mjs"
-import { verifiedPacket } from "./replay.mjs"
+import { replayBatch, verifiedPacket } from "./replay.mjs"
 import diagnostics from "./radio-diagnostics.json" with { type: "json" }
 
 const resolutions = ["interference", "instrument", "processing"]
@@ -48,7 +48,45 @@ export function caseIndex(events, refs) {
 }
 
 export async function replayWorksheet(text) {
-  const { verified, evidence, bytes } = await verifiedPacket(text)
+  return worksheet(await verifiedPacket(text))
+}
+
+export async function reviewBatch(files, signal, progress) {
+  const sheets = new Map()
+  const audit = await replayBatch(files, signal, progress, (packet) => {
+    sheets.set(packet.verified.key, worksheet(packet))
+  })
+  const flagged = audit.windows.filter((row) => row.hits)
+  const markdown = flagged.length
+    ? [
+        "# Radio follow-up",
+        "",
+        "Files checked · " + audit.files,
+        "Rejected files · " + audit.rejected.length,
+        "Duplicate files · " + audit.duplicates,
+        "Distinct verified windows · " + audit.windows.length,
+        "Flagged windows · " + flagged.length,
+        "",
+        "Only verified threshold crossings appear below. Replays of the same recording are not independent observations.",
+        "",
+        ...flagged.map(
+          (r) =>
+            "- Window " +
+            r.window +
+            " · " +
+            r.host +
+            " · " +
+            r.hits +
+            (r.hits === 1 ? " crossing" : " crossings"),
+        ),
+        "",
+        ...flagged.map((r) => "---\n\n" + sheets.get(r.key) + "\n"),
+      ].join("\n")
+    : ""
+  return { audit, markdown }
+}
+
+function worksheet({ verified, evidence, bytes }) {
   if (!verified.hits)
     throw Error("A review worksheet requires a flagged window.")
   const notes = [

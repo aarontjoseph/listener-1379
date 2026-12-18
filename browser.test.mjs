@@ -1361,6 +1361,17 @@ test(
         ])
         await lab.getByText("2 of 3 files verified").waitFor()
         await lab.getByText(/Failed checks at file positions 2/).waitFor()
+        const batchDownload = lab.waitForEvent("download")
+        await lab.getByText("Download flagged worksheets").click()
+        const batchText = readFileSync(
+          await (await batchDownload).path(),
+          "utf8",
+        )
+        assert.match(batchText, /Rejected files · 1/)
+        assert.match(batchText, /Duplicate files · 1/)
+        assert.equal(batchText.match(/## Verified measurement/g).length, 1)
+        assert.ok(batchText.includes(offlineSheet))
+        assert.doesNotMatch(batchText, /PRIVATE|observationBase64|player/)
         const reportDownload = lab.waitForEvent("download")
         await lab.getByText("Download replay audit").click()
         const reportText = readFileSync(
@@ -1383,6 +1394,10 @@ test(
         })
         await lab.getByText(/Published measurement does not match/).waitFor()
         assert.equal(await lab.getByText("Download replay audit").count(), 0)
+        assert.equal(
+          await lab.getByText("Download flagged worksheets").count(),
+          0,
+        )
         assert.equal(await lab.getByText(/Verified locally/).count(), 0)
         assert.deepEqual(requests, [])
         await lab.getByText("Radio registry", { exact: true }).click()

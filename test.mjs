@@ -1337,6 +1337,37 @@ test("leased window, validation, verification, session recovery and concurrency"
   )
   assert.match(worksheet, /Verified measurement/)
   assert.match(worksheet, /1681\.417803/)
+  const sheets = (...paths) =>
+    execFileSync(
+      process.execPath,
+      ["verify-evidence.mjs", "--worksheets", ...paths],
+      {
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    )
+  const book = sheets(file, powerFile, file)
+  assert.equal(book, sheets(powerFile, file, file))
+  assert.match(book, /Duplicate files · 1/)
+  assert.match(book, /Flagged windows · 2/)
+  assert.equal(book.match(/## Verified measurement/g).length, 2)
+  assert.ok(book.includes(worksheet.trim()))
+  assert.match(book, /Peak channel/)
+  assert.doesNotMatch(book, /private-filename|observationBase64|player/)
+  assert.throws(
+    () => sheets(file, join(temp, "PRIVATE")),
+    (err) => {
+      assert.equal(err.status, 1)
+      assert.match(err.stderr, /Excluded file positions 2/)
+      assert.match(err.stdout, /Rejected files · 1/)
+      assert.doesNotMatch(err.stdout + err.stderr, /PRIVATE/)
+      return true
+    },
+  )
+  const { reviewBatch } = await import("./cases.mjs")
+  const emptyBook = await reviewBatch([{ size: 1, text: async () => "{" }])
+  assert.equal(emptyBook.markdown, "")
+  assert.deepEqual(emptyBook.audit.rejected, [1])
   const audit = JSON.parse(
     execFileSync(process.execPath, cliBatch, { encoding: "utf8" }),
   )

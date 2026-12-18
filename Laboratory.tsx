@@ -7,7 +7,7 @@ import {
 } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
 import { prepareRegistry } from "./registry.mjs"
-import { replayWorksheet } from "./cases.mjs"
+import { replayWorksheet, reviewBatch } from "./cases.mjs"
 import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
 import {
@@ -1183,13 +1183,7 @@ export function Worksheet({
     fail(false)
     try {
       const text = await replayWorksheet(packet)
-      const link = document.createElement("a")
-      link.href = URL.createObjectURL(
-        new Blob([text], { type: "text/markdown" }),
-      )
-      link.download = "review-" + number + ".md"
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      saveMarkdown(text, "review-" + number + ".md")
     } catch {
       fail(true)
     } finally {
@@ -1209,7 +1203,15 @@ export function Worksheet({
     </>
   )
 }
+function saveMarkdown(text: string, filename: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }))
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 function LocalReplay() {
+  const [worksheets, setWorksheets] = useState("")
   const [packet, savePacket] = useState("")
   const [single, setResult] = useState<Awaited<
     ReturnType<typeof replayPacket>
@@ -1231,6 +1233,7 @@ function LocalReplay() {
     setResult(null)
     savePacket("")
     setAudit(null)
+    setWorksheets("")
     choose(0)
     report("")
     warn("")
@@ -1239,9 +1242,10 @@ function LocalReplay() {
         const update = (n: number) =>
           report("Checked " + n + " of " + files.length + " files")
         update(0)
-        const summary = await replayBatch(files, ctl.signal, update)
+        const summary = await reviewBatch(files, ctl.signal, update)
         ctl.signal.throwIfAborted()
-        setAudit(summary)
+        setAudit(summary.audit)
+        setWorksheets(summary.markdown)
         return
       }
       const file = files[0]
@@ -1332,6 +1336,15 @@ function LocalReplay() {
             </label>
           )}
           <button onClick={download}>Download replay audit</button>
+          {worksheets && (
+            <button
+              onClick={() =>
+                saveMarkdown(worksheets, "listener-radio-follow-up.md")
+              }
+            >
+              Download flagged worksheets
+            </button>
+          )}
         </section>
       )}
       {result && (

@@ -18,23 +18,33 @@ if (
     )
     process.exitCode = 1
   }
-} else if (recordFile === "--batch") {
+} else if (recordFile === "--batch" || recordFile === "--worksheets") {
   const paths = process.argv.slice(3)
   if (!paths.length || paths.length > 400) {
-    console.error("Supply 1 to 400 replay files after --batch.")
+    console.error("Supply 1 to 400 replay files after " + recordFile + ".")
     process.exitCode = 2
   } else {
-    const audit = await replayBatch(
-      paths.map((path) => ({
-        get size() {
-          const stat = statSync(path)
-          return stat.isFile() ? stat.size : 0
-        },
-        text: () => readFileSync(path, "utf8"),
-      })),
-    )
-    console.log(JSON.stringify(audit, null, 2))
-    if (audit.rejected.length) process.exitCode = 1
+    const files = paths.map((path) => ({
+      get size() {
+        const stat = statSync(path)
+        return stat.isFile() ? stat.size : 0
+      },
+      text: () => readFileSync(path, "utf8"),
+    }))
+    if (recordFile === "--worksheets") {
+      const { reviewBatch } = await import("./cases.mjs")
+      const { audit, markdown } = await reviewBatch(files)
+      if (markdown) process.stdout.write(markdown)
+      else console.error("No verified threshold crossings.")
+      if (audit.rejected.length) {
+        console.error("Excluded file positions " + audit.rejected.join(", "))
+        process.exitCode = 1
+      }
+    } else {
+      const audit = await replayBatch(files)
+      console.log(JSON.stringify(audit, null, 2))
+      if (audit.rejected.length) process.exitCode = 1
+    }
   }
 } else if (!recordFile || process.argv.length > 4) {
   console.error(
