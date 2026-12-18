@@ -218,6 +218,7 @@ test(
         await login()
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
         rejectSaved = true
+        const priorId = db.prepare("SELECT id FROM registrations").get().id
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         await p.getByText("Return to test app").click()
         await p.getByText(/ChatGPT rejected the saved registration/).waitFor()
@@ -233,6 +234,14 @@ test(
             .isDisabled(),
         )
         await login()
+        assert.equal(
+          db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,
+          1,
+        )
+        assert.notEqual(
+          db.prepare("SELECT id FROM registrations").get().id,
+          priorId,
+        )
         assert.equal(
           await p.getByPlaceholder("Enter your total").inputValue(),
           "25000",

@@ -14,7 +14,7 @@ For ChatGPT plan sign-in, [download the local app](https://listener-1379.netlify
 
 If you leave sign-in unfinished, use the browser’s Back button to return to AI setup and retry. Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open. Switching tabs alone does not end permission.
 
-If ChatGPT rejects a saved registration, select **Continue with ChatGPT** on that error screen to start fresh. This bypasses the rejected registration for the next attempt and preserves your scans and daily usage. A rejected code requires a new sign-in. If the provider is busy or limiting requests, wait before trying again. Listener never automatically resends the rejected code or enables reviews on reconnect.
+If ChatGPT rejects a saved registration, select **Continue with ChatGPT** on that error screen to start fresh. This bypasses the rejected registration for the next attempt and preserves your scans and daily usage. A successful account switch replaces the registration linked to this browser. An incomplete grant leaves the previous registration saved and the session disconnected. A rejected code requires a new sign-in. If the provider is busy or limiting requests, wait before trying again. Listener never automatically resends the rejected code or enables reviews on reconnect.
 
 If AI setup says **Signed in · Model access unavailable**, the local sign-in succeeded but Listener could not load an eligible model. **Retry connection** checks the model list again without sending a review. You can also disconnect or switch accounts. The daily share starts at 20% of your own token estimate. Retrying does not enable reviews.
 

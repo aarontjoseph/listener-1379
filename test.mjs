@@ -2075,8 +2075,10 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     exchanges = 0,
     tokenOverrides = {},
     denied = false
+  const registrationDb = new DatabaseSync(":memory:")
+  t.after(() => registrationDb.close())
   const chat = connection(
-    new DatabaseSync(":memory:"),
+    registrationDb,
     async (url, options) => {
       if (url.endsWith("/token")) {
         exchanges++
@@ -2179,6 +2181,21 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.equal(auth.get("client_id"), "dynamic_agent_client")
   assert.match(await call("/auth/callback?state=bad&code=test"), /expired/)
   assert.equal(exchanges, 0)
+  const registrations = () =>
+    registrationDb.prepare("SELECT * FROM registrations ORDER BY id").all()
+  denied = true
+  assert.match(
+    await call(
+      "/auth/callback?state=" +
+        auth.get("state") +
+        "&code=test&client_id=oaiapp_test",
+    ),
+    /permission/,
+  )
+  assert.deepEqual(registrations(), [])
+  assert.equal(cookies.registration, undefined)
+  denied = false
+  auth = new URL((await call("/api/chat/start")).url).searchParams
   const callback =
     "/auth/callback?state=" +
     auth.get("state") +
@@ -2457,6 +2474,40 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     assert.equal(current.connected, action === "start")
     assert.notEqual(current.connectionId, session.connectionId)
   }
+  registrationDb
+    .prepare("INSERT INTO registrations VALUES(?,?,?)")
+    .run("other", "separate-client", "separate-subject")
+  const previousRegistration = cookies.registration
+  const priorRows = registrations()
+  const fresh = async () => {
+    auth = new URL((await call("/api/chat/start", { newAccount: true })).url)
+      .searchParams
+    return callbackPath() + "&client_id=oaiapp_test"
+  }
+  denied = true
+  assert.match(await call(await fresh()), /permission/)
+  assert.equal(cookies.registration, previousRegistration)
+  assert.deepEqual(registrations(), priorRows)
+  assert.equal((await call("/api/chat/status")).connected, false)
+  denied = false
+  const changedCookie = await fresh()
+  cookies.registration = "registration=other"
+  assert.match(await call(changedCookie), /expired/)
+  assert.deepEqual(registrations(), priorRows)
+  cookies.registration = previousRegistration
+  assert.match(await call(await fresh()), /connected/)
+  assert.notEqual(cookies.registration, previousRegistration)
+  assert.equal(registrations().length, 2)
+  assert.equal(
+    registrations().some(
+      (r) => "registration=" + r.id === previousRegistration,
+    ),
+    false,
+  )
+  assert.deepEqual(
+    registrations().find((r) => r.id === "other"),
+    priorRows.find((r) => r.id === "other"),
+  )
   const remembered = cookies.registration
   assert.deepEqual(await call("/api/chat/disconnect"), { registered: true })
   assert.equal(cookies.registration, remembered)
@@ -2467,6 +2518,10 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   }
   assert.match(await call(callbackPath()), /expired/)
   assert.equal(cookies.registration, "registration=")
+  assert.deepEqual(
+    registrations().map((row) => row.id),
+    ["other"],
+  )
   cookies.registration = remembered
   assert.deepEqual(await call("/api/chat/status"), { connected: false })
   auth = new URL((await call("/api/chat/start")).url).searchParams

@@ -190,20 +190,12 @@ export function connection(db, request = fetch, jwks = keys) {
           (flow.saved && flow.saved.subject !== digest(payload.sub))
         )
           return back("invalid")
-        if (pending.get(state) !== flow || flow.expires <= Date.now())
-          return back("expired")
-        step = "storage"
-        const reg = flow.saved?.id || nonce()
-        db.prepare("INSERT OR REPLACE INTO registrations VALUES(?,?,?)").run(
-          reg,
-          client,
-          digest(payload.sub),
+        if (
+          pending.get(state) !== flow ||
+          flow.expires <= Date.now() ||
+          flow.registration !== cookie("registration")
         )
-        const cookies = [
-          stamp("registration", reg, 31536000),
-          stamp("authorize", "", 0),
-        ]
-        res.setHeader("Set-Cookie", cookies)
+          return back("expired")
         if (
           typeof tokens.access_token !== "string" ||
           !tokens.access_token.trim() ||
@@ -213,6 +205,37 @@ export function connection(db, request = fetch, jwks = keys) {
           !tokens.scope.split(/\s+/).includes("chatgpt.tokens.use.direct")
         )
           return back("permission")
+        // Do not retain a new identity on an incomplete grant. On a successful
+        // switch rotate the browser handle in place, leaving other browsers
+        // untouched. A forgotten or superseded registration must stay gone.
+        step = "storage"
+        const reg = flow.saved?.id || nonce()
+        if (flow.previous) {
+          const prior = flow.previous
+          const updated = db
+            .prepare(
+              "UPDATE registrations SET id=?,client=?,subject=? WHERE id=? AND client=? AND subject=?",
+            )
+            .run(
+              reg,
+              client,
+              digest(payload.sub),
+              prior.id,
+              prior.client,
+              prior.subject,
+            )
+          if (!updated.changes) return back("expired")
+        } else {
+          db.prepare("INSERT INTO registrations VALUES(?,?,?)").run(
+            reg,
+            client,
+            digest(payload.sub),
+          )
+        }
+        const cookies = [
+          stamp("registration", reg, 31536000),
+          stamp("authorize", "", 0),
+        ]
         const id = nonce(),
           ttl = Math.min(3600, Math.floor(tokens.expires_in))
         endSession(session)
@@ -234,12 +257,14 @@ export function connection(db, request = fetch, jwks = keys) {
       return send({ error: "Open Listener on its local origin." }, 403)
     if (path === "/api/chat/start") {
       cancelAuthorization()
-      const saved = body.newAccount
-        ? null
-        : db
-            .prepare("SELECT * FROM registrations WHERE id=?")
-            .get(cookie("registration"))
+      const registration = cookie("registration")
+      const previous = db
+        .prepare("SELECT * FROM registrations WHERE id=?")
+        .get(registration)
+      const saved = body.newAccount ? null : previous
       const flow = {
+        registration,
+        previous,
         saved,
         bind: nonce(),
         nonce: nonce(),
