@@ -3121,7 +3121,16 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   assert.equal(available(approve(provider)), 5000)
   assert.equal(calls, 0)
   edit(undefined)
-  await send(review)
+  const exactReserve = reserveSize(provider, prompt)
+  for (const runRemaining of [0, exactReserve - 1, NaN, Infinity, 3000.5]) {
+    await assert.rejects(
+      send(review, { ...approval, runRemaining }),
+      /Next review needs/,
+    )
+    assert.equal(available(approval), 5000)
+    assert.equal(calls, 0)
+  }
+  await send(review, { ...approval, runRemaining: exactReserve })
   assert.equal(available(approval), 4600)
   const reserve = reserveSize(provider, prompt)
   await assert.rejects(

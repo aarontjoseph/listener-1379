@@ -696,6 +696,55 @@ test(
       },
     )
     await t.test(
+      "parallel autonomous probes respect a smaller token budget and disclose run overruns",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let calls = 0
+        await p.route("**/api/chat/review", (r) => {
+          calls++
+          return r.fulfill({
+            json: { ai: "Mock", tokens: calls === 1 ? 3500 : 5200 },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("100000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const consent = p.getByLabel("Include enabled AI reviews")
+        const limit = p.getByLabel("Run token budget")
+        const start = p.getByText("Auto scan", { exact: true })
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await consent.check()
+        assert.equal(await limit.inputValue(), "0")
+        for (const [budget, expected, summary] of [
+          ["1000", 0, /Next review needs a reserve/],
+          ["5000", 1, /Too few tokens for another review this run/],
+          ["5000", 2, /Over budget by 200 tokens/],
+        ]) {
+          await consent.check()
+          await limit.selectOption(budget)
+          await start.click()
+          await p.getByText(summary).waitFor()
+          await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+          assert.equal(calls, expected)
+          assert.equal(await consent.isChecked(), false)
+        }
+        const state = await p.evaluate(() => ({
+          ledger: JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+          scans: Object.keys(JSON.parse(localStorage.getItem("survey1")))
+            .length,
+        }))
+        assert.equal(state.scans, 9)
+        assert.equal(state.ledger.used, 8700)
+        assert.equal(state.ledger.held, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered AI reviews spend only on published planet matches and validated radio flags",
       async () => {
         const p = await page(390, 844)

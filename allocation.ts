@@ -5,6 +5,7 @@ export type Approval = {
   limit: number
   revision?: string
   expired?: () => boolean
+  runRemaining?: number
 }
 
 export const dayKey = (date = new Date()) =>
@@ -145,6 +146,7 @@ export function reportedTokens(tokens: unknown): tokens is number {
     typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
   )
 }
+export class RunBudgetError extends Error {}
 export class ChatReviewError extends Error {
   readonly status: number
   readonly notSent: boolean
@@ -215,6 +217,16 @@ async function dispatch<T extends { tokens?: number }>(
     if (approval.expired?.()) throw Error("Scan time limit reached.")
     const reserve = reserveSize(provider, prompt)
     if (day !== dayKey()) throw Error("New day. Enable reviews again.")
+    if (
+      approval.runRemaining !== undefined &&
+      (!Number.isSafeInteger(approval.runRemaining) ||
+        approval.runRemaining < reserve)
+    )
+      throw new RunBudgetError(
+        "Next review needs a reserve of " +
+          reserve.toLocaleString() +
+          " tokens.",
+      )
     if (available(approval) < reserve)
       throw Error(
         "This review needs a reserve of " +

@@ -60,6 +60,7 @@ type ScanTask = {
 }
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
+const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
   all: "All eligible results",
   flags: "Radio flags only",
@@ -408,6 +409,7 @@ import {
   withAllocation,
   chatFailure,
   ChatReviewError,
+  RunBudgetError,
   type Approval,
 } from "./allocation"
 type Report = {
@@ -781,7 +783,10 @@ export function useSurvey(
   const remainingScans = useRef(Infinity)
   const autoConsent = useRef(false)
   const [reviewLimit, setReviewLimit] = useState(0)
+  const [runTokenLimit, setRunTokenLimit] = useState(0)
   const autoReviews = useRef<{
+    tokenLimit: number
+    tokenStop?: string
     filter: ReviewFilter
     skipped: number
     limit: number
@@ -1351,7 +1356,17 @@ export function useSurvey(
           const timer = setTimeout(() => ctl.abort(), 60000)
           try {
             const reviewed = await reviewOnce(
-              automatic ? { ...approval, expired } : approval,
+              automatic
+                ? {
+                    ...approval,
+                    expired,
+                    // Read the balance inside the serialized review chain.
+                    runRemaining:
+                      runStats && runStats.tokenLimit
+                        ? runStats.tokenLimit - runStats.tokens
+                        : undefined,
+                  }
+                : approval,
               settings.current,
               s,
               report,
@@ -1369,6 +1384,14 @@ export function useSurvey(
               else stats.unmetered = true
               if (stats.limit && stats.completed >= stats.limit)
                 autoConsent.current = false
+              if (
+                stats.tokenLimit &&
+                stats.tokenLimit - stats.tokens <
+                  minimumReserve(approval.provider)
+              ) {
+                stats.tokenStop = "Too few tokens for another review this run."
+                autoConsent.current = false
+              }
             }
             if (!reportedTokens(reviewed.tokens))
               throw Error("Provider did not report usage. Reserve retained.")
@@ -1383,6 +1406,11 @@ export function useSurvey(
               }
             }
           } catch (e) {
+            if (runStats && e instanceof RunBudgetError) {
+              runStats.tokenStop = e.message
+              autoConsent.current = false
+              return
+            }
             if (
               runStats &&
               e instanceof ChatReviewError &&
@@ -1677,6 +1705,8 @@ export function useSurvey(
     flaggedWindow: flaggedWindow.current,
     reviewLimit,
     setReviewLimit,
+    runTokenLimit,
+    setRunTokenLimit,
     autoReviews: autoReviews.current,
     autoAIEnabled: autoConsent.current,
     minutes,
@@ -1719,6 +1749,7 @@ export function useSurvey(
         (mode === "Watch" &&
           (!minutes || !network.ready || !!network.offline)) ||
         !reviewLimits.includes(reviewLimit) ||
+        !runTokenLimits.includes(runTokenLimit) ||
         !reviewOptions(mode).includes(filter) ||
         !Number.isSafeInteger(scanLimit) ||
         scanLimit < 0 ||
@@ -1748,6 +1779,7 @@ export function useSurvey(
             filter,
             skipped: 0,
             limit: reviewLimit,
+            tokenLimit: runTokenLimit,
             completed: 0,
             tokens: 0,
             unmetered: false,
@@ -2183,6 +2215,17 @@ export function Survey({
           stats.skipped +
           " outside filter"}
       {stats.unmetered && " · Last review unmetered, reserve retained"}
+      {stats.tokenLimit > 0 && (
+        <>
+          {" · "}
+          {stats.tokenLimit.toLocaleString()} token run budget
+          {stats.tokens > stats.tokenLimit
+            ? " · Over budget by " +
+              (stats.tokens - stats.tokenLimit).toLocaleString() +
+              " tokens."
+            : stats.tokenStop && " · " + stats.tokenStop}
+        </>
+      )}
       {a.auto && !a.autoAIEnabled && " · Continuing scans without AI"}
     </p>
   )
@@ -2720,14 +2763,41 @@ export function Survey({
                     <option key={n} value={n}>
                       {n
                         ? n + (n === 1 ? " review" : " reviews")
+                        : "No count limit"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Run token budget
+                <select
+                  aria-label="Run token budget"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={a.runTokenLimit}
+                  onChange={(e) => a.setRunTokenLimit(Number(e.target.value))}
+                >
+                  {runTokenLimits.map((n) => (
+                    <option key={n} value={n}>
+                      {n
+                        ? n.toLocaleString() + " tokens"
                         : "Daily allocation only"}
                     </option>
                   ))}
                 </select>
               </label>
               <p>
-                Applies across all auto probes for this run. Reviews use today's
-                allocation. Numerical scans continue after reviews stop.
+                All auto probes share these limits. Numerical scans continue
+                after reviews stop.
+                {a.runTokenLimit > 0 && (
+                  <>
+                    {" "}
+                    Up to{" "}
+                    {Math.min(a.runTokenLimit, a.credits).toLocaleString()}{" "}
+                    tokens available from today's allocation. Reviews stop if
+                    the next reserve won't fit. Actual usage can exceed the
+                    estimate.
+                  </>
+                )}
               </p>
             </>
           )}
