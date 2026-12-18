@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { chromium } from "playwright-core"
 import { once } from "node:events"
+import { execFileSync } from "node:child_process"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { generateKeyPair, SignJWT } from "jose"
@@ -1599,6 +1600,73 @@ test(
         assert.equal(await p.locator(".matchTable").count(), 0)
         await p.getByText("Compare 16 targets", { exact: true }).click()
         await p.getByText(/0 retained hits/).waitFor()
+        assert.equal(requests.filter((r) => r.method() === "POST").length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
+      "mobile archive survey resumes verified bands and matches the offline audit",
+      async () => {
+        const p = await page(390, 844)
+        const requests = []
+        p.on("request", (r) => requests.push(r))
+        let held
+        await p.route(
+          origin + "/api/cadence/257",
+          (r) => {
+            held = r
+          },
+          { times: 1 },
+        )
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Archive", { exact: true }).click()
+        const second = p.waitForRequest(origin + "/api/cadence/257")
+        await p.getByText("Scan all nine bands").click()
+        await second
+        await p.getByText("Stop archive survey").click()
+        await p.getByText(/Survey stopped · 1 of 9/).waitFor()
+        await held.abort().catch(() => {})
+        const resume = p.getByText("Resume archive survey")
+        await p.route(
+          origin + "/api/cadence/257",
+          (r) => r.fulfill({ json: [] }),
+          { times: 1 },
+        )
+        await resume.click()
+        await p.getByText(/verification failed · 1 of 9/).waitFor()
+        const save = p.getByText("Download full comparison")
+        assert.equal(await save.count(), 0)
+        await resume.click()
+        await p.getByText(/All 144 windows checked/).waitFor({ timeout: 45000 })
+        await p.getByText("24 retained hits in 15 windows").waitFor()
+        const rows = p.locator(".matchTable").first().locator("tbody td")
+        assert.deepEqual(await rows.allTextContents(), [
+          "13",
+          "11",
+          "22",
+          "2",
+          "24",
+          "0",
+        ])
+        await p.getByLabel("Survey window").selectOption("263")
+        const downloading = p.waitForEvent("download")
+        await save.click()
+        const actual = JSON.parse(
+          readFileSync(await (await downloading).path(), "utf8"),
+        )
+        const expected = JSON.parse(
+          execFileSync(process.execPath, ["audit-cadence.mjs"], {
+            encoding: "utf8",
+            maxBuffer: 8000000,
+          }),
+        )
+        assert.deepEqual(actual, expected)
+        const urls = requests
+          .map((r) => r.url())
+          .filter((u) => u.includes("/api/cadence/"))
+        assert.equal(new Set(urls).size, 144)
+        assert.equal(urls.filter((u) => u.endsWith("/256")).length, 1)
         assert.equal(requests.filter((r) => r.method() === "POST").length, 0)
         await p.close()
       },

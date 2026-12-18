@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Interference, loadBand } from "./InterferencePanel"
+import {
+  ArchiveResults,
+  auditBand,
+  Interference,
+  loadBand,
+} from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
 import { prepareRegistry } from "./registry.mjs"
 import { measure } from "./probe"
@@ -687,6 +692,11 @@ function Search({ mode }: { mode: string }) {
   >(null)
   const [start, changeBand] = useState(258)
   const [loaded, cache] = useState<Band>([])
+  const [audits, saveAudits] = useState<
+    Awaited<ReturnType<typeof auditBand>>[]
+  >([])
+  const [auditStatus, reportAudit] = useState("")
+  const [auditing, setAuditing] = useState(false)
   const [selected, inspect] = useState(0)
   const task = useRef<AbortController | null>(null)
   useEffect(() => () => task.current?.abort(), [])
@@ -747,6 +757,50 @@ function Search({ mode }: { mode: string }) {
       status("Pulse scan stopped. No partial results saved.")
     } finally {
       task.current = null
+    }
+  }
+  async function surveyArchive() {
+    const ctl = new AbortController()
+    task.current = ctl
+    setAuditing(true)
+    let completed = audits
+    try {
+      while (completed.length < 9) {
+        const progress = (n: number) =>
+          reportAudit(
+            "Band " +
+              (completed.length + 1) +
+              " of 9 · " +
+              (16 * completed.length + n) +
+              " / 144 windows loaded",
+          )
+        progress(0)
+        const results = await auditBand(
+          256 + completed.length,
+          ctl.signal,
+          progress,
+        )
+        ctl.signal.throwIfAborted()
+        // Commit whole bands only. Drop raw lists before the next download.
+        completed = [...completed, results]
+        saveAudits(completed)
+      }
+      reportAudit("All 144 windows checked · 9 bands complete")
+    } catch {
+      reportAudit(
+        (ctl.signal.aborted
+          ? "Survey stopped"
+          : "Band download or verification failed") +
+          " · " +
+          completed.length +
+          " of 9 bands complete. Retry starts at band " +
+          (completed.length + 1) +
+          ".",
+      )
+    } finally {
+      ctl.abort()
+      task.current = null
+      setAuditing(false)
     }
   }
   async function archive() {
@@ -906,9 +960,9 @@ function Search({ mode }: { mode: string }) {
             className="primary"
             onClick={() => run(archive)}
           >
-            {busy ? "Comparing directions…" : "Compare 16 targets"}
+            {busy && !auditing ? "Comparing directions…" : "Compare 16 targets"}
           </button>
-          {busy && (
+          {busy && !auditing && (
             <button onClick={() => task.current?.abort()}>
               Cancel comparison
             </button>
@@ -958,6 +1012,27 @@ function Search({ mode }: { mode: string }) {
               ))}
             </>
           )}
+          <h2>Survey all nine bands</h2>
+          <p>
+            Check 144 windows across 16 stars and compare retained frequencies
+            with 90 other pointings per hit. Downloads about 12 MB. Stay in
+            Archive to keep progress.
+          </p>
+          {auditing ? (
+            <button onClick={() => task.current?.abort()}>
+              Stop archive survey
+            </button>
+          ) : (
+            audits.length < 9 && (
+              <button disabled={busy} onClick={() => run(surveyArchive)}>
+                {audits.length
+                  ? "Resume archive survey"
+                  : "Scan all nine bands"}
+              </button>
+            )
+          )}
+          {auditStatus && <p role="status">{auditStatus}</p>}
+          <ArchiveResults bands={audits} />
         </>
       )}
       {mode === "Open research" && (

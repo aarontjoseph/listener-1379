@@ -1,17 +1,98 @@
 import { useEffect, useRef, useState } from "react"
 import { bandWindows, interferenceReport, type Band } from "./interference.mjs"
-import { fetchWindow } from "./replay.mjs"
+import { checkedCadence, fetchWindow } from "./replay.mjs"
 import type { Scan } from "./cadence.mjs"
 
 type Report = ReturnType<typeof interferenceReport>
-function download(report: Report) {
+function download(report: Report | Report[]) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
     new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
   )
-  link.download = "interference-" + report.window + ".json"
+  link.download =
+    "interference-" + (Array.isArray(report) ? "all" : report.window) + ".json"
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+export async function auditBand(
+  first: number,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+) {
+  const band = await loadBand(first, signal, undefined, progress)
+  const reports: Report[] = []
+  for (const { id, scans } of band) {
+    const result = checkedCadence(scans, id)
+    if (!result.hits) continue
+    const report = interferenceReport(id, band)
+    if (report.candidates.length !== result.hits)
+      throw Error("Hit count mismatch")
+    reports.push(report)
+  }
+  return reports
+}
+
+export function ArchiveResults({ bands }: { bands: Report[][] }) {
+  const [selected, choose] = useState(0)
+  const reports = bands.flat().sort((a, b) => a.window - b.window)
+  const hits = reports.flatMap((r) => r.candidates)
+  const current = reports.find((r) => r.window === selected) ?? reports[0]
+  if (!current) return null
+  return (
+    <section className="evidenceCheck" aria-label="Archive survey results">
+      <strong>
+        {hits.length} retained hits in {reports.length} windows
+      </strong>
+      <p>Hits with at least one match in other sequences’ controls</p>
+      <table className="matchTable">
+        <thead>
+          <tr>
+            <th>Range</th>
+            <th>Matched</th>
+            <th>Unmatched</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[10, 100, 600].map((hz) => {
+            const matched = hits.filter((h) =>
+              h.sensitivity.some((s) => s.toleranceHz === hz && s.control > 0),
+            ).length
+            return (
+              <tr key={hz}>
+                <th>±{hz} Hz</th>
+                <td>{matched}</td>
+                <td>{hits.length - matched}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p>
+        These checks reuse archived observations from different times. A missing
+        match cannot establish a celestial origin.
+      </p>
+      {bands.length === 9 && (
+        <button onClick={() => download(reports)}>
+          Download full comparison
+        </button>
+      )}
+      <label>
+        Survey window{" "}
+        <select
+          value={current.window}
+          onChange={(e) => choose(Number(e.target.value))}
+        >
+          {reports.map((r) => (
+            <option key={r.window} value={r.window}>
+              {r.host} · #{r.window}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Comparison key={current.window} report={current} />
+    </section>
+  )
 }
 
 export async function loadBand(
@@ -104,65 +185,66 @@ export function Interference({
             </button>
           </div>
         ))}
-      {report && (
-        <>
-          <p role="status">
-            Checked 90 pointings across {report.comparisonDirections} other
-            sequences.
-          </p>
-          <p>
-            Each column counts sequences with a match. A sequence can have both
-            target and control matches.
-          </p>
-          {report.candidates.map((hit, i) => (
-            <details key={i} open={i === 0}>
-              <summary>{hit.frequencyMHz.toFixed(6)} MHz</summary>
-              <table className="matchTable">
-                <thead>
-                  <tr>
-                    <th>Range</th>
-                    <th>Target</th>
-                    <th>Control</th>
-                    <th>Any</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {hit.sensitivity.map((row) => (
-                    <tr key={row.toleranceHz}>
-                      <th>±{row.toleranceHz} Hz</th>
-                      <td>{row.target}</td>
-                      <td>{row.control}</td>
-                      <td>{row.any}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p>
-                At ±600 Hz, ten nearby comparison frequencies had a median of{" "}
-                {hit.nearbyMedian} matching sequences.
-              </p>
-              <details>
-                <summary>
-                  Inspect {hit.matches.length} matching pointings
-                </summary>
-                {hit.matches.map((m) => (
-                  <div key={m.window + "-" + m.pointing} className="record">
-                    <span>
-                      {m.host} · #{m.window} · {m.role} · pointing {m.pointing}
-                    </span>
-                    <span>
-                      {m.nearest.deltaHz > 0 ? "+" : ""}
-                      {m.nearest.deltaHz} Hz
-                    </span>
-                  </div>
-                ))}
-              </details>
-            </details>
-          ))}
-          <p>{report.limitations}</p>
-          <button onClick={() => download(report)}>Download comparison</button>
-        </>
-      )}
+      {report && <Comparison report={report} />}
     </section>
+  )
+}
+function Comparison({ report }: { report: Report }) {
+  return (
+    <>
+      <p role="status">
+        Checked 90 pointings across {report.comparisonDirections} other
+        sequences.
+      </p>
+      <p>
+        Each column counts sequences with a match. A sequence can have both
+        target and control matches.
+      </p>
+      {report.candidates.map((hit, i) => (
+        <details key={i} open={i === 0}>
+          <summary>{hit.frequencyMHz.toFixed(6)} MHz</summary>
+          <table className="matchTable">
+            <thead>
+              <tr>
+                <th>Range</th>
+                <th>Target</th>
+                <th>Control</th>
+                <th>Any</th>
+              </tr>
+            </thead>
+            <tbody>
+              {hit.sensitivity.map((row) => (
+                <tr key={row.toleranceHz}>
+                  <th>±{row.toleranceHz} Hz</th>
+                  <td>{row.target}</td>
+                  <td>{row.control}</td>
+                  <td>{row.any}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            At ±600 Hz, ten nearby comparison frequencies had a median of{" "}
+            {hit.nearbyMedian} matching sequences.
+          </p>
+          <details>
+            <summary>Inspect {hit.matches.length} matching pointings</summary>
+            {hit.matches.map((m) => (
+              <div key={m.window + "-" + m.pointing} className="record">
+                <span>
+                  {m.host} · #{m.window} · {m.role} · pointing {m.pointing}
+                </span>
+                <span>
+                  {m.nearest.deltaHz > 0 ? "+" : ""}
+                  {m.nearest.deltaHz} Hz
+                </span>
+              </div>
+            ))}
+          </details>
+        </details>
+      ))}
+      <p>{report.limitations}</p>
+      <button onClick={() => download(report)}>Download comparison</button>
+    </>
   )
 }

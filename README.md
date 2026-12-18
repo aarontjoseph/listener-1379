@@ -98,6 +98,8 @@ Open Research lab → Calibration to plant synthetic carriers in local copies of
 
 After tuning, a reviewer can [generate a fresh offline trial](CONTRIBUTING.md#test-a-frozen-method-on-fresh-samples) and compare methods on the same 16 unlabeled inputs. The score separates recovered injections from interference flags. This works in the local ZIP without a telescope download.
 
+In **Research lab → Archive**, select **Scan all nine bands** to check 144 radio windows across 16 stars automatically. Keep Archive open to pause and resume at the last complete band. The survey downloads about 12 MB, verifies each input and runs two cadence implementations locally. It uses no AI, public claims or points. The table shows how many retained hits have matches in other sequences’ control observations as you widen the frequency tolerance. Select a window for the evidence or download the completed comparison as JSON. Repeat the same survey offline with `node audit-cadence.mjs`.
+
 ## Split a calibration run across machines
 
 Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.
