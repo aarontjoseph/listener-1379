@@ -88,13 +88,14 @@ export const map = {
   yaw: 4.8,
   pitch: 0.4,
   visited: [] as string[],
+  bookmarks: new Set<string>(),
 }
 export function changeZoom(f: number) {
   map.zoom = Math.min(7, Math.max(0.38, map.zoom * f))
 }
 export async function mount(
   el: HTMLElement,
-  select: (s: Star) => void,
+  select: (s: Star, saveOnly: boolean) => void,
   backend: (s: string) => void,
   home: () => void,
 ) {
@@ -126,7 +127,7 @@ export async function mount(
     b.setAttribute("aria-label", name(s))
     b.textContent = name(s)
     layer.append(b)
-    b.onclick = () => select(s)
+    b.onclick = (event) => select(s, event.shiftKey)
     return b
   })
   const scale = document.querySelector<HTMLElement>("#scale")!
@@ -152,6 +153,7 @@ export async function mount(
     lastTop: string[] | undefined,
     lastQueued: string[] | undefined,
     lastVisited: string[] | undefined,
+    lastBookmarks: Set<string> | undefined,
     lastFlights = -1
   let animating = false
   let gpu: ((w: number, h: number, q: number) => void) | undefined
@@ -184,6 +186,7 @@ export async function mount(
       lastTop !== paths.top ||
       lastQueued !== paths.queued ||
       lastVisited !== map.visited ||
+      lastBookmarks !== map.bookmarks ||
       lastFlights !== paths.flightRevision
     const state = [
       w,
@@ -232,6 +235,7 @@ export async function mount(
       lastTop = paths.top
       lastQueued = paths.queued
       lastVisited = map.visited
+      lastBookmarks = map.bookmarks
       lastFlights = paths.flightRevision
       done = new Set(lastDone)
       priorityHosts = new Set(lastTop)
@@ -370,6 +374,7 @@ export async function mount(
       const cls =
         (on ? "selected " : label ? "label " : "") +
         (map.coverage && seen ? "visited " : "") +
+        (map.bookmarks.has(s.hostname) ? "bookmarked " : "") +
         (paths.flights.has(s.hostname)
           ? "scanning "
           : done.has(s.hostname)

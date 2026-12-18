@@ -1554,6 +1554,62 @@ test(
       },
     )
     await t.test(
+      "saved planet runs freeze the ranked list and skip radio bookmarks and earlier screens",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Saved")
+        const start = p.getByText("Auto scan", { exact: true })
+        assert.ok(await start.isDisabled())
+        await p.getByText("Choose saved targets", { exact: true }).click()
+        for (const name of ["55 Cancri", "TRAPPIST-1", "HIP 35136"]) {
+          await p.getByPlaceholder("Find a star system").fill(name)
+          const b = p.getByLabel("Bookmark " + name, { exact: true })
+          await b.click()
+          assert.equal(await b.getAttribute("aria-pressed"), "true")
+        }
+        await p.locator("article").getByTitle("Close", { exact: true }).click()
+        assert.equal(
+          await mode.locator("option:checked").textContent(),
+          "Saved planets · 2",
+        )
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          null,
+        )
+        await p.getByLabel("1 parallel probes").click()
+        await start.click()
+        const star = p.locator('.markers [aria-label="Gliese 12"]')
+        await star.dispatchEvent("click", { shiftKey: true })
+        await p
+          .locator(".markers .bookmarked[aria-label='Gliese 12']")
+          .waitFor({ state: "attached" })
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        const log = () =>
+          p.evaluate(() =>
+            Object.keys(JSON.parse(localStorage.getItem("survey1"))),
+          )
+        assert.deepEqual(await log(), ["TRAPPIST-1", "55 Cnc"])
+        await p.reload()
+        await mode.selectOption("Saved")
+        assert.equal(
+          await mode.locator("option:checked").textContent(),
+          "Saved planets · 1",
+        )
+        await start.click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.ok(await start.isDisabled())
+        assert.deepEqual(await log(), ["TRAPPIST-1", "55 Cnc", "Gliese 12"])
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "autonomous catalog matches separate published and estimated radii and export only public measurements",
       async () => {
         const p = await page(390, 844)

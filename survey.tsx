@@ -18,6 +18,7 @@ import "./survey.css"
 import { campaignCoverage } from "./standings"
 type AutoMode =
   | "Planets"
+  | "Saved"
   | "Nearby"
   | "Matches"
   | "TESS"
@@ -482,6 +483,7 @@ async function interpret(
 export function useSurvey(
   network: ReturnType<typeof useResearch>,
   choose: (s: Star | null) => void,
+  bookmarks: string[],
 ) {
   const [records, set] = useState<Records>(() => {
     try {
@@ -500,6 +502,16 @@ export function useSurvey(
   const [error, warn] = useState("")
   const [auto, automate] = useState<AutoMode | null>(null)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
+  const savedRun = useRef<Star[]>([])
+  const savedPlanets = useMemo(() => {
+    const names = new Set(bookmarks)
+    return ranked.filter((t) => !radio(t) && names.has(t.hostname))
+  }, [bookmarks])
+  // Never expand a running set of approved targets when another tab saves stars.
+  const savedPool = auto === "Saved" ? savedRun.current : savedPlanets
+  const savedTargets = savedPool.filter(
+    (t) => !records[t.hostname] && !queue.includes(t),
+  )
   const [center, setCenter] = useState<Star | null>(null)
   const [radius, setRadius] = useState(10)
   const vicinity = useMemo(
@@ -1230,6 +1242,7 @@ export function useSurvey(
     if (auto === "TESS") fill(tessTargets)
     if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
     if (auto === "Nearby") fill(nearby)
+    if (auto === "Saved") fill(savedTargets)
     if (!next.length) {
       // Watch uses the existing network poll. An empty queue must not
       // register a guest, send a claim or schedule its own retry timer.
@@ -1262,17 +1275,29 @@ export function useSurvey(
       ]),
     ]
     const highlighted =
-      scanMode === "Nearby"
-        ? nearby.slice(0, 5)
-        : scanMode === "Matches"
-          ? matchTargets.slice(0, 5)
-          : scanMode === "TESS"
-            ? tessTargets.filter((s) => !queue.includes(s))
-            : [initial, ...suggestions.slice(0, 5)]
+      scanMode === "Saved"
+        ? savedTargets.slice(0, 5)
+        : scanMode === "Nearby"
+          ? nearby.slice(0, 5)
+          : scanMode === "Matches"
+            ? matchTargets.slice(0, 5)
+            : scanMode === "TESS"
+              ? tessTargets.filter((s) => !queue.includes(s))
+              : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
-  }, [records, queue, network.network, scanMode, includeEstimates, vicinity])
+  }, [
+    records,
+    queue,
+    network.network,
+    scanMode,
+    includeEstimates,
+    vicinity,
+    savedPool,
+  ])
   return {
     records,
+    savedTargets,
+    savedTotal: savedPool.length,
     nearby,
     center,
     setCenter,
@@ -1326,6 +1351,7 @@ export function useSurvey(
       )
         return
       remainingScans.current = scanLimit || Infinity
+      if (mode === "Saved") savedRun.current = savedTargets
       watchPilot.current = network.network.player
       const duration = minutes ? minutes * 60000 : Infinity
       deadline.current = {
@@ -1737,13 +1763,15 @@ export function Survey({
           .reverse()
           .map((key) => stars.find((t) => t.hostname === key)!)
           .filter(Boolean)
-      : (scanMode === "Nearby"
-          ? a.nearby
-          : scanMode === "Matches"
-            ? a.matchTargets
-            : scanMode === "TESS"
-              ? a.tessTargets.filter((t) => !a.queue.includes(t))
-              : a.suggestions
+      : (scanMode === "Saved"
+          ? a.savedTargets
+          : scanMode === "Nearby"
+            ? a.nearby
+            : scanMode === "Matches"
+              ? a.matchTargets
+              : scanMode === "TESS"
+                ? a.tessTargets.filter((t) => !a.queue.includes(t))
+                : a.suggestions
         ).slice(0, 3)
   return (
     <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
@@ -1797,6 +1825,9 @@ export function Survey({
               onChange={(e) => scanType(e.target.value as AutoMode)}
             >
               <option>Planets</option>
+              <option value="Saved">
+                Saved planets · {a.savedTargets.length}
+              </option>
               <option value="Nearby">Nearby · {a.nearby.length}</option>
               <option value="Matches">Matches · {a.matchTargets.length}</option>
               <option value="TESS">TESS · {a.tessRemaining}</option>
@@ -1810,6 +1841,7 @@ export function Survey({
                 !!a.queue.length ||
                 (scanMode === "Verify" && !a.checks) ||
                 (scanMode === "Nearby" && !a.nearby.length) ||
+                (scanMode === "Saved" && !a.savedTargets.length) ||
                 (scanMode === "TESS" && !a.tessRemaining) ||
                 (scanMode === "Matches" && !a.matchTargets.length) ||
                 (usesRadio(scanMode) && (!a.ready || !!a.offline))
@@ -1823,6 +1855,18 @@ export function Survey({
               Auto scan
             </button>
           </div>
+          {scanMode === "Saved" && (
+            <>
+              <p>
+                {a.savedTargets.length} of {a.savedTotal} saved planet systems
+                left. Shift-click a star or bookmark it in the catalog without
+                launching a probe.
+              </p>
+              <button onClick={() => show("Star catalog")}>
+                Choose saved targets
+              </button>
+            </>
+          )}
           {scanMode === "Nearby" && (
             <>
               <label>
@@ -1986,23 +2030,25 @@ export function Survey({
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
-            {scanMode === "Watch"
-              ? "Checks other pilots’ flagged radio windows as they become available. Keep this tab visible. No first passes."
-              : scanMode === "Nearby"
-                ? "Screens planets within " +
-                  region +
-                  ". Probes launch from Sol."
-                : scanMode === "Matches"
-                  ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
-                  : scanMode === "TESS"
-                    ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
-                    : scanMode === "Planets"
-                      ? "Screens unvisited catalog targets in priority order."
-                      : scanMode === "Verify"
-                        ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                        : scanMode === "Priority"
-                          ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                          : "Claims unsearched radio windows."}{" "}
+            {scanMode === "Saved"
+              ? "Screens your saved planet systems in priority order. Skips radio targets and completed screens. Bookmark edits apply to the next run."
+              : scanMode === "Watch"
+                ? "Checks other pilots’ flagged radio windows as they become available. Keep this tab visible. No first passes."
+                : scanMode === "Nearby"
+                  ? "Screens planets within " +
+                    region +
+                    ". Probes launch from Sol."
+                  : scanMode === "Matches"
+                    ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+                    : scanMode === "TESS"
+                      ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                      : scanMode === "Planets"
+                        ? "Screens unvisited catalog targets in priority order."
+                        : scanMode === "Verify"
+                          ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                          : scanMode === "Priority"
+                            ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                            : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -2029,6 +2075,11 @@ export function Survey({
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
           {reviewSummary}
+          {a.auto === "Saved" && (
+            <p>
+              Saved planet systems only. Bookmark edits apply to the next run.
+            </p>
+          )}
           {a.auto === "Nearby" && (
             <p>
               Within {region} · {a.screenedNearby} of {a.regionSize} systems

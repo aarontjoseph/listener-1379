@@ -42,16 +42,24 @@ import "@fontsource/ibm-plex-mono/latin-400.css"
 
 import { Expedition, useResearch, pages } from "./expedition"
 import { Radio, Trophy } from "lucide-react"
-const read = (key: string): string[] =>
-  JSON.parse(localStorage.getItem(key) || "[]")
+function read(key: string): string[] | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "[]")
+    if (Array.isArray(value) && value.every((item) => typeof item === "string"))
+      return value
+  } catch {
+    // Don't overwrite an unreadable list when a pilot tries to add to it.
+  }
+  return null
+}
 const write = (key: string, list: string[]) =>
   localStorage.setItem(key, JSON.stringify(list))
-map.visited = read("visits")
+map.visited = read("visits") ?? []
 function App() {
   const [s, pick] = useState<Star | null>(null),
     [panel, show] = useState(""),
     [query, filter] = useState(""),
-    [saved, save] = useState(read("saved")),
+    [bookmarks, save] = useState(() => read("saved")),
     [system, enter] = useState(false),
     [tour, play] = useState(false),
     [backend, render] = useState("Starting"),
@@ -61,8 +69,38 @@ function App() {
   const field = useRef<HTMLDivElement>(null),
     drag = useRef(new Map<number, number[]>())
   const art = useMemo(() => sun(s?.st_teff || 3500), [s])
+  const saved = useMemo(() => bookmarks ?? [], [bookmarks])
   const selected = s && saved.includes(s.hostname)
-  const actions = useSurvey(research, choose)
+  const actions = useSurvey(research, choose, saved)
+  const [saveError, setSaveError] = useState(bookmarks === null)
+  function bookmark(target: Star) {
+    try {
+      const list = read("saved")
+      if (!list) return setSaveError(true)
+      const next = list.includes(target.hostname)
+        ? list.filter((v) => v !== target.hostname)
+        : [...list, target.hostname]
+      write("saved", next)
+      save(next)
+      setSaveError(false)
+    } catch {
+      setSaveError(true)
+    }
+  }
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === "saved" || event.key === null) {
+        const next = read("saved")
+        save(next)
+        setSaveError(next === null)
+      }
+    }
+    window.addEventListener("storage", sync)
+    return () => window.removeEventListener("storage", sync)
+  }, [])
+  useEffect(() => {
+    map.bookmarks = new Set(saved)
+  }, [saved])
   const selectStar = useRef(actions.select)
   selectStar.current = actions.select
   function choose(t: Star | null) {
@@ -89,8 +127,15 @@ function App() {
   }
   function visit() {
     if (!s) return
-    map.visited = [...new Set([...map.visited, s.hostname])]
-    write("visits", map.visited)
+    const previous = read("visits")
+    map.visited = [...new Set([...(previous ?? map.visited), s.hostname])]
+    if (previous) {
+      try {
+        write("visits", map.visited)
+      } catch {
+        // Keep the visit in memory even if storage is full.
+      }
+    }
     map.system = true
     enter(true)
     show("")
@@ -103,7 +148,8 @@ function App() {
   useEffect(() => {
     mount(
       field.current!,
-      (star) => selectStar.current(star),
+      (star, saveOnly) =>
+        saveOnly ? bookmark(star) : selectStar.current(star),
       render,
       () => {
         choose(null)
@@ -240,6 +286,7 @@ function App() {
                     <Icon />
                     <span>
                       {publicMode && m === "Network" ? "Public beta" : m}
+                      {m === "Saved" && !!saved.length && " · " + saved.length}
                     </span>
                   </button>
                 )
@@ -267,6 +314,11 @@ function App() {
             </div>
           </header>
           <section className="skyHeading">
+            {saveError && (
+              <p role="alert">
+                Could not save bookmark. Check browser storage.
+              </p>
+            )}
             {system ? (
               <button onClick={() => choose(s)}>
                 <ArrowLeft /> Back to map
@@ -345,13 +397,7 @@ function App() {
                 </div>
                 <button
                   title={selected ? "Remove bookmark" : "Save target"}
-                  onClick={() => {
-                    const next = selected
-                      ? saved.filter((v) => v !== s.hostname)
-                      : [...saved, s.hostname]
-                    save(next)
-                    write("saved", next)
-                  }}
+                  onClick={() => bookmark(s)}
                 >
                   <Bookmark
                     fill={selected ? "#ffae56" : "none"}
@@ -470,8 +516,9 @@ function App() {
                 </div>
                 <p>
                   Drag to rotate. Scroll or pinch to zoom. Select a star to
-                  queue research. Distance uses a logarithmic scale. The solar
-                  orbits and dotted transmissions are illustrations.
+                  queue research. Shift-click to toggle a bookmark without
+                  scanning. Distance uses a logarithmic scale. The solar orbits
+                  and dotted transmissions are illustrations.
                 </p>
                 <p>
                   Positions are relative to the Sun. The galaxy backdrop and
@@ -521,19 +568,41 @@ function App() {
                     onChange={(e) => filter(e.target.value)}
                   />
                 </label>
+                <p>
+                  Use the bookmark to save a target without scanning. Choose
+                  Saved planets in the star cloud to screen your list.
+                </p>
+                {saveError && (
+                  <p role="alert">
+                    Could not save bookmark. Check browser storage.
+                  </p>
+                )}
                 <div className="list">
                   {list.map((t) => (
-                    <button key={t.hostname} onClick={() => actions.select(t)}>
-                      <Globe2 />
-                      {name(t)}
-                      <span>{ly(t)} LY</span>
-                    </button>
+                    <div key={t.hostname} className="catalogTarget">
+                      <button onClick={() => actions.select(t)}>
+                        <Globe2 />
+                        {name(t)}
+                        <span>{ly(t)} LY</span>
+                      </button>
+                      <button
+                        aria-label={"Bookmark " + name(t)}
+                        aria-pressed={saved.includes(t.hostname)}
+                        onClick={() => bookmark(t)}
+                      >
+                        <Bookmark
+                          fill={
+                            saved.includes(t.hostname) ? "currentColor" : "none"
+                          }
+                        />
+                      </button>
+                    </div>
                   ))}
                   {!list.length && (
                     <p>
                       {query
                         ? "No matching systems."
-                        : "Open View planets to bookmark a system."}
+                        : "Open Star catalog to bookmark systems."}
                     </p>
                   )}
                 </div>

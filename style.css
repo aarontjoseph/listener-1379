@@ -474,6 +474,20 @@ input {
   margin-left: auto;
   font: var(--mono);
 }
+.catalogTarget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+.catalogTarget button:last-child {
+  justify-content: center;
+}
+.catalogTarget [aria-pressed="true"] {
+  color: #ffbe79;
+}
+.markers button.bookmarked:before {
+  outline: 1px solid #ffbe79;
+  outline-offset: 4px;
+}
 .row button {
   border: 1px solid var(--line);
 }
