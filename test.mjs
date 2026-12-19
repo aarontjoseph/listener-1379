@@ -2177,6 +2177,85 @@ test("CPU time budget drains assigned windows and prevents late priority fallbac
   assert.deepEqual([claims, submits], [2, 1])
 })
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
+test("ChatGPT uses only final assistant text and retains metered refusals without exposing provider metadata", async () => {
+  const delta = {
+    type: "response.output_text.delta",
+    delta: "Control pointing\nPRIVATE partial",
+  }
+  const reply = (response, events = [delta]) => {
+    const wire = [
+      ...events,
+      {
+        type: "response.completed",
+        response: { usage: { total_tokens: 73 }, ...response },
+      },
+    ]
+      .map((event) => "data: " + JSON.stringify(event) + "\r\n\r\n")
+      .join("")
+    const bytes = new TextEncoder().encode(wire)
+    return readReview(
+      new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < bytes.length; i += 7)
+            controller.enqueue(bytes.slice(i, i + 7))
+          controller.close()
+        },
+      }),
+    )
+  }
+  const message = {
+    type: "message",
+    role: "assistant",
+    status: "completed",
+    content: [
+      { type: "output_text", text: "Repeat observation\nCheck ±10 Hz." },
+    ],
+  }
+  const output = [{ type: "reasoning", summary: "PRIVATE reasoning" }, message]
+  for (const events of [[], [delta]])
+    assert.deepEqual(await reply({ output }, events), {
+      ai: message.content[0].text,
+      tokens: 73,
+    })
+  const unmetered = await reply({
+    output,
+    usage: { total_tokens: { info: "PRIVATE" } },
+  })
+  assert.equal(unmetered.tokens, undefined)
+  assert.doesNotMatch(JSON.stringify(unmetered), /PRIVATE/)
+  for (const response of [
+    { output: [] },
+    { output: [{ ...message, status: "incomplete" }] },
+    { output: [{ ...message, role: "user" }] },
+    {
+      output: [
+        {
+          ...message,
+          content: [
+            ...message.content,
+            { type: "refusal", refusal: "PRIVATE" },
+          ],
+        },
+      ],
+    },
+    { status: "failed" },
+    { incomplete_details: { reason: "PRIVATE" } },
+    { error: "PRIVATE" },
+  ])
+    await assert.rejects(reply(response), {
+      message: "Incomplete review",
+      tokens: 73,
+    })
+  for (const event of [
+    { type: "response.refusal.delta", delta: "PRIVATE" },
+    { type: "response.refusal.done", refusal: "PRIVATE" },
+    { ...delta, delta: null },
+  ])
+    await assert.rejects(reply({ output }, [delta, event]), {
+      message: "Incomplete review",
+      tokens: 73,
+    })
+})
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
 import { stability } from "./science.mjs"

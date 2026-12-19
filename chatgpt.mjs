@@ -50,9 +50,43 @@ class UnusableReview extends Error {
     if (Number.isSafeInteger(tokens) && tokens > 0) this.tokens = tokens
   }
 }
+// Prefer the completed assistant message when present. Partial deltas can
+// omit text, and a refusal may arrive after a plausible follow-up label.
+function finalReview(response, streamed) {
+  if (
+    !response ||
+    typeof response !== "object" ||
+    Array.isArray(response) ||
+    response.error ||
+    response.incomplete_details ||
+    (response.status !== undefined && response.status !== "completed")
+  )
+    return ""
+  if (response.output === undefined) return streamed
+  if (!Array.isArray(response.output)) return ""
+  const parts = []
+  for (const item of response.output) {
+    if (item?.type === "reasoning") continue
+    if (
+      item?.type !== "message" ||
+      item.role !== "assistant" ||
+      (item.status !== undefined && item.status !== "completed") ||
+      !Array.isArray(item.content)
+    )
+      return ""
+    for (const part of item.content) {
+      if (part?.type !== "output_text" || typeof part.text !== "string")
+        return ""
+      parts.push(part.text)
+    }
+  }
+  return parts.join("\n")
+}
+
 export async function readReview(stream) {
   let pending = "",
-    text = ""
+    text = "",
+    unusable = false
   for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
     pending += chunk
     const lines = pending.split(/\r?\n/)
@@ -60,20 +94,31 @@ export async function readReview(stream) {
     for (const line of lines) {
       if (!line.startsWith("data:")) continue
       const event = JSON.parse(line.slice(5))
+      if (
+        event.type === "response.refusal.delta" ||
+        event.type === "response.refusal.done"
+      )
+        unusable = true
       if (event.type === "response.output_text.delta") {
-        if (typeof event.delta !== "string") throw Error("Invalid review")
-        text += event.delta
+        if (typeof event.delta !== "string") unusable = true
+        else if (!unusable) text += event.delta
       }
-      if (event.type === "response.completed" && text.trim())
-        return { ai: text, tokens: event.response?.usage?.total_tokens }
       if (
         [
           "response.completed",
           "response.failed",
           "response.incomplete",
         ].includes(event.type)
-      )
-        throw new UnusableReview(event.response?.usage?.total_tokens)
+      ) {
+        const total = event.response?.usage?.total_tokens
+        const tokens =
+          Number.isSafeInteger(total) && total > 0 ? total : undefined
+        if (!unusable && event.type === "response.completed") {
+          const ai = finalReview(event.response, text)
+          if (ai.trim()) return { ai, tokens }
+        }
+        throw new UnusableReview(tokens)
+      }
       if (event.type === "error") throw Error("Incomplete review")
     }
   }

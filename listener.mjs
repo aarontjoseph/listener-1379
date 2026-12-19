@@ -194,8 +194,8 @@ async function checkSignIn(origin) {
     assert.equal(url, "https://api.openai.com/v1/responses")
     reviews++
     return new Response(
-      'data: {"type":"response.output_text.delta","delta":"offline"}\n\n' +
-        'data: {"type":"response.completed","response":{"usage":{"total_tokens":42}}}\n\n',
+      'data: {"type":"response.output_text.delta","delta":"off"}\n\n' +
+        'data: {"type":"response.completed","response":{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"offline"}]}],"usage":{"total_tokens":42}}}\n\n',
     )
   }
   try {
