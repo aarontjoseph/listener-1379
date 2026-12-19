@@ -1,4 +1,4 @@
-import { count, stability } from "./science.mjs"
+import { count, peakTiming } from "./science.mjs"
 import { fetchWindow, checkedPower, checkedCadence } from "./replay.mjs"
 
 self.onmessage = async ({ data: id }: MessageEvent<number>) => {
@@ -7,7 +7,7 @@ self.onmessage = async ({ data: id }: MessageEvent<number>) => {
     if (id < count) {
       const sample = new Float32Array(bytes)
       const result = checkedPower(sample, id)
-      self.postMessage({ result, thirds: stability(sample, result.channel) })
+      self.postMessage({ result, timing: peakTiming(sample, result.channel) })
     } else
       self.postMessage({
         result: checkedCadence(JSON.parse(new TextDecoder().decode(bytes)), id),

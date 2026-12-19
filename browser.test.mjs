@@ -15,7 +15,9 @@ import { benchmark as detectorDigest } from "./channel-check.mjs"
 
 test(
   "isolated desktop and mobile research flows",
-  { timeout: 240000 },
+  // The serial suite includes real probe flights and multi-tab checks.
+  // Keep individual browser waits short while allowing the full suite to run.
+  { timeout: 480000 },
   async (t) => {
     assert.ok(
       existsSync("hip.fil") && existsSync("dist/index.html"),
@@ -2304,6 +2306,10 @@ test(
         assert.equal(runs.length, 2)
         await evidence.click()
         await p.getByText("HIP 35136 / WINDOW 3", { exact: true }).waitFor()
+        await p
+          .getByText(/Longest stretch · 273 samples .*62 of 63/)
+          .first()
+          .waitFor()
         await p.getByText("Follow-up needed", { exact: true }).waitFor()
         await p.locator('button[title="Close mission"]').click()
         await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
@@ -3868,6 +3874,7 @@ test(
         await p.getByText("Replay and preview prompt", { exact: true }).click()
         const prompt = await p.locator(".autoScan pre").textContent()
         assert.match(prompt, /aboveThresholdByThird/)
+        assert.match(prompt, /"firstLongestStartRowZeroBased":/)
         assert.equal(reviews.length, first)
         await p.getByText("Review saved windows", { exact: true }).click()
         await p.getByText(/Saved 1 private review in Log/).waitFor()

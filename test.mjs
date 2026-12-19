@@ -1304,6 +1304,8 @@ test("leased window, validation, verification, session recovery and concurrency"
         ),
       )
       assert.ok(sheet.includes(record.measurement.frequency.toFixed(6)))
+      assert.match(sheet, /273 \| 1 \| 273 \| 0 \|/)
+      assert.match(sheet, /62 of 63/)
     } else {
       assert.ok(
         sheet.includes("| 1681.417803 | -0.039412 | 10.627429 | 0 | 0 | 4 |"),
@@ -2258,12 +2260,49 @@ test("ChatGPT uses only final assistant text and retains metered refusals withou
 })
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
-import { stability } from "./science.mjs"
+import { stability, peakTiming } from "./science.mjs"
 import { createHash } from "node:crypto"
-test("three independent time bins preserve peak counts", () => {
+test("peak timing preserves row counts across blocks, ties and gaps", () => {
+  const flat = new Float32Array(width * rows).fill(1)
+  assert.equal(peakTiming(flat, 0).startRow, null)
+  for (const i of [89, 90, 91, 180, 181, 182, 272]) flat[i * width] = 1.25
+  assert.deepEqual(peakTiming(flat, 0), {
+    thirds: [2, 3, 2],
+    runs: 3,
+    longest: 3,
+    startRow: 89,
+    onGrid: false,
+  })
+  assert.throws(() => peakTiming(flat, -1))
+  assert.throws(() => peakTiming(flat.slice(1), 0))
   const data = slice(2),
     peak = analyze(data, 2)
   assert.deepEqual(stability(data, peak.channel), [91, 91, 91])
+})
+test("full HIP archive reproduces the peak grid and intermittent secondary channels", () => {
+  let flagged = 0,
+    aligned = 0
+  for (let id = 0; id < count; id++) {
+    const data = slice(id)
+    const peak = analyze(data, id)
+    const timing = peakTiming(data, peak.channel)
+    assert.equal(
+      timing.thirds.reduce((a, b) => a + b, 0),
+      peak.persistent,
+    )
+    if (peak.hits) {
+      flagged++
+      assert.equal(timing.longest, rows)
+      if (timing.onGrid) aligned++
+    }
+  }
+  assert.deepEqual([flagged, aligned], [63, 62])
+  const data = slice(110)
+  const fragmented = peakTiming(data, 28327)
+  assert.deepEqual(
+    [fragmented.runs, fragmented.longest, fragmented.startRow],
+    [59, 10, 72],
+  )
 })
 test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")

@@ -38,8 +38,8 @@ import {
   type Comparison,
   type Scan,
 } from "./cadence.mjs"
-import { stability } from "./science.mjs"
-import { useState, useEffect, useRef } from "react"
+import { peakTiming, describeTiming, timingContext } from "./science.mjs"
+import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
 import {
@@ -434,11 +434,13 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
 }
 function Review({
   result,
+  timing,
   id,
   canShare,
   refresh,
 }: {
   result: Result | Comparison
+  timing?: ReturnType<typeof peakTiming>
   id: number
   canShare: boolean
   refresh: () => Promise<unknown>
@@ -486,7 +488,9 @@ function Review({
       ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
         JSON.stringify({ ...result, archiveChecks: radioContext(id) })
       : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
-        JSON.stringify(result)
+        JSON.stringify(
+          timing ? { ...result, ...timingContext(timing) } : result,
+        )
   function clearConnection() {
     setModelError("")
     setConnectionId("")
@@ -941,6 +945,11 @@ export function Expedition({
       data: Float32Array
       result: Result
     } | null>(null)
+  const timing = useMemo(
+    () =>
+      evidence ? peakTiming(evidence.data, evidence.result.channel) : null,
+    [evidence],
+  )
   const [user, username] = useState(""),
     [pass, password] = useState(""),
     [tab, open] = useState("Leaderboard")
@@ -1473,7 +1482,7 @@ export function Expedition({
                 <button onClick={() => nav("Network")}>View network</button>
               </>
             )}
-            {page === "Evidence" && evidence && (
+            {page === "Evidence" && evidence && timing && (
               <div className="split">
                 <div>
                   <small>HIP 35136 / WINDOW {evidence.id + 1}</small>
@@ -1485,10 +1494,9 @@ export function Expedition({
                   <Waterfall data={evidence.data} />
                   <p>
                     Peak above threshold in successive 91-sample blocks ·{" "}
-                    {stability(evidence.data, evidence.result.channel).join(
-                      " / ",
-                    )}
+                    {timing.thirds.join(" / ")}
                   </p>
+                  <p>{describeTiming(timing)}</p>
                   <p>Green Bank Telescope · RA 108.9586° · Dec +47.2389°</p>
                   <p>
                     High to low frequency → &nbsp; Time ↓ &nbsp; Brightness
@@ -1535,6 +1543,7 @@ export function Expedition({
                   <Review
                     key={"power-" + evidence.id + "-" + n.player}
                     result={evidence.result}
+                    timing={timing}
                     id={evidence.id}
                     canShare={jobs[evidence.id].runs.some(
                       (r) => r.player === n.player,

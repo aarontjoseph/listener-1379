@@ -76,11 +76,63 @@ function screen(samples, id, onHit) {
 }
 // Diagnostic only. Keep the immutable persistent-1 score contract.
 export function stability(samples, channel) {
+  return peakTiming(samples, channel).thirds
+}
+export function peakTiming(samples, channel) {
   if (samples.length !== width * rows) throw Error("Incomplete observation")
-  const bins = [0, 0, 0]
+  if (!Number.isInteger(channel) || channel < 0 || channel >= width * count)
+    throw Error("Invalid peak channel")
+  const thirds = [0, 0, 0]
+  let runs = 0,
+    streak = 0,
+    longest = 0,
+    startRow = null
   for (let t = 0; t < rows; t++) {
     const row = samples.subarray(t * width, (t + 1) * width)
-    if (row[channel % width] >= 1.25 * median(row)) bins[Math.floor(t / 91)]++
+    const base = median(row)
+    if (!(base > 0)) throw Error("Invalid baseline")
+    if (row[channel % width] / base >= 1.25) {
+      thirds[Math.floor(t / 91)]++
+      if (!streak) runs++
+      streak++
+      if (streak > longest) {
+        longest = streak
+        startRow = t - streak + 1
+      }
+    } else streak = 0
   }
-  return bins
+  return { thirds, runs, longest, startRow, onGrid: channel % 1024 === 512 }
+}
+// Descriptive pattern measured in this release, never a scoring or veto rule.
+const gridNote =
+  "This peak lies on a repeating grid (channel 512 plus multiples of 1,024). It includes 62 of 63 flagged window peaks in this recording. Check for instrumental effects."
+export function describeTiming({ runs, longest, startRow, onGrid }) {
+  if (!runs) return "No peak samples reached the power threshold."
+  const span =
+    longest === 1
+      ? "row " + startRow
+      : "rows " + startRow + "–" + (startRow + longest - 1)
+  return (
+    runs +
+    (runs === 1 ? " interval" : " intervals") +
+    " at or above 1.25× the row median. Longest stretch · " +
+    longest +
+    (longest === 1 ? " sample" : " samples") +
+    " (" +
+    span +
+    ", zero-based)." +
+    (onGrid ? " " + gridNote : "")
+  )
+}
+export function timingContext({ thirds, runs, longest, startRow, onGrid }) {
+  return {
+    aboveThresholdByThird: thirds,
+    archiveGrid: onGrid ? gridNote : undefined,
+    peakIntervals: {
+      threshold: "at least 1.25 times each row median",
+      runs,
+      longestSamples: longest,
+      firstLongestStartRowZeroBased: startRow,
+    },
+  }
 }

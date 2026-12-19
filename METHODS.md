@@ -10,6 +10,14 @@ For persistent-1, the second implementation selects the upper median by partitio
 
 For cadence-1, the second implementation indexes each pointing by frequency, sorts initial hits by signal-to-noise ratio, and binary searches the two later targets and three control pointings. It tests controls at both the stationary and drift-predicted frequencies. The same archived pointing identities, drift convention and thresholds apply. The check covers the reported counts and strongest hit, not every possible physical explanation.
 
+## Radio follow-up · continuity and channel spacing
+
+For each HIP 35136 window, track the selected channel across all 273 rows. Count uninterrupted runs at or above 1.25 times the median power of the same row, using the upper middle value for the 256 channels. Report the longest run and its earliest zero-based starting row. A run can cross the boundaries between the three 91-row blocks. The downloadable review worksheet includes these measurements for every qualifying channel.
+
+In this recording all 63 flagged windows have a peak above threshold for all 273 rows. Of those peaks, 62 lie at zero-based channel 512 plus a multiple of 1,024. The remaining peak is channel 28340 in displayed window 111. Secondary channels can behave differently. Channel 28327 in that window crosses in 194 rows across 59 intervals. Its longest stretch covers rows 72 through 81.
+
+This grid was identified after inspecting this archive. Repeated spacing warrants checking the instrument and processing pipeline. These measurements cannot identify the source, and they do not alter detector thresholds, public results or scores. Run the full HIP archive test in `test.mjs` to reproduce the counts.
+
 ## Radio follow-up · drift residuals
 
 Run `node build-diagnostics.mjs` to verify the compact summaries used by the star log and model prompts. The build checks each of the 144 window hashes, recomputes both detector implementations and pairs the retained lines by frequency, drift and signal-to-noise ratio before checking the output file. The control counts apply to the other 15 sequences. The original three controls in the source sequence have already been applied. To regenerate the file after a reviewed method change, use `node build-diagnostics.mjs --write`.

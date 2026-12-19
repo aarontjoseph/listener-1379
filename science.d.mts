@@ -18,6 +18,27 @@ export function analyze(
   hits: number
 }
 export function stability(data: Float32Array, channel: number): number[]
+export function peakTiming(
+  data: Float32Array,
+  channel: number,
+): {
+  thirds: number[]
+  runs: number
+  longest: number
+  startRow: number | null
+  onGrid: boolean
+}
+export function describeTiming(timing: ReturnType<typeof peakTiming>): string
+export function timingContext(timing: ReturnType<typeof peakTiming>): {
+  aboveThresholdByThird: number[]
+  archiveGrid?: string
+  peakIntervals: {
+    threshold: string
+    runs: number
+    longestSamples: number
+    firstLongestStartRowZeroBased: number | null
+  }
+}
 export function crossings(
   data: Float32Array,
   id: number,

@@ -7,6 +7,7 @@ import { measure } from "./probe"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement } from "./submission"
 import { RadioChecks, radioContext } from "./RadioChecks"
+import { describeTiming, timingContext } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
@@ -600,10 +601,9 @@ function reviewPrompt(
         ? {
             key: identity(report!.windowId!).key,
             ...radioMeasurement.result,
-            aboveThresholdByThird:
-              "thirds" in radioMeasurement
-                ? radioMeasurement.thirds
-                : undefined,
+            ...("timing" in radioMeasurement
+              ? timingContext(radioMeasurement.timing)
+              : {}),
           }
         : report?.transit
           ? transitMetrics(report.transit)
@@ -1147,10 +1147,10 @@ export function useSurvey(
             summary:
               identity(id).key +
               " · " +
-              ("thirds" in measurement
+              ("timing" in measurement
                 ? JSON.stringify({
                     ...measurement.result,
-                    aboveThresholdByThird: measurement.thirds,
+                    ...timingContext(measurement.timing),
                   })
                 : describe(id, measurement.result)) +
               " · Interference remains possible.",
@@ -1365,8 +1365,8 @@ export function useSurvey(
           ) {
             flaggedWindow.current ??= id
           }
-          if ("thirds" in measurement) {
-            const { result, thirds } = measurement
+          if ("timing" in measurement) {
+            const { result, timing } = measurement
             report = {
               summary:
                 "GBT window " +
@@ -1380,7 +1380,9 @@ export function useSurvey(
                 " MHz. +" +
                 points +
                 " pts. Interference possible. Peak above threshold per third (91 samples each) · " +
-                thirds.join(" / "),
+                timing.thirds.join(" / ") +
+                ". " +
+                describeTiming(timing),
             }
           } else {
             report = {

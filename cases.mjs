@@ -1,5 +1,5 @@
 import hashes from "./window-hashes.json" with { type: "json" }
-import { count, crossings, stability } from "./science.mjs"
+import { count, crossings, peakTiming, describeTiming } from "./science.mjs"
 import { hostFor } from "./cadence.mjs"
 import { replayBatch, verifiedPacket } from "./replay.mjs"
 import diagnostics from "./radio-diagnostics.json" with { type: "json" }
@@ -100,25 +100,35 @@ function worksheet({ verified, evidence, bytes }) {
   if (evidence.id < count) {
     const data = new Float32Array(bytes)
     const { result, details } = crossings(data, evidence.id)
-    const bins = stability(data, result.channel)
+    const timing = peakTiming(data, result.channel)
     notes.push(
       "Peak channel " +
         result.channel +
         " reached at least 1.25 times the row median in " +
-        bins.join(" / ") +
+        timing.thirds.join(" / ") +
         " rows across three successive blocks of 91 samples.",
+      describeTiming(timing),
       "Scores are descriptive. No off-source control was recorded for this screen.",
       "",
-      "| Channel | MHz | Robust score | Rows above threshold (of 273) |",
-      "| --- | --- | --- | --- |",
-      ...details.map(
-        (r) =>
+      "| Channel | MHz | Robust score | Rows above threshold (of 273) | Intervals | Longest (samples) | First start of longest (zero-based) |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      ...details.map((r) => {
+        const span =
+          r.channel === result.channel ? timing : peakTiming(data, r.channel)
+        return (
           "| " +
-          [r.channel, r.frequency.toFixed(6), r.score, r.persistent].join(
-            " | ",
-          ) +
-          " |",
-      ),
+          [
+            r.channel,
+            r.frequency.toFixed(6),
+            r.score,
+            r.persistent,
+            span.runs,
+            span.longest,
+            span.startRow,
+          ].join(" | ") +
+          " |"
+        )
+      }),
     )
   } else {
     const row = diagnostics.find((r) => r.key === verified.key)

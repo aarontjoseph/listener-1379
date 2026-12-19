@@ -1,8 +1,11 @@
 import type { Comparison } from "./cadence.mjs"
-import type { analyze } from "./science.mjs"
+import type { analyze, peakTiming } from "./science.mjs"
 type Measurement =
   | { result: Comparison }
-  | { result: ReturnType<typeof analyze>; thirds: number[] }
+  | {
+      result: ReturnType<typeof analyze>
+      timing: ReturnType<typeof peakTiming>
+    }
 export function measure(
   id: number,
   signal?: AbortSignal,
