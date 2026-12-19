@@ -982,12 +982,14 @@ export function useSurvey(
       } catch (error) {
         if (
           error instanceof ChatReviewError &&
-          [401, 409].includes(error.status)
+          [401, 403, 404, 409].includes(error.status)
         )
           configure((current) =>
             current.provider === "ChatGPT" &&
             current.connectionId === config.connectionId
-              ? defaults
+              ? error.status === 403 || error.status === 404
+                ? { ...current, model: "" }
+                : defaults
               : current,
           )
         throw error
@@ -1983,7 +1985,7 @@ export function Survey({
     [authError, notify] = useState(""),
     [recovery, setRecovery] = useState<"status" | "signin" | "fresh">("status"),
     [loading, wait] = useState(false)
-  const models = c.connectionId ? catalog : []
+  const models = c.connectionId && c.model ? catalog : []
   const refreshFor = useRef<string | undefined>(undefined)
   const [, refreshSettings] = useState(0)
   useEffect(() => {
@@ -3185,7 +3187,7 @@ export function Survey({
           )}
           {c.provider === "ChatGPT" &&
             loopback &&
-            (models.length || c.expiresAt ? (
+            (c.connectionId || c.expiresAt ? (
               <>
                 <p className={models.length ? "completeKey" : undefined}>
                   {models.length
@@ -3194,7 +3196,7 @@ export function Survey({
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
-                {models.length > 0 && !a.credits && !a.reviewing && (
+                {c.connectionId && !a.credits && !a.reviewing && (
                   <button
                     disabled={loading || !!a.queue.length || !!a.auto}
                     onClick={() => {

@@ -540,6 +540,42 @@ test(
       },
     )
     await t.test(
+      "denied saved review locks the rejected model until refresh without repeating the request",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({ "Gliese 12": { summary: "Original" } }),
+          ),
+        )
+        let attempts = 0
+        await p.route("**/api/chat/review", (r) => {
+          attempts++
+          return r.fulfill({ status: 403, json: { error: "Access denied." } })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const start = p.getByText("Review planet matches", { exact: true })
+        await start.click()
+        await p.getByText(/Signed in · Model access unavailable/).waitFor()
+        assert.ok(await start.isDisabled())
+        assert.equal(await p.getByLabel("ChatGPT model").count(), 0)
+        await p.getByText("Refresh models", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.ok(await start.isEnabled())
+        assert.equal(attempts, 1)
+        assert.ok(
+          await p.evaluate(
+            () =>
+              JSON.parse(localStorage.getItem("ledger:ChatGPT")).held > 2048,
+          ),
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "interrupted saved review clears stale sign-in, retains the reserve and leaves the Log alone",
       async () => {
         const p = await page(1440, 900)
