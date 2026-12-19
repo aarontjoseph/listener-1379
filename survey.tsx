@@ -292,6 +292,43 @@ function TeamReports({
             {summary.duplicates} duplicate{" "}
             {summary.duplicates === 1 ? "entry" : "entries"}
           </p>
+          {summary.matches > 0 && (
+            <p>
+              Matching planets by radius source ·{" "}
+              {summary.matches - summary.estimated} published ·{" "}
+              {summary.estimated} estimated
+            </p>
+          )}
+          <details>
+            <summary>Coverage by part</summary>
+            {summary.parts.map((row) => (
+              <div key={row.part}>
+                <p>
+                  Part {row.part} · {row.completed} of{" "}
+                  {row.completed + row.remaining.length} reproduced
+                </p>
+                {row.remaining.length > 0 && (
+                  <button
+                    onClick={() =>
+                      downloadJSON(
+                        planetPlan(planetCatalog, row.remaining),
+                        "listener-part-" + row.part + "-remaining.json",
+                      )
+                    }
+                  >
+                    Download unfinished systems for part {row.part}
+                  </button>
+                )}
+              </div>
+            ))}
+            {!!summary.remaining.length && (
+              <p>
+                Each download starts a separate plan. To report back to this
+                team, screen the missing systems, then reopen the original plan
+                on that device and export the original part.
+              </p>
+            )}
+          </details>
           <p>
             These calculations match this catalog. They cannot confirm who ran
             them or establish the presence of life. Your Log stays unchanged.

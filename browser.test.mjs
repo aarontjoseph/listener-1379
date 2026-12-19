@@ -2726,6 +2726,18 @@ test(
         const checks = q.getByLabel("Team part reports")
         await checks.setInputFiles([reports[1]])
         await q.getByText(/1 of 3 catalog screens reproduced/).waitFor()
+        await q.getByText("Coverage by part").click()
+        await q.getByText("Part 1 · 0 of 2 reproduced").waitFor()
+        await q.getByText("Part 2 · 1 of 1 reproduced").waitFor()
+        const unfinished = q.waitForEvent("download")
+        await q.getByText("Download unfinished systems for part 1").click()
+        assert.deepEqual(
+          JSON.parse(readFileSync(await (await unfinished).path(), "utf8")),
+          {
+            schema: packet.schema,
+            hosts: [packet.hosts[0], packet.hosts[2]],
+          },
+        )
         const remaining = q.waitForEvent("download")
         await q.getByText(/Download remaining plan/).click()
         assert.deepEqual(
@@ -2741,6 +2753,13 @@ test(
           .getByText(/3 of 3 catalog screens reproduced .* 1 duplicate/)
           .waitFor()
         assert.equal(await q.getByText(/Download remaining plan/).count(), 0)
+        await q
+          .getByText(/Matching planets by radius source .* 0 estimated/)
+          .waitFor()
+        assert.equal(
+          await q.getByText(/Download unfinished systems/).count(),
+          0,
+        )
         const matches = q.waitForEvent("download")
         await q.getByText("Download team matches").click()
         const results = JSON.parse(

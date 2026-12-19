@@ -2982,7 +2982,7 @@ test("team reports reproduce only assigned catalog screens, including partial an
     {
       planet: host + " b",
       radiusEarth: 1.2,
-      estimatedRadius: true,
+      estimatedRadius: host !== "C",
       fluxEarth: host === "B" ? null : 1,
       match: host !== "B",
     },
@@ -3005,6 +3005,16 @@ test("team reports reproduce only assigned catalog screens, including partial an
   const partial = combine(first, make(2, ["B"]), make(1, ["A", "C"]))
   assert.deepEqual(partial.remaining, ["D"])
   assert.equal(partial.matches, 2)
+  assert.equal(partial.estimated, 1)
+  assert.deepEqual(partial.parts, [
+    { part: 1, completed: 2, remaining: [] },
+    { part: 2, completed: 1, remaining: ["D"] },
+  ])
+  assert.deepEqual(combine(first, first).parts[1], {
+    part: 2,
+    completed: 0,
+    remaining: ["B", "D"],
+  })
   assert.equal(partial.duplicates, 1)
   assert.equal(combine(make(2, plan), make(1, plan)).checked.size, 4)
   for (const alter of [

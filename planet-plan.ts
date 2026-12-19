@@ -96,6 +96,7 @@ export function combineReports(
   const checked = new Set<string>()
   let duplicates = 0,
     matches = 0,
+    estimated = 0,
     bytes = 0
   for (const text of files) {
     const length = new TextEncoder().encode(text).length
@@ -117,11 +118,28 @@ export function combineReports(
         continue
       }
       checked.add(host)
-      matches += planets.filter((p) => p.match).length
+      for (const planet of planets) {
+        if (!planet.match) continue
+        matches++
+        if (planet.estimatedRadius) estimated++
+      }
     }
   }
+  // Derive coverage from unique validated hosts, never from file counts.
+  const parts = Array.from({ length: size }, (_, index) => ({
+    part: index + 1,
+    completed: 0,
+    remaining: [] as string[],
+  }))
+  plan.forEach((host, index) => {
+    const row = parts[index % size]
+    if (checked.has(host)) row.completed++
+    else row.remaining.push(host)
+  })
   return {
     checked,
+    parts,
+    estimated,
     duplicates,
     matches,
     remaining: plan.filter((host) => !checked.has(host)),
