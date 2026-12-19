@@ -2070,18 +2070,31 @@ export function Survey({
     window.addEventListener("pageshow", resetReturn)
     return () => window.removeEventListener("pageshow", resetReturn)
   }, [])
+  async function chatSetup(action: string, body: unknown) {
+    // The local server allows 15 seconds for the model catalog. Bound
+    // the browser wait too, including a stalled response body.
+    const deadline = AbortSignal.timeout(20000)
+    try {
+      return await api(action, body, deadline)
+    } catch (error) {
+      if (!deadline.aborted) throw error
+      throw Error(
+        "Local ChatGPT setup timed out. Check that Listener is running on this computer, then retry the connection.",
+      )
+    }
+  }
   async function connect(newAccount = false) {
     setRecovery(newAccount ? "fresh" : "signin")
     showForgotten(false)
     notify("")
     wait(true)
     try {
-      const { url, checkCookie } = await api("chat/start", { newAccount })
+      const { url, checkCookie } = await chatSetup("chat/start", { newAccount })
       setModels([])
       a.configure(defaults)
       chatChanges?.postMessage(null)
       if (checkCookie)
-        await api("chat/ready", {
+        await chatSetup("chat/ready", {
           state: new URL(url).searchParams.get("state"),
         })
       // Back from an unfinished sign-in should reopen setup even when the
@@ -2089,6 +2102,7 @@ export function Survey({
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
       location.assign(url)
     } catch (e) {
+      if (recovery !== "fresh" && !newAccount) setRecovery("status")
       notify(String(e))
       wait(false)
     }
@@ -2097,7 +2111,10 @@ export function Survey({
     wait(true)
     a.stopAI()
     try {
-      const result = await api(forget ? "chat/forget" : "chat/disconnect", {})
+      const result = await chatSetup(
+        forget ? "chat/forget" : "chat/disconnect",
+        {},
+      )
       remember(!!result.registered)
       showForgotten(forget)
       chatChanges?.postMessage(null)
@@ -2105,7 +2122,8 @@ export function Survey({
       a.configure(defaults)
       notify("")
     } catch (e) {
-      notify(String(e))
+      setRecovery("status")
+      notify("Could not confirm disconnection. " + String(e))
     } finally {
       wait(false)
     }
@@ -2185,7 +2203,7 @@ export function Survey({
         setRecovery("status")
       }
       wait(true)
-      api("chat/status", {})
+      chatSetup("chat/status", {})
         .then((data) => {
           if (!live) return
           remember(!!(data.registered || data.expiresAt || data.connected))

@@ -264,6 +264,37 @@ test(
       },
     )
     await t.test(
+      "stalled ChatGPT setup releases the controls and retries only on request",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() => {
+          const timeout = AbortSignal.timeout.bind(AbortSignal)
+          AbortSignal.timeout = (ms) => timeout(ms === 20000 ? 400 : ms)
+        })
+        let checks = 0
+        await p.route("**/api/chat/status", (r) => {
+          checks++
+          if (checks > 1) return r.fallback()
+        })
+        await p.goto(origin + "/?discovery=connected")
+        await p.getByText(/Local ChatGPT setup timed out/).waitFor()
+        assert.equal(checks, 1)
+        await p.getByText("Retry connection").click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(checks, 2)
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.equal(
+          await p.getByText("Stop reviews", { exact: true }).count(),
+          0,
+        )
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "callback explains missing cookies and retry restores model access without opting in",
       async () => {
         const p = await page(1440, 900)

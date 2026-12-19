@@ -108,7 +108,11 @@ import {
   switchNetwork,
   workspaceKey,
 } from "./workspace"
-export async function api(action: string, body?: unknown) {
+export async function api(
+  action: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) {
   const path = networkPath(action)
   const options = body
     ? {
@@ -124,7 +128,7 @@ export async function api(action: string, body?: unknown) {
         ? AbortSignal.timeout(
             ["submit", "claim"].includes(action) ? 30000 : 15000,
           )
-        : undefined,
+        : signal,
     })
     if (
       res.status >= 400 &&
