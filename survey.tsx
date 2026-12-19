@@ -1019,14 +1019,14 @@ export function useSurvey(
   async function reviewSaved(
     mode: SavedMode,
     limit: number,
-    tessHost: string,
+    selectedHost: string,
     radioId?: number,
   ) {
     const pending =
       mode === "radio" && radioId !== undefined
         ? savedQueues.radio.filter((r) => r.id === radioId)
-        : mode === "tess" && tessHost
-          ? savedQueues.tess.filter((s) => s.hostname === tessHost)
+        : mode !== "radio" && selectedHost
+          ? savedQueues[mode].filter((s) => s.hostname === selectedHost)
           : savedQueues[mode]
     if (
       !Number.isSafeInteger(limit) ||
@@ -1905,22 +1905,22 @@ export function Survey({
   const savedMode = savedModes.includes(savedChoice)
     ? savedChoice
     : savedModes[0]
-  const [tessChoice, chooseTess] = useState("")
+  const [hostChoice, chooseHost] = useState("")
   const [radioChoice, chooseRadio] = useState<number>()
   const selectedRun =
     savedMode === "radio"
       ? a.savedQueues.radio.find((r) => r.id === radioChoice)
       : undefined
-  const tessHost =
-    savedMode === "tess" &&
-    a.savedQueues.tess.some((t) => t.hostname === tessChoice)
-      ? tessChoice
-      : ""
-  useEffect(() => changeBatch(1), [savedMode, tessHost, selectedRun?.id])
+  const savedHosts =
+    savedMode && savedMode !== "radio" ? a.savedQueues[savedMode] : []
+  const selectedHost = savedHosts.some((t) => t.hostname === hostChoice)
+    ? hostChoice
+    : ""
+  useEffect(() => changeBatch(1), [savedMode, selectedHost, selectedRun?.id])
   const batch = selectedRun
     ? [selectedRun]
-    : tessHost
-      ? a.savedQueues.tess.filter((s) => s.hostname === tessHost)
+    : selectedHost
+      ? savedHosts.filter((s) => s.hostname === selectedHost)
       : savedMode
         ? a.savedQueues[savedMode]
         : []
@@ -2016,6 +2016,19 @@ export function Survey({
   const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
   const remaining = mode === "AI" ? available(approve(c.provider)) : 0
   const missing = nextReserve ? nextReserve - remaining : 0
+  const planned =
+    mode === "AI" &&
+    (savedMode === "published" || savedMode === "estimated") &&
+    !selectedHost &&
+    Number.isSafeInteger(batchSize) &&
+    batchSize > 1 &&
+    batchSize <= savedHosts.length
+      ? savedHosts.slice(0, batchSize).map((host) => ({
+          host: host.hostname,
+          reserve: reserveSize(c.provider, reviewPrompt(host)),
+        }))
+      : []
+  const plannedTotal = planned.reduce((sum, item) => sum + item.reserve, 0)
   const minimum = minimumReserve(c.provider)
   const savedTitles = {
     radio: "Radio windows",
@@ -3199,6 +3212,7 @@ export function Survey({
                             value={savedMode}
                             onChange={(e) => {
                               chooseSaved(e.target.value as SavedMode)
+                              chooseHost("")
                               changeBatch(1)
                             }}
                           >
@@ -3210,24 +3224,30 @@ export function Survey({
                           </select>
                         </label>
                       )}
-                      {savedMode === "tess" &&
-                        a.savedQueues.tess.length > 1 && (
-                          <label>
-                            TESS target
-                            <select
-                              aria-label="TESS target"
-                              value={tessHost}
-                              onChange={(e) => chooseTess(e.target.value)}
-                            >
-                              <option value="">All unreviewed</option>
-                              {a.savedQueues.tess.map((t) => (
-                                <option key={t.hostname} value={t.hostname}>
-                                  {name(t)}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        )}
+                      {savedHosts.length > 1 && (
+                        <label>
+                          {savedMode === "tess"
+                            ? "TESS target"
+                            : "Planet system"}
+                          <select
+                            aria-label={
+                              savedMode === "tess"
+                                ? "TESS target"
+                                : "Saved planet system"
+                            }
+                            style={{ flex: 1, minWidth: 0 }}
+                            value={selectedHost}
+                            onChange={(e) => chooseHost(e.target.value)}
+                          >
+                            <option value="">All unreviewed</option>
+                            {savedHosts.map((t) => (
+                              <option key={t.hostname} value={t.hostname}>
+                                {name(t)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       {radioRun && a.savedQueues.radio.length > 1 && (
                         <label>
                           Window
@@ -3335,6 +3355,30 @@ export function Survey({
                           onChange={(e) => changeBatch(Number(e.target.value))}
                         />
                       </label>
+                      {planned.length > 0 && (
+                        <details>
+                          <summary>
+                            {planned.length} planned reviews ·{" "}
+                            {plannedTotal.toLocaleString()} tokens in estimated
+                            reserves
+                          </summary>
+                          <ol>
+                            {planned.map((item) => (
+                              <li key={item.host}>
+                                {item.host} · {item.reserve.toLocaleString()}{" "}
+                                tokens
+                              </li>
+                            ))}
+                          </ol>
+                          <p>
+                            {plannedTotal > remaining &&
+                              "The total exceeds today's remaining allocation. "}
+                            Each request reserves tokens separately. Actual
+                            usage can vary. The batch stops if the next reserve
+                            won't fit.
+                          </p>
+                        </details>
+                      )}
                       <button
                         disabled={
                           unavailable ||
@@ -3349,7 +3393,7 @@ export function Survey({
                           void a.reviewSaved(
                             savedMode,
                             batchSize,
-                            tessHost,
+                            selectedHost,
                             selectedRun?.id,
                           )
                         }

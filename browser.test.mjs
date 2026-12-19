@@ -3186,6 +3186,7 @@ test(
               "Gliese 12": { summary: "PRIVATE prior" },
               "LHS 1140": { summary: "PRIVATE old", ai: "PRIVATE completed" },
               "Proxima Cen": { summary: "PRIVATE estimate" },
+              "GJ 1002": { summary: "PRIVATE second estimate" },
               Unknown: { summary: "PRIVATE unknown" },
             }),
           ),
@@ -3210,11 +3211,31 @@ test(
         await limit.fill("3")
         assert.ok(await start.isDisabled())
         await limit.fill("2")
+        const plan = p.getByText(/2 planned reviews/)
+        await plan.click()
+        await p
+          .getByText(/The total exceeds today's remaining allocation/)
+          .waitFor()
+        const plannedTotal = Number(
+          (await plan.textContent()).split("·")[1].replace(/\D/g, ""),
+        )
+        assert.ok(plannedTotal > reserve)
+        assert.equal(reviews.length, initial)
         await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.equal(
+          await p
+            .getByText(/The total exceeds today's remaining allocation/)
+            .count(),
+          0,
+        )
         await start.click()
         await p.getByText(/Saved 2 private reviews/).waitFor()
         assert.equal(reviews.length, initial + 2)
         assert.equal(reviews[initial].input, prompt)
+        assert.equal(
+          plannedTotal,
+          reserve + Buffer.byteLength(reviews[initial + 1].input) + 128 + 2048,
+        )
         assert.equal(await limit.inputValue(), "1")
         const published = reviews
           .slice(initial)
@@ -3229,9 +3250,24 @@ test(
           /Proxima Cen|PRIVATE|LHS 1140|Unknown|archiveChecks/,
         )
         await p.getByText(/Estimated sizes need confirmation/).waitFor()
+        const system = p.getByLabel("Saved planet system")
+        await limit.fill("2")
+        await system.selectOption("Proxima Cen")
+        await p.waitForFunction(
+          () =>
+            document.querySelector('input[type="number"][max="1"]')?.value ===
+            "1",
+        )
+        assert.equal(await plan.count(), 0)
+        await preview.click()
+        const selectedPrompt = await p.locator(".autoScan pre").textContent()
+        assert.match(selectedPrompt, /Proxima Cen b/)
+        assert.doesNotMatch(selectedPrompt, /PRIVATE|GJ 1002/)
+        assert.equal(reviews.length, initial + 2)
         await p.getByText("Review estimated matches", { exact: true }).click()
         await p.getByText(/Saved 1 private review in Log/).waitFor()
         assert.equal(reviews.length, initial + 3)
+        assert.equal(reviews.at(-1).input, selectedPrompt)
         assert.match(reviews.at(-1).input, /Proxima Cen b/)
         assert.match(reviews.at(-1).input, /"estimated":true/)
         assert.doesNotMatch(reviews.at(-1).input, /PRIVATE/)
@@ -3242,6 +3278,7 @@ test(
         assert.equal(log["Gliese 12"].summary, "PRIVATE prior")
         assert.equal(log["LHS 1140"].ai, "PRIVATE completed")
         assert.equal(log["Proxima Cen"].ai, "Simulated review")
+        assert.equal(log["GJ 1002"].ai, undefined)
         assert.equal(log.Unknown.ai, undefined)
         assert.ok(
           posts.every((path) =>
