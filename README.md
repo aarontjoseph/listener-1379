@@ -12,7 +12,9 @@ Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, font
 
 For ChatGPT plan sign-in, [download the local app](https://listener-1379.netlify.app/listener-local.zip) and extract it into a private writable folder. With Node.js 24 installed, open a terminal in the extracted Listener folder and run `node listener.mjs`. Keep the terminal open and visit [local AI setup](http://127.0.0.1:5190/?setup=ai). Press Ctrl+C to stop the server. This package includes the built interface, server dependencies and a source archive. The [ZIP checksum](https://listener-1379.netlify.app/listener-local.sha256) identifies the current download.
 
-If you leave sign-in unfinished, use the browser’s Back button to return to AI setup and retry. Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open. Switching tabs alone does not end permission.
+If you leave sign-in unfinished, use the browser’s Back button to return to AI setup and retry. Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open.
+
+By default, automatic scans can continue in the background. Select **Stop auto and AI when tab is hidden** before launching to end the run and revoke review permission when switching tabs or minimizing the browser. Assigned numerical scans can finish. A review already sent may still consume tokens, so its reserve stays in place. Returning to the tab does not restart the run.
 
 If ChatGPT rejects a saved registration, select **Continue with ChatGPT** on that error screen to start fresh. This bypasses the rejected registration for the next attempt and preserves your scans and daily usage. A successful account switch replaces the registration linked to this browser. An incomplete grant leaves the previous registration saved and the session disconnected. A rejected code requires a new sign-in. If the provider is busy or limiting requests, wait before trying again. Listener never automatically resends the rejected code or enables reviews on reconnect.
 

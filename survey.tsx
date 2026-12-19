@@ -762,6 +762,7 @@ export function useSurvey(
   const [scanLimit, setScanLimit] = useState(0)
   const [stopOnFlag, setStopOnFlag] = useState(false)
   const [stopOnPublished, setStopOnPublished] = useState(false)
+  const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
   const publishedStop = useRef(false)
   // A sibling can finish and request a refill before React renders a receipt.
@@ -983,9 +984,17 @@ export function useSurvey(
     const freeze = (event: PageTransitionEvent) => {
       if (event.persisted) clearQueue("Paused after navigation")
     }
+    const hidden = () => {
+      if (stopWhenHidden && activeAuto.current && document.hidden)
+        clearQueue("Stopped when the tab was hidden")
+    }
     window.addEventListener("pagehide", freeze)
-    return () => window.removeEventListener("pagehide", freeze)
-  }, [])
+    document.addEventListener("visibilitychange", hidden)
+    return () => {
+      window.removeEventListener("pagehide", freeze)
+      document.removeEventListener("visibilitychange", hidden)
+    }
+  }, [stopWhenHidden])
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1739,6 +1748,8 @@ export function useSurvey(
     auto,
     scanLimit,
     setScanLimit,
+    stopWhenHidden,
+    setStopWhenHidden,
     stopOnFlag,
     stopOnPublished,
     setStopOnPublished,
@@ -1787,6 +1798,7 @@ export function useSurvey(
     startAuto: (mode: AutoMode, includeAI: boolean, filter: ReviewFilter) => {
       if (
         activeAuto.current ||
+        (stopWhenHidden && document.hidden) ||
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
         (mode === "Watch" &&
@@ -2784,6 +2796,14 @@ export function Survey({
                   </option>
                 ))}
             </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={a.stopWhenHidden}
+              onChange={(e) => a.setStopWhenHidden(e.target.checked)}
+            />
+            Stop auto and AI when tab is hidden
           </label>
           {a.credits > 0 && (
             <label>

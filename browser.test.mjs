@@ -641,6 +641,65 @@ test(
       },
     )
     await t.test(
+      "optional foreground scanning cancels active AI and stays stopped after returning",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const option = p.getByLabel("Stop auto and AI when tab is hidden")
+        assert.equal(await option.isChecked(), false)
+        await option.check()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("1 parallel probes").click()
+        const pending = Promise.withResolvers()
+        await p.route("**/api/chat/review", (route) => pending.resolve(route), {
+          times: 1,
+        })
+        await p.getByText("Auto scan", { exact: true }).click()
+        const route = await pending.promise
+        const failed = p.waitForEvent("requestfailed", (r) =>
+          r.url().endsWith("/api/chat/review"),
+        )
+        await p.evaluate(() => {
+          Object.defineProperty(document, "hidden", {
+            value: true,
+            configurable: true,
+          })
+          document.dispatchEvent(new Event("visibilitychange"))
+          delete document.hidden
+          document.dispatchEvent(new Event("visibilitychange"))
+        })
+        await failed
+        await route.abort().catch(() => {})
+        await p
+          .getByText(/Stopped when the tab was hidden · 1 scanned/)
+          .waitFor()
+        assert.equal(
+          await p.getByLabel("Include enabled AI reviews").count(),
+          0,
+        )
+        assert.equal(
+          await p.evaluate(
+            () =>
+              Object.keys(JSON.parse(localStorage.getItem("survey1"))).length,
+          ),
+          1,
+        )
+        assert.ok(
+          await p.evaluate(
+            () =>
+              JSON.parse(localStorage.getItem("ledger:ChatGPT")).held > 2048,
+          ),
+        )
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "AI defaults off, autonomous scans need separate consent and stop cleanly",
       async () => {
         const p = await page(1440, 900)
