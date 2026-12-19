@@ -413,11 +413,17 @@ function Review({
     [output, reply] = useState(""),
     [busy, wait] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  function discardReview() {
+    controller.current?.abort()
+    controller.current = null
+    wait(false)
+    keySet("")
+    clearReview()
+  }
   useEffect(() => {
     const freeze = (event: PageTransitionEvent) => {
       if (!event.persisted) return
-      controller.current?.abort()
-      keySet("")
+      discardReview()
     }
     window.addEventListener("pagehide", freeze)
     return () => {
@@ -452,8 +458,10 @@ function Review({
   }
   useEffect(() => {
     if (provider !== "ChatGPT") return
+    let current = true
     const changed = () => {
-      controller.current?.abort()
+      current = false
+      discardReview()
       clearConnection()
       retryConnection((n) => n + 1)
     }
@@ -462,7 +470,6 @@ function Review({
     }
     window.addEventListener("pageshow", restored)
     chatChanges?.addEventListener("message", changed)
-    let current = true
     setChecking(true)
     api("chat/status", {})
       .then((status) => {
@@ -490,7 +497,10 @@ function Review({
   useEffect(() => {
     if (!expiresAt || provider !== "ChatGPT") return
     const timer = setTimeout(
-      clearConnection,
+      () => {
+        discardReview()
+        clearConnection()
+      },
       Math.max(0, expiresAt - Date.now()),
     )
     return () => clearTimeout(timer)
@@ -504,7 +514,8 @@ function Review({
         : provider === "OpenAI"
           ? "https://api.openai.com/v1"
           : "https://openrouter.ai/api/v1"
-    controller.current = new AbortController()
+    const requestController = new AbortController()
+    controller.current = requestController
     try {
       const chat = provider === "ChatGPT"
       if (chat && expiresAt && expiresAt <= Date.now()) {
@@ -512,7 +523,7 @@ function Review({
         throw Error("Session expired. Connect ChatGPT again.")
       }
       const signal = AbortSignal.any([
-        controller.current.signal,
+        requestController.signal,
         AbortSignal.timeout(60000),
       ])
       const send = async (requestSignal = signal) => {
@@ -547,7 +558,10 @@ function Review({
             })
         if (!response.ok) {
           if (chat) {
-            if (response.status === 401 || response.status === 409)
+            if (
+              controller.current === requestController &&
+              (response.status === 401 || response.status === 409)
+            )
               clearConnection()
             return chatFailure(response)
           }
@@ -566,6 +580,7 @@ function Review({
         provider === "Ollama"
           ? await send()
           : await withAllocation(approve(provider), input, signal, send)
+      signal.throwIfAborted()
       const followup = data.choices?.[0]?.message.content
         ?.split("\n")[0]
         ?.trim()
@@ -585,19 +600,29 @@ function Review({
           " tokens",
       )
     } catch (e) {
-      reply(String(e))
+      if (controller.current === requestController) reply(String(e))
     } finally {
-      wait(false)
-      keySet("")
+      if (controller.current === requestController) {
+        controller.current = null
+        wait(false)
+        keySet("")
+      }
     }
   }
   return (
-    <details>
+    <details
+      onToggle={(event) => {
+        if (event.target === event.currentTarget && !event.currentTarget.open)
+          discardReview()
+      }}
+    >
       <summary>Request an AI review</summary>
       <p>
         Optional, unverified and private to this view. Sends the measurements
         directly to the selected service. Your key stays in memory until
-        submission finishes or you close this view.
+        submission finishes or you close this view. Closing this panel clears
+        the suggestion and cancels pending work. Sent requests may still use
+        tokens.
       </p>
       <select
         aria-label="Evidence review provider"
@@ -611,7 +636,7 @@ function Review({
         }}
       >
         {["ChatGPT", "Ollama", "OpenAI", "OpenRouter"]
-          .filter((p) => p !== "ChatGPT" || location.hostname === "127.0.0.1")
+          .filter((p) => p !== "ChatGPT" || loopback)
           .map((p) => (
             <option key={p}>{p}</option>
           ))}
@@ -1385,7 +1410,7 @@ export function Expedition({
                   network={n}
                 />
                 <Review
-                  key={"cadence-" + comparison.id}
+                  key={"cadence-" + comparison.id + "-" + n.player}
                   id={comparison.id}
                   result={comparison.result}
                   canShare={jobs[comparison.id].runs.some(
@@ -1466,7 +1491,7 @@ export function Expedition({
                     origin.
                   </p>
                   <Review
-                    key={evidence.id}
+                    key={"power-" + evidence.id + "-" + n.player}
                     result={evidence.result}
                     id={evidence.id}
                     canShare={jobs[evidence.id].runs.some(

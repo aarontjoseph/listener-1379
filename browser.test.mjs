@@ -1542,6 +1542,66 @@ test(
         assert.equal(reviews.length, initial + 1)
         assert.equal(reviews.at(-1).input, prompt)
         await p.getByText(/37 reported · 0 reserved/).waitFor()
+        // Simulate a session change in another tab while a suggestion is visible.
+        const sessionChange = () =>
+          p.evaluate(() => {
+            const events = new BroadcastChannel("listener-chat-session")
+            events.postMessage(null)
+            events.close()
+          })
+        await sessionChange()
+        await p
+          .getByText(/Simulated review · 37 tokens/)
+          .waitFor({ state: "detached" })
+        await p.getByLabel("Evidence review model").waitFor()
+        await p.route(
+          origin + "/api/chat/review",
+          (r) =>
+            r.fulfill({
+              json: { ai: "Control pointing\nPRIVATE suggestion", tokens: 43 },
+            }),
+          { times: 1 },
+        )
+        await send.click()
+        const share = p.getByText("Share follow-up vote", { exact: true })
+        await share.waitFor()
+        await sessionChange()
+        await share.waitFor({ state: "detached" })
+        await p.getByText(/80 reported · 0 reserved/).waitFor()
+        assert.equal(await p.getByText(/PRIVATE suggestion/).count(), 0)
+        const lateReview = Promise.withResolvers()
+        await p.route(
+          origin + "/api/chat/review",
+          (r) => lateReview.resolve(r),
+          {
+            times: 1,
+          },
+        )
+        await send.click()
+        const stalled = await lateReview.promise
+        const toggle = p.getByText("Request an AI review", { exact: true })
+        await toggle.click()
+        await p
+          .getByText("Stop request", { exact: true })
+          .waitFor({ state: "detached" })
+        await stalled.fulfill({
+          json: { ai: "Control pointing\nLATE response", tokens: 54 },
+        })
+        await toggle.click()
+        await p.getByText(/80 reported · [1-9][\d,]* reserved/).waitFor()
+        assert.equal(await share.count(), 0)
+        assert.equal(await p.getByText(/LATE response/).count(), 0)
+        await provider.selectOption("OpenAI")
+        const privateKey = p.getByPlaceholder("Provider API key")
+        await privateKey.fill("mock-value")
+        await toggle.click()
+        await p.waitForFunction(
+          () =>
+            document.querySelector('input[placeholder="Provider API key"]')
+              .value === "",
+        )
+        await toggle.click()
+        assert.equal(await privateKey.inputValue(), "")
         await provider.selectOption("Ollama")
         assert.equal(
           await p.getByText(/Simulated review · 37 tokens/).count(),
