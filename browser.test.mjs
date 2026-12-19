@@ -1631,6 +1631,7 @@ test(
         await p.route(origin + "/api/claim", (route) => {
           const body = route.request().postDataJSON()
           posts.push(["claim", body.id])
+          assert.equal(body.verify, true)
           if (body.id === 276)
             return route.fulfill({
               status: 422,

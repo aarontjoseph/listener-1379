@@ -350,6 +350,7 @@ export async function respond(client, req, action, references, ip) {
     const lease = leases.find((r) => r.player === player)
     let response
     if (action === "claim") {
+      check(body.verify !== true || prior.length > 0, "No flagged result to verify.")
       check(
         !lease &&
           (prior.length

@@ -425,6 +425,7 @@ export const server = createServer(async (req, res) => {
           )
         }
         const prior = sql("SELECT * FROM runs WHERE id=?").all(id)
+        check(body.verify !== true || prior.length > 0, "No flagged result to verify.")
         check(
           !prior.some((r) => r.player === player),
           "You already analyzed this window.",

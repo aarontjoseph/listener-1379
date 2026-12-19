@@ -34,6 +34,7 @@ export async function work({
   host,
   campaign,
   verify = false,
+  verifyWindow,
   stopOnFlag = false,
   replayDir,
   sessionFile,
@@ -79,6 +80,19 @@ export async function work({
     )
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
+  const exact = verifyWindow !== undefined
+  if (
+    exact &&
+    (verify !== true ||
+      limit !== 1 ||
+      continuous ||
+      !Number.isSafeInteger(verifyWindow) ||
+      !contains(range, verifyWindow - 1) ||
+      (host && hostFor(verifyWindow - 1) !== host))
+  )
+    throw Error(
+      "VERIFY_WINDOW needs a window number in the selected campaign and target, VERIFY=1, WINDOWS=1 and WAIT_FOR_WORK off.",
+    )
   if (typeof stopOnFlag !== "boolean" || (stopOnFlag && verify === true))
     throw Error(
       "Use STOP_ON_FLAG=1 with first passes or priority, or 0 to disable.",
@@ -182,6 +196,22 @@ export async function work({
     }
   }
   const pilot = await request("pilot", {})
+  if (exact) {
+    // Check older servers too. Never silently turn a targeted repeat into
+    // a first pass, a different investigation or a poll for future work.
+    const state = await request("state")
+    if (state.player !== pilot.player)
+      throw Error("Pilot changed before verification.")
+    const matches = (row) => row.id === verifyWindow - 1
+    const prior = state.runs.filter(matches)
+    const assigned = [...prior, ...state.active.filter(matches)]
+    if (
+      !prior.some((r) => r.result?.hits > 0) ||
+      assigned.length >= 4 ||
+      assigned.some((r) => r.player === pilot.player)
+    )
+      return 0
+  }
   if (team) await request("team", { team })
   let completed = 0
   async function windowTask() {
@@ -202,6 +232,13 @@ export async function work({
     }
     const claim = async (repeat) => {
       try {
+        if (exact)
+          return await request("claim", {
+            id: verifyWindow - 1,
+            verify: true,
+            campaign,
+            probe,
+          })
         return await request("claim", {
           next: true,
           campaign,
@@ -249,6 +286,7 @@ export async function work({
     try {
       if (
         !contains(range, id) ||
+        (exact && id !== verifyWindow - 1) ||
         lease.player !== pilot.player ||
         (host && hostFor(id) !== host)
       )
@@ -393,6 +431,10 @@ if (
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       campaign: process.env.CAMPAIGN,
+      verifyWindow:
+        process.env.VERIFY_WINDOW === undefined
+          ? undefined
+          : Number(process.env.VERIFY_WINDOW),
       verify:
         process.env.VERIFY === "1"
           ? true

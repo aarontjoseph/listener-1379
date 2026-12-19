@@ -222,6 +222,12 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 - TARGET_STAR restricts work to one exact radio hostname. Otherwise first passes favor stars with fewer distinct windows already measured or reserved. In an empty campaign, the first 17 sequential unrestricted assignments cover all 17 hosts. VERIFY=1 requests only other pilots' flagged windows. VERIFY=priority tries a repeat first and falls back to a new window when no eligible checks remain. VERIFY=0 is the default and requests first passes only. Repeat scheduling favors windows with fewer submissions and pending checks, then older flags. Never use additional identities to verify your own work.
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
 
+### Repeat one flagged window
+
+Use the number shown in an investigation or review worksheet. For example, set `VERIFY=1` and `VERIFY_WINDOW=263` with `WINDOWS=1` and `WAIT_FOR_WORK=0`, then run `node worker.mjs`. The number is one-based. The worker checks the current pilot, the original threshold crossing and remaining verification slots before claiming that exact window. It returns zero if there is no eligible repeat and stops if the server rejects a competing claim. It never picks another window. Campaign and target restrictions still apply. Clear `VERIFY_WINDOW` before returning to automatic assignments.
+
+This repeats the archived analysis and does not supply an independent telescope observation. Use the same private session for subsequent work. No AI tokens are required.
+
 ### Stop on new flags and save offline evidence
 
 Set `STOP_ON_FLAG=1` to stop new launches on this worker when a validated first pass crosses the detector threshold. Assigned probes finish, even with `WAIT_FOR_WORK=1`. The triggering result includes `stoppedOnFlag`. This works with `VERIFY=0` and `VERIFY=priority`. A repeat alone never triggers the stop.

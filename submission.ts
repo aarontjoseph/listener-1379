@@ -18,7 +18,7 @@ export async function claimWindow(
   player: string,
   name: string,
   request:
-    | { id: number }
+    | { id: number; verify?: true }
     | { host: string; campaign?: string; next?: boolean; verify?: boolean },
 ): Promise<Lease | null> {
   if (!player) throw Error("Missing pilot. Reconnect to the network.")

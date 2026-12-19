@@ -1210,7 +1210,7 @@ export function useSurvey(
           player,
           vessel,
           task.alertId !== undefined
-            ? { id: task.alertId }
+            ? { id: task.alertId, verify: true }
             : {
                 host: s.hostname,
                 campaign: automatic && campaign ? campaign : undefined,

@@ -1453,6 +1453,24 @@ test("leased window, validation, verification, session recovery and concurrency"
   const origin = new URL(base).origin
   const logs = []
   const recorder = { origin, log: (r) => logs.push(r) }
+  assert.ok(
+    (await a("claim", { id: 399, verify: true, probe: "Repeat" })).error,
+  )
+  const targeted = { ...recorder, verify: true, verifyWindow: 263 }
+  for (const invalid of [
+    { verifyWindow: 0 },
+    { verifyWindow: 401 },
+    { verifyWindow: 1.5 },
+    { verify: false },
+    { verify: "priority" },
+    { continuous: true },
+    { limit: 2 },
+    { campaign: "hip35136-v1" },
+    { host: "Gl 49" },
+  ])
+    await assert.rejects(work({ ...targeted, ...invalid }), /VERIFY_WINDOW/)
+  assert.equal(await work({ ...targeted, verifyWindow: 400 }), 0)
+  assert.equal(logs.length, 0)
   const replayDir = mkdtempSync(join(tmpdir(), "listener-replays-"))
   t.after(() => {
     for (const file of readdirSync(replayDir)) unlinkSync(join(replayDir, file))
@@ -1515,6 +1533,18 @@ test("leased window, validation, verification, session recovery and concurrency"
   )
   assert.deepEqual(priority.map((e) => e.points).sort(), [10, 25])
   assert.ok(priority.every((e) => e.host === "51 Peg"))
+  const exact = {
+    ...targeted,
+    campaign: "cadence-v1",
+    host: "51 Peg",
+    sessionFile: join(replayDir, "repeat.session"),
+  }
+  assert.equal(await work(exact), 1)
+  assert.equal(logs.at(-1).window, 263)
+  assert.equal(logs.at(-1).points, 25)
+  assert.equal(await work(exact), 0)
+  assert.equal(await work(targeted), 0)
+  assert.equal((await a("state")).active.length, 0)
   const distributed = []
   await work({
     origin,

@@ -225,6 +225,7 @@ function applyWork(data, pilot, action, body, refs) {
         "No available window. Try Investigations.",
       )
       const c = candidates.get(id)
+      check(body.verify !== true || c?.hits, "No flagged result to verify.")
       check(
         !c || (!c.mine && c.hits && c.count < 4),
         "Window already assigned or complete.",

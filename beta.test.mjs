@@ -457,6 +457,7 @@ test("release manifest binds every input to a stable campaign and frozen measure
 })
 async function campaignClaims(client) {
   const probe = "Scoped"
+  assert.ok((await client("claim", { id: 399, probe, verify: true })).error)
   assert.ok(
     (await client("claim", { next: true, probe, campaign: "future" })).error,
   )
