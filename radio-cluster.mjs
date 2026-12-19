@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { campaigns } from "./campaigns.mjs"
 import { offlineReader, fingerprint, verifyRoot } from "./radio-audit.mjs"
 import { same } from "./replay.mjs"
+import fingerprints from "./radio-fingerprints.json" with { type: "json" }
 
 const [mode, name, workers, directory, rankArg] = process.argv.slice(2)
 const campaign = campaigns.find((c) => c.name === name)
@@ -17,8 +18,8 @@ const size = Number(workers)
 const rank = Number(rankArg)
 const length = campaign?.end - campaign?.start
 const schema = "radio-audit-1"
-const path = (part) =>
-  join(directory, [schema, name, part, "of", size].join("-") + ".json")
+const path = (part, dir = directory) =>
+  join(dir, [schema, name, part, "of", size].join("-") + ".json")
 const metadata = (part) => ({
   schema,
   campaign: name,
@@ -46,8 +47,12 @@ async function claim(part, read) {
   try {
     if (existsSync(file)) return 0
     const entries = []
-    for (const id of assignment(part))
-      entries.push([id, fingerprint(id, await read(id))])
+    for (const id of assignment(part)) {
+      const digest = fingerprint(id, await read(id))
+      if (digest !== fingerprints[id])
+        throw Error("Campaign measurement digest mismatch")
+      entries.push([id, digest])
+    }
     writeFileSync(file, JSON.stringify({ ...metadata(part), entries }), {
       flag: "wx",
       mode: 0o600,
@@ -92,6 +97,8 @@ function collect(worker = {}) {
   const missing = [],
     reserved = [],
     invalid = [],
+    mismatchedWindows = [],
+    intact = new Map(),
     digests = []
   let presentWindows = 0
   for (let part = 1; part <= size; part++) {
@@ -111,6 +118,7 @@ function collect(worker = {}) {
         entries.length !== ids.length
       )
         throw Error()
+      const mismatches = []
       for (const [i, id] of ids.entries()) {
         const entry = entries[i]
         if (
@@ -121,8 +129,15 @@ function collect(worker = {}) {
           !/^[a-f0-9]{64}$/.test(entry[1])
         )
           throw Error()
+        if (entry[1] !== fingerprints[id]) mismatches.push(id + 1)
         digests[id - campaign.start] = entry[1]
       }
+      if (mismatches.length) {
+        mismatchedWindows.push(...mismatches)
+        invalid.push(part)
+        continue
+      }
+      intact.set(part, entries)
       presentWindows += ids.length
     } catch (error) {
       if (error.code === "ENOENT") missing.push(part)
@@ -138,9 +153,32 @@ function collect(worker = {}) {
     missing,
     reserved,
     invalid,
+    mismatchedWindows,
+  }
+  if (mode === "recover") {
+    // Never copy a partial file, a reservation or untrusted extra fields.
+    // An exclusive destination also protects the original pool on retries.
+    if (!lstatSync(directory).isDirectory()) throw Error()
+    mkdirSync(rankArg)
+    for (const [part, entries] of intact)
+      writeFileSync(
+        path(part, rankArg),
+        JSON.stringify({ ...metadata(part), entries }),
+        {
+          flag: "wx",
+          mode: 0o600,
+        },
+      )
+    const pending = [...missing, ...reserved, ...invalid].sort((a, b) => a - b)
+    console.log(
+      JSON.stringify({ ...status, recovered: [...intact.keys()], pending }),
+    )
+    return
   }
   if (missing.length || reserved.length || invalid.length) {
     console.log(JSON.stringify(status))
+    if (mismatchedWindows.length)
+      console.error("Measurement digest mismatch. Check the listed windows.")
     if (mode === "merge" || invalid.length) process.exitCode = 1
     return
   }
@@ -155,6 +193,7 @@ if (
   size > length ||
   !(
     (["merge", "status", "fill"].includes(mode) && process.argv.length === 6) ||
+    (mode === "recover" && process.argv.length === 7 && rankArg) ||
     (["run", "fill"].includes(mode) &&
       process.argv.length === 7 &&
       /^[1-9]\d{0,2}$/.test(rankArg) &&
@@ -162,17 +201,20 @@ if (
   )
 ) {
   console.error(
-    "Usage: node radio-cluster.mjs run CAMPAIGN PARTS DIRECTORY RANK\n       node radio-cluster.mjs fill CAMPAIGN PARTS DIRECTORY [LIMIT]\n       node radio-cluster.mjs status|merge CAMPAIGN PARTS DIRECTORY",
+    "Usage: node radio-cluster.mjs run CAMPAIGN PARTS DIRECTORY RANK\n       node radio-cluster.mjs fill CAMPAIGN PARTS DIRECTORY [LIMIT]\n       node radio-cluster.mjs status|merge CAMPAIGN PARTS DIRECTORY\n       node radio-cluster.mjs recover CAMPAIGN PARTS DIRECTORY NEW_DIRECTORY",
   )
   process.exitCode = 2
 } else {
   try {
+    verifyRoot(campaign, fingerprints.slice(campaign.start, campaign.end))
     if (mode === "run" || mode === "fill") await run()
     else collect()
   } catch (error) {
     console.error(
       error.code === "EEXIST"
-        ? "Result already exists or is reserved. Check status."
+        ? mode === "recover"
+          ? "Choose a new recovery directory. Existing files are preserved."
+          : "Result already exists or is reserved. Check status."
         : error.message === "Offline recording unavailable"
           ? "Provide hip.fil or LISTENER_RECORDING. No download attempted."
           : error.message === "Campaign measurement digest mismatch"

@@ -246,6 +246,36 @@ test("offline radio workers share pending parts, respect reservations and never 
   assert.equal(pending.matchedWindows, undefined)
   await assert.rejects(call("merge"), { code: 1 })
   const original = readFileSync(path(2), "utf8")
+  const damaged = JSON.parse(original)
+  damaged.entries[0][1] = "0".repeat(64)
+  writeFileSync(path(2), JSON.stringify(damaged))
+  await assert.rejects(call("status"), (error) => {
+    const report = JSON.parse(error.stdout)
+    assert.deepEqual(report.mismatchedWindows, [258])
+    assert.deepEqual(report.invalid, [2])
+    assert.equal(report.presentWindows, 54)
+    return error.code === 1
+  })
+  const fresh = join(dir, "recovered")
+  const restored = await call("recover", fresh)
+  assert.deepEqual(restored.recovered, [3, 4, 5])
+  assert.deepEqual(restored.pending, [1, 2, 6, 7, 8])
+  assert.equal(readFileSync(path(2), "utf8"), JSON.stringify(damaged))
+  assert.ok(existsSync(path(1) + ".working"))
+  await assert.rejects(call("recover", fresh), /new recovery directory/)
+  const resumed = JSON.parse(
+    (
+      await invoke(
+        process.execPath,
+        ["radio-cluster.mjs", "fill", "cadence-v1", "8", fresh],
+        { encoding: "utf8", timeout: 30000 },
+      )
+    ).stdout,
+  )
+  assert.deepEqual(resumed.completed, restored.pending)
+  assert.equal(resumed.matchedWindows, 144)
+  assert.equal(resumed.processed, 90)
+  writeFileSync(path(2), original)
   rmSync(path(1) + ".working", { recursive: true })
   const finish = await Promise.all([call("fill"), call("fill")])
   assert.deepEqual(finish.flatMap((r) => r.completed).sort(), [1, 6, 7, 8])

@@ -13,7 +13,7 @@ COPY cases.mjs radio-diagnostics.json audit-cadence.mjs interference.mjs ./
 COPY timing-cluster.mjs cluster-hashes.json calibration.mjs interval.mjs methods.ts ./
 COPY detector-check.mjs detector-trial.mjs channel-check.mjs ./
 COPY local-schema.mjs backup.mjs ./
-COPY radio-cluster.mjs radio-audit.mjs registry.mjs verify-registry.mjs ./
+COPY radio-cluster.mjs radio-audit.mjs radio-fingerprints.json registry.mjs verify-registry.mjs ./
 COPY radio-stars.json cadence.mjs cadences.json chatgpt.mjs community.mjs data.mjs science.mjs server.mjs worker.mjs listener.mjs ./
 RUN mkdir /state && chown node:node /state
 USER node

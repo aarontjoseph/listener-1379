@@ -214,9 +214,17 @@ node radio-cluster.mjs status cadence-v1 24 results
 node radio-cluster.mjs merge cadence-v1 24 results
 ```
 
-Use **status** to see missing, reserved or malformed parts. The count of present windows describes structurally complete files. Only a complete campaign can match the published measurement digest. Run **merge** after all workers finish. For HIP 35136, use `hip35136-v1` and supply the local recording on each computing machine.
+Use **status** to see missing, reserved or malformed parts. Listener compares each window’s measurement digest with the release, even when other parts are missing. The `mismatchedWindows` list uses the same one-based numbers as the evidence viewer. Only parts that pass all checks count toward `presentWindows`. Run **merge** after all workers finish to check the complete campaign digest. For HIP 35136, use `hip35136-v1` and supply the local recording on each computing machine.
 
-Use a shared filesystem that supports exclusive directory creation. Workers skip existing results and reservations, including abandoned `.working` directories. After an interruption, let all workers finish. If reservations remain or files are damaged, start with a fresh directory and copy only intact results with the same campaign and part count into it. Run **fill** again. A final digest mismatch requires recomputation from trusted inputs. This offline audit uses no pilot account, model or network service and awards no points.
+Use a shared filesystem that supports exclusive directory creation. Workers skip existing results and reservations, including abandoned `.working` directories. If a worker crashes or a part fails verification, stop the other workers before recovery. Use the same campaign and part count and a destination that does not exist yet.
+
+```sh
+node radio-cluster.mjs recover cadence-v1 24 results recovered
+node radio-cluster.mjs fill cadence-v1 24 recovered
+node radio-cluster.mjs merge cadence-v1 24 recovered
+```
+
+Recovery copies only checked parts and lists the remaining part numbers under `pending`. The original files and reservations stay intact. A worker recomputes the entire part if any of its windows failed. Matching digests cannot establish who performed a calculation or confirm a signal’s origin. This offline audit uses no pilot account, model or network service and awards no points.
 
 ## Volunteer CPU worker
 
