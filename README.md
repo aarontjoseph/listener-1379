@@ -204,6 +204,20 @@ For the other 256 windows, substitute `hip35136-v1` throughout. Each computing w
 
 Workers check the input bytes and compare two calculations. They exchange window IDs, digests and assignment metadata. The beta build checks the combined digest against the frozen campaign measurements. This tests numerical reproducibility on archived data. Results can be copied, so a matching digest cannot authenticate contributors or establish an independent observation. The audit uses no AI and awards no leaderboard points.
 
+### Share an offline radio audit automatically
+
+On each trusted computer with the same Listener release and a shared writable results folder, run the first command below. The number 24 sets the number of parts, independent of how many computers participate. Each worker takes one free part at a time. Add a final number such as `3` to limit that worker to three parts. Press Ctrl+C once to finish the current part and stop.
+
+```sh
+node radio-cluster.mjs fill cadence-v1 24 results
+node radio-cluster.mjs status cadence-v1 24 results
+node radio-cluster.mjs merge cadence-v1 24 results
+```
+
+Use **status** to see missing, reserved or malformed parts. The count of present windows describes structurally complete files. Only a complete campaign can match the published measurement digest. Run **merge** after all workers finish. For HIP 35136, use `hip35136-v1` and supply the local recording on each computing machine.
+
+Use a shared filesystem that supports exclusive directory creation. Workers skip existing results and reservations, including abandoned `.working` directories. After an interruption, let all workers finish. If reservations remain or files are damaged, start with a fresh directory and copy only intact results with the same campaign and part count into it. Run **fill** again. A final digest mismatch requires recomputation from trusted inputs. This offline audit uses no pilot account, model or network service and awards no points.
+
 ## Volunteer CPU worker
 
 To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. The workers then restart with their temporary sessions to repeat other pilots’ flagged windows. The benchmark checks for missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.

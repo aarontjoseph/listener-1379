@@ -212,6 +212,56 @@ test("offline radio clusters reproduce both releases and reject missing, changed
   }
 })
 
+test("offline radio workers share pending parts, respect reservations and never replace existing results", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-radio-pool-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const invoke = promisify(execFile)
+  const call = async (action, ...args) =>
+    JSON.parse(
+      (
+        await invoke(
+          process.execPath,
+          ["radio-cluster.mjs", action, "cadence-v1", "8", dir, ...args],
+          {
+            timeout: 30000,
+            encoding: "utf8",
+            env: { LISTENER_RECORDING: join(dir, "missing.fil") },
+          },
+        )
+      ).stdout,
+    )
+  const path = (part) =>
+    join(dir, "radio-audit-1-cadence-v1-" + part + "-of-8.json")
+  mkdirSync(path(1) + ".working")
+  await assert.rejects(call("fill", "0"), { code: 2 })
+  await assert.rejects(call("fill", "9"), { code: 2 })
+  await assert.rejects(call("run", "1"), /reserved/)
+  const pair = await Promise.all([call("fill", "2"), call("fill", "2")])
+  assert.deepEqual(pair.flatMap((r) => r.completed).sort(), [2, 3, 4, 5])
+  assert.ok(pair.every((r) => r.processed === 36))
+  const pending = await call("status")
+  assert.deepEqual(pending.reserved, [1])
+  assert.deepEqual(pending.missing, [6, 7, 8])
+  assert.equal(pending.presentWindows, 72)
+  assert.equal(pending.matchedWindows, undefined)
+  await assert.rejects(call("merge"), { code: 1 })
+  const original = readFileSync(path(2), "utf8")
+  rmSync(path(1) + ".working", { recursive: true })
+  const finish = await Promise.all([call("fill"), call("fill")])
+  assert.deepEqual(finish.flatMap((r) => r.completed).sort(), [1, 6, 7, 8])
+  assert.equal((await call("merge")).matchedWindows, 144)
+  assert.equal((await call("status")).matchedWindows, 144)
+  assert.deepEqual((await call("fill")).completed, [])
+  assert.equal(readFileSync(path(2), "utf8"), original)
+  writeFileSync(path(2), "PRIVATE")
+  await assert.rejects(call("fill"), (err) => {
+    assert.deepEqual(JSON.parse(err.stdout).invalid, [2])
+    assert.doesNotMatch(err.stdout + err.stderr, /PRIVATE/)
+    return err.code === 1
+  })
+  assert.equal(readFileSync(path(2), "utf8"), "PRIVATE")
+})
+
 test("radio registry excludes private fields, groups repeats and replays both archives offline", (t) => {
   const run = (id) => ({
     id,
@@ -298,23 +348,23 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     writeFileSync(file, content, { flag: "wx" })
   }
   const root = join(dir, "Listener")
-  for (const mode of ["run", "merge"]) {
+  for (const mode of ["run", "fill", "status", "merge"]) {
     const output = execFileSync(
       process.execPath,
       [
         "radio-cluster.mjs",
         mode,
         "cadence-v1",
-        "1",
+        "2",
         "results",
         ...(mode === "run" ? ["1"] : []),
       ],
       { cwd: root, encoding: "utf8", timeout: 15000 },
     )
-    assert.equal(
-      JSON.parse(output)[mode === "run" ? "processed" : "matchedWindows"],
-      144,
-    )
+    const result = JSON.parse(output)
+    if (mode === "run" || mode === "fill") assert.equal(result.processed, 72)
+    if (mode === "fill") assert.deepEqual(result.completed, [2])
+    if (mode !== "run") assert.equal(result.matchedWindows, 144)
   }
   writeFileSync(
     join(root, "sample.json"),
