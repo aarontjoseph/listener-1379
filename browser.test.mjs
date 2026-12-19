@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite"
 import { generateKeyPair, SignJWT } from "jose"
 import { connection } from "./chatgpt.mjs"
 import { existsSync, readFileSync } from "node:fs"
-import { compare } from "./cadence.mjs"
+import { compare, hostFor, total } from "./cadence.mjs"
 import { shared } from "./shared.mjs"
 import { wiseExample } from "./methods.ts"
 import { benchmark as detectorDigest } from "./channel-check.mjs"
@@ -1804,6 +1804,74 @@ test(
         assert.ok(await start.isDisabled())
         assert.deepEqual(requests, ["/api/pilot", "/api/claim", "/api/submit"])
         assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
+      "radio pilot changes stop refills and disarm AI before reviewing a credited result",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const runs = []
+        let player = "FirstPilot"
+        const claims = []
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const { expectedPlayer, probe, host } = r.request().postDataJSON()
+          const id = Array.from({ length: total }, (_, i) => i).find(
+            (i) => hostFor(i) === host,
+          )
+          claims.push(expectedPlayer)
+          return r.fulfill({
+            json: { id, player, probe, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 10,
+            at: Date.now(),
+          }
+          runs.push(row)
+          player = "SecondPilot"
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p
+          .getByText(/Radio scan stopped after a pilot change · 1 scanned/)
+          .waitFor()
+        assert.deepEqual(claims, ["FirstPilot"])
+        assert.equal(reviews.length, before)
+        assert.equal(
+          await p.getByLabel("Include enabled AI reviews").count(),
+          0,
+        )
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        assert.equal(
+          await p.evaluate(
+            (host) =>
+              JSON.parse(localStorage.getItem("survey1"))[host].windowId,
+            hostFor(runs[0].id),
+          ),
+          runs[0].id,
+        )
         await p.close()
       },
     )

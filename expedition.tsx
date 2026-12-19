@@ -152,6 +152,9 @@ export async function api(action: string, body?: unknown) {
   }
 }
 export function useResearch() {
+  // A completed refresh can precede React's next render. Check the latest
+  // identity before a finished scan enters the review queue.
+  const currentPlayer = useRef("")
   const version = useRef(""),
     history = useRef<{ cursor: string; runs: Run[] }>({
       cursor: "start",
@@ -198,6 +201,7 @@ export function useResearch() {
         }
         history.current = { cursor: data.cursor || "start", runs: data.runs }
         version.current = response.headers.get("ETag") || ""
+        currentPlayer.current = data.player
         set(data)
       }
       error("")
@@ -222,7 +226,14 @@ export function useResearch() {
       document.removeEventListener("visibilitychange", poll)
     }
   }, [])
-  return { network, refresh, offline, foreground, ready: network !== empty }
+  return {
+    network,
+    refresh,
+    offline,
+    foreground,
+    ready: network !== empty,
+    latestPlayer: () => currentPlayer.current,
+  }
 }
 function Waterfall({ data }: { data: Float32Array }) {
   const ref = useRef<HTMLCanvasElement>(null)

@@ -772,7 +772,8 @@ export function useSurvey(
   const [runMinutes, setRunMinutes] = useState(0)
   const [watchMinutes, setWatchMinutes] = useState(15)
   const minutes = scanMode === "Watch" ? watchMinutes : runMinutes
-  const watchPilot = useRef("")
+  const runPilot = useRef("")
+  const awaitingGuest = useRef(false)
   const [endTime, setEndTime] = useState(0)
   const deadline = useRef({ wall: Infinity, monotonic: Infinity })
   const expired = () =>
@@ -802,6 +803,17 @@ export function useSurvey(
     automate(null)
     finish(note)
     autoConsent.current = false
+  }
+  function pilotChanged(mode: AutoMode, player: string) {
+    if (runPilot.current === player) return false
+    if (activeAuto.current) {
+      stopAuto(
+        (mode === "Watch" ? "Watch" : "Radio scan") +
+          " stopped after a pilot change",
+      )
+      stopAI()
+    }
+    return true
   }
   const [config, configure] = useState(defaults),
     [credits, arm] = useState(0)
@@ -1188,7 +1200,11 @@ export function useSurvey(
       let radioMeasurement: Awaited<ReturnType<typeof measure>> | undefined
       if (radio(s)) {
         // Parallel first claims must all use the same guest cookie.
-        let player = network.network.player
+        let player = network.latestPlayer()
+        if (automatic && awaitingGuest.current && !player)
+          player = runPilot.current
+        if (automatic && runPilot.current && pilotChanged(automatic, player))
+          return
         if (!player) {
           joining.current ??= api("pilot", {}).finally(() => {
             joining.current = null
@@ -1196,10 +1212,12 @@ export function useSurvey(
           player = (await joining.current).player
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
+        if (automatic) {
+          if (!runPilot.current && awaitingGuest.current)
+            runPilot.current = player
+          if (pilotChanged(automatic, player)) return
+        }
         if (automatic === "Watch") {
-          if (watchPilot.current && watchPilot.current !== player)
-            throw Error("Pilot changed during watch.")
-          watchPilot.current = player
           if (document.hidden) {
             remainingScans.current++
             return
@@ -1277,8 +1295,14 @@ export function useSurvey(
             }
           }
           report.windowId = id
-          if (!(await network.refresh()) && automatic)
-            stopAuto("Paused until the network reconnects")
+          const refreshed = await network.refresh()
+          if (automatic && activeAuto.current) {
+            if (!refreshed) stopAuto("Paused until the network reconnects")
+            else {
+              awaitingGuest.current = false
+              pilotChanged(automatic, network.latestPlayer())
+            }
+          }
         } catch (e) {
           await api("stop", { id, expires, probe }).catch(() => {})
           throw e
@@ -1520,24 +1544,24 @@ export function useSurvey(
     .filter((s): s is Star => !!s)
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
-    if (auto === "Watch") {
-      // The first successful guest claim can precede its network refresh.
-      const changingGuest =
-        !network.network.player && waiting.current.length > 0
-      if (
-        network.offline ||
-        (network.foreground &&
-          !changingGuest &&
-          watchPilot.current !== network.network.player)
-      ) {
+    if (usesRadio(auto)) {
+      // Only a new guest's first claim can precede a named network snapshot.
+      const player = network.latestPlayer()
+      const joiningGuest =
+        awaitingGuest.current && !player && waiting.current.length > 0
+      if (!joiningGuest && pilotChanged(auto, player)) return
+      if (player) awaitingGuest.current = false
+      if (network.offline) {
         stopAuto(
-          network.offline
+          auto === "Watch"
             ? "Watch stopped while offline"
-            : "Watch stopped after a pilot change",
+            : "Paused until the network reconnects",
         )
         if (controller.current) stopAI()
         return
       }
+    }
+    if (auto === "Watch") {
       // On resume wait for the normal poll, including a successful 304,
       // before trusting an old list of flags and the active pilot identity.
       if (!network.foreground || document.hidden) return
@@ -1761,7 +1785,8 @@ export function useSurvey(
       runMatches.current.clear()
       publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
-      watchPilot.current = network.network.player
+      runPilot.current = network.network.player
+      awaitingGuest.current = !runPilot.current
       const duration = minutes ? minutes * 60000 : Infinity
       deadline.current = {
         wall: Date.now() + duration,
