@@ -3294,6 +3294,43 @@ test(
       },
     )
     await t.test(
+      "saved reviews check batch reserves and stop after a metered overrun",
+      async () => {
+        const p = await page(390, 844)
+        let calls = 0
+        await p.route("**/api/chat/review", (r) => {
+          calls++
+          return r.fulfill({ json: { ai: "Mock review", tokens: 5100 } })
+        })
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "TRAPPIST-1": { summary: "first" },
+              "Gliese 12": { summary: "second" },
+            }),
+          ),
+        )
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByLabel("Maximum reviews").fill("2")
+        const budget = p.getByLabel("Batch token budget")
+        const start = p.getByText("Review planet matches", { exact: true })
+        assert.equal(await budget.inputValue(), "0")
+        await budget.selectOption("1000")
+        assert.ok(await start.isDisabled())
+        await budget.selectOption("5000")
+        await start.click()
+        await p
+          .getByText(/Stopped after 1 of 2 saved reviews.*5,100 tokens/)
+          .waitFor()
+        await p.getByText(/Reported usage exceeded the batch budget/).waitFor()
+        assert.equal(calls, 1)
+        await p.close()
+      },
+    )
+    await t.test(
       "saved radio reviews replay personal windows in priority order without publishing or arming future scans",
       async () => {
         const p = await page(1440, 900)

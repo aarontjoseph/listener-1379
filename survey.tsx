@@ -1019,6 +1019,7 @@ export function useSurvey(
   async function reviewSaved(
     mode: SavedMode,
     limit: number,
+    tokenLimit: number,
     selectedHost: string,
     radioId?: number,
   ) {
@@ -1032,6 +1033,7 @@ export function useSurvey(
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
       limit > pending.length ||
+      !runTokenLimits.includes(tokenLimit) ||
       waiting.current.length ||
       activeAuto.current ||
       savedBatch.current ||
@@ -1050,9 +1052,20 @@ export function useSurvey(
     busy(true)
     warn("")
     let done = 0
+    let used = 0
+    const usage = () =>
+      used ? ` Provider reported ${used.toLocaleString()} tokens.` : ""
     try {
       for (const item of pending.slice(0, limit)) {
         ctl.signal.throwIfAborted()
+        const runRemaining = tokenLimit ? tokenLimit - used : undefined
+        if (
+          runRemaining !== undefined &&
+          runRemaining < minimumReserve(provider)
+        )
+          throw new RunBudgetError(
+            "The batch budget cannot cover another review.",
+          )
         let s: Star, report: Report
         let measurement: Awaited<ReturnType<typeof measure>> | undefined
         if ("hostname" in item) {
@@ -1095,7 +1108,7 @@ export function useSurvey(
           }
         }
         const reviewed = await reviewOnce(
-          approval,
+          { ...approval, runRemaining },
           config,
           s,
           report,
@@ -1107,13 +1120,22 @@ export function useSurvey(
         done++
         if (!reportedTokens(reviewed.tokens))
           throw Error("Usage unavailable. Reserve retained.")
+        used += reviewed.tokens
+        if (tokenLimit && used > tokenLimit)
+          throw new RunBudgetError("Reported usage exceeded the batch budget.")
       }
       ctl.signal.throwIfAborted()
       showBatch(
-        `Saved ${done} private ${done === 1 ? "review" : "reviews"} in Log. Automatic reviews are off.`,
+        `Saved ${done} private ${done === 1 ? "review" : "reviews"} in Log. Automatic reviews are off.` +
+          usage(),
       )
     } catch (e) {
-      showBatch(`Stopped after ${done} of ${limit} saved reviews.`)
+      if (
+        (e instanceof ChatReviewError || e instanceof IncompleteReview) &&
+        reportedTokens(e.tokens)
+      )
+        used += e.tokens
+      showBatch(`Stopped after ${done} of ${limit} saved reviews.` + usage())
       if (!ctl.signal.aborted) warn(String(e))
     } finally {
       savedBatch.current = null
@@ -1866,6 +1888,7 @@ export function Survey({
     c = a.config
   const coverage = s && a.coverage.get(s.hostname)
   const [batchSize, changeBatch] = useState(1)
+  const [batchBudget, setBatchBudget] = useState(0)
   const [savedChoice, chooseSaved] = useState<SavedMode>("radio")
   useEffect(() => {
     if (mode === "AI") return a.stopSaved
@@ -2015,7 +2038,7 @@ export function Survey({
         : ""
   const nextReserve = nextPrompt ? reserveSize(c.provider, nextPrompt) : 0
   const remaining = mode === "AI" ? available(approve(c.provider)) : 0
-  const missing = nextReserve ? nextReserve - remaining : 0
+  const missing = nextReserve - Math.min(remaining, batchBudget || Infinity)
   const planned =
     mode === "AI" &&
     (savedMode === "published" || savedMode === "estimated") &&
@@ -3341,7 +3364,11 @@ export function Survey({
                       {missing > 0 && (
                         <p role="status">
                           The next review needs {missing.toLocaleString()} more
-                          tokens than today's remaining allocation.
+                          tokens than{" "}
+                          {batchBudget && batchBudget < remaining
+                            ? "the batch budget"
+                            : "today's remaining allocation"}
+                          .
                         </p>
                       )}
                       <label>
@@ -3355,6 +3382,31 @@ export function Survey({
                           onChange={(e) => changeBatch(Number(e.target.value))}
                         />
                       </label>
+                      <label>
+                        Batch token budget
+                        <select
+                          aria-label="Batch token budget"
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={batchBudget}
+                          onChange={(e) =>
+                            setBatchBudget(Number(e.target.value))
+                          }
+                        >
+                          {runTokenLimits.map((n) => (
+                            <option key={n} value={n}>
+                              {n
+                                ? n.toLocaleString() + " tokens"
+                                : "Daily allocation only"}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {batchBudget > 0 && (
+                        <p>
+                          Each estimate must fit both budgets. A request can use
+                          more than estimated.
+                        </p>
+                      )}
                       {planned.length > 0 && (
                         <details>
                           <summary>
@@ -3373,6 +3425,9 @@ export function Survey({
                           <p>
                             {plannedTotal > remaining &&
                               "The total exceeds today's remaining allocation. "}
+                            {batchBudget > 0 &&
+                              plannedTotal > batchBudget &&
+                              "The total exceeds the batch budget. "}
                             Each request reserves tokens separately. Actual
                             usage can vary. The batch stops if the next reserve
                             won't fit.
@@ -3393,6 +3448,7 @@ export function Survey({
                           void a.reviewSaved(
                             savedMode,
                             batchSize,
+                            batchBudget,
                             selectedHost,
                             selectedRun?.id,
                           )
