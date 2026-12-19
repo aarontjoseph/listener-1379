@@ -780,6 +780,7 @@ export function useSurvey(
   const [includeEstimates, setIncludeEstimates] = useState(false)
   // Reserve capacity on dispatch, before several probes can finish together.
   const remainingScans = useRef(Infinity)
+  const claimedElsewhere = useRef(new Set<Star>())
   const autoConsent = useRef(false)
   const [reviewLimit, setReviewLimit] = useState(0)
   const [runTokenLimit, setRunTokenLimit] = useState(0)
@@ -1211,6 +1212,35 @@ export function useSurvey(
     paths.queued = waiting.current.map((t) => t.target.hostname)
   }
   async function run(task: ScanTask) {
+    const { target, automatic } = task
+    try {
+      if (!automatic || radio(target) || !navigator.locks)
+        return await scan(task)
+      // Planet work is private to the browser. Don't queue behind a
+      // sibling tab when a different system could be screened instead.
+      await navigator.locks.request(
+        logKey + ":planet:" + target.hostname,
+        { ifAvailable: true },
+        async (lock) => {
+          if (!activeAuto.current || checkTime()) return
+          if (!lock || readLog()[target.hostname]) {
+            claimedElsewhere.current.add(target)
+            remainingScans.current++
+            return
+          }
+          await scan(task)
+        },
+      )
+    } catch (error) {
+      if (automatic && activeAuto.current) stopAuto("Paused after an error")
+      warn(target.hostname + " · " + String(error))
+    } finally {
+      waiting.current = waiting.current.filter((t) => t !== task)
+      running.current.delete(task)
+      dispatch()
+    }
+  }
+  async function scan(task: ScanTask) {
     const { target: s, automatic, verify } = task
     const approval = task.alertId === undefined ? budget.current : null
     const ship: Ship =
@@ -1488,10 +1518,7 @@ export function useSurvey(
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     } finally {
-      waiting.current = waiting.current.filter((t) => t !== task)
       land()
-      running.current.delete(task)
-      dispatch()
     }
   }
   function add(targets: Star[], verify = false) {
@@ -1625,6 +1652,7 @@ export function useSurvey(
         for (const target of pool) {
           if (next.length >= room) return
           const radioTarget = radio(target)
+          if (!radioTarget && claimedElsewhere.current.has(target)) continue
           if (radioTarget && !campaignHosts.has(target.hostname)) continue
           const row = coverage.get(target.hostname)
           const available = radioTarget
@@ -1654,7 +1682,11 @@ export function useSurvey(
       // Watch uses the existing network poll. An empty queue must not
       // register a guest, send a claim or schedule its own retry timer.
       if (auto !== "Watch" && !waiting.current.length)
-        stopAuto("No available targets left")
+        stopAuto(
+          claimedElsewhere.current.size
+            ? "No available targets left · skipped systems claimed in another tab"
+            : "No available targets left",
+        )
       return
     }
     remainingScans.current -= next.length
@@ -1812,6 +1844,7 @@ export function useSurvey(
       )
         return
       remainingScans.current = scanLimit || Infinity
+      claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
       publishedStop.current = false

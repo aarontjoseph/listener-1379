@@ -974,7 +974,7 @@ test(
       },
     )
     await t.test(
-      "overlapping tabs share one review and retain unrelated autonomous results",
+      "overlapping tabs dispatch different planet probes and retain both results",
       async () => {
         const p = await page(1440, 900, true)
         const q = await p.context().newPage()
@@ -994,7 +994,7 @@ test(
           tab.getByText("Auto scan", { exact: true }).click()
         const finish = (tab) =>
           tab.getByText(/Scan limit reached · 1 scanned/).waitFor()
-        // Force both tabs to select the same system before either can save.
+        // Hold both commits until the tabs have competed for the first star.
         await p.evaluate(
           () =>
             new Promise((ready) => {
@@ -1010,32 +1010,82 @@ test(
         )
         await Promise.all(tabs.map(launch))
         await p.waitForFunction(
-          async () =>
-            (await navigator.locks.query()).pending.filter(
-              (l) => l.name === "survey1",
-            ).length === 2,
+          async () => {
+            const claims = (await navigator.locks.query()).held.filter((l) =>
+              l.name.startsWith("survey1:planet:"),
+            )
+            return (
+              new Set(claims.map((l) => l.name)).size === 2 &&
+              new Set(claims.map((l) => l.clientId)).size === 2
+            )
+          },
+          undefined,
+          { polling: 50 },
         )
         await p.evaluate(() => window.releaseLog())
         await Promise.all(tabs.map(finish))
-        assert.equal(reviews.length, before + 1)
+        assert.equal(reviews.length, before + 2)
+        assert.notEqual(reviews[before].input, reviews[before + 1].input)
         assert.equal(
           await p.evaluate(
             () => JSON.parse(localStorage.getItem("ledger:ChatGPT")).used,
           ),
-          37,
+          74,
         )
         await q.getByLabel("Autonomous scan targets").selectOption("TESS")
         await Promise.all(tabs.map(launch))
         await Promise.all(tabs.map(finish))
         for (const tab of tabs)
-          await tab.getByText(/^3 \/ \d+ SYSTEMS$/).waitFor()
+          await tab.getByText(/^4 \/ \d+ SYSTEMS$/).waitFor()
         const log = await q.evaluate(() =>
           Object.values(JSON.parse(localStorage.getItem("survey1"))),
         )
-        assert.equal(log.length, 3)
+        assert.equal(log.length, 4)
         assert.equal(log.filter((r) => r.transit).length, 1)
-        assert.equal(log.filter((r) => r.ai).length, 1)
-        assert.equal(reviews.length, before + 1)
+        assert.equal(log.filter((r) => r.ai).length, 2)
+        assert.equal(reviews.length, before + 2)
+        await p.context().close()
+      },
+    )
+    await t.test(
+      "two saved reviews of the same planet use one request across tabs",
+      async () => {
+        const p = await page(1440, 900, true)
+        const q = await p.context().newPage()
+        const before = reviews.length
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({ "Gliese 12": { summary: "saved" } }),
+          ),
+        )
+        for (const tab of [p, q]) {
+          await tab.goto(origin + "/?setup=ai")
+          await tab.getByText(/ChatGPT connected/).waitFor()
+          if (tab === p)
+            await tab.getByPlaceholder("Enter your total").fill("50000")
+        }
+        const started = Promise.withResolvers()
+        await p.route("**/api/chat/review", (r) => started.resolve(r), {
+          times: 1,
+        })
+        const start = (tab) =>
+          tab.getByText("Review planet matches", { exact: true }).click()
+        await start(p)
+        const route = await started.promise
+        await start(q)
+        await q.waitForFunction(
+          async () =>
+            (await navigator.locks.query()).pending.some(
+              (l) => l.name === "survey1:review:Gliese 12",
+            ),
+          undefined,
+          { polling: 50 },
+        )
+        await route.fulfill({ json: { ai: "Simulated review", tokens: 37 } })
+        await p.getByText(/Saved 1 private review/).waitFor()
+        await q.getByText(/Saved 0 private reviews/).waitFor()
+        assert.equal(reviews.length, before)
         await p.context().close()
       },
     )
