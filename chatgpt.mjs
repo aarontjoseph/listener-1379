@@ -429,6 +429,7 @@ export function connection(db, request = fetch, jwks = keys) {
         : send({ connected: false, expiresAt: active.expires, modelError })
     try {
       if (path === "/api/chat/status") {
+        if (body.refreshFor === active.connectionId) delete active.models
         if (!active.models) {
           const catalog = await request(resource + "/models", {
             headers,
@@ -514,6 +515,16 @@ export function connection(db, request = fetch, jwks = keys) {
         return send(
           { error: "ChatGPT session expired. Reconnect from AI setup." },
           401,
+        )
+      }
+      if (response.status === 403 || response.status === 404) {
+        delete active.models
+        return send(
+          {
+            error:
+              "ChatGPT denied access to this model. Refresh models in AI setup and check plan access. Token reserve retained.",
+          },
+          response.status,
         )
       }
       if (!response.ok)

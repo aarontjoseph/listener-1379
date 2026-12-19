@@ -314,6 +314,52 @@ test(
       },
     )
     await t.test(
+      "refreshing ChatGPT models updates the selection without enabling reviews",
+      async () => {
+        const p = await page(390, 844)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({
+            json: {
+              connected: true,
+              connectionId: "test-session",
+              models: ["new-model"],
+            },
+          }),
+        )
+        const request = p.waitForRequest(origin + "/api/chat/status")
+        await p.getByText("Refresh models", { exact: true }).click()
+        assert.deepEqual((await request).postDataJSON(), {
+          refreshFor: "test-session",
+        })
+        await p
+          .getByLabel("ChatGPT model")
+          .locator('option[value="new-model"]')
+          .waitFor({ state: "attached" })
+        assert.equal(
+          await p.getByLabel("ChatGPT model").inputValue(),
+          "new-model",
+        )
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "50000",
+        )
+        assert.ok(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isEnabled(),
+        )
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "model lookup failure keeps local sign-out and retry separate from review consent",
       async () => {
         const p = await page(1440, 900)

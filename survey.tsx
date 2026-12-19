@@ -1984,6 +1984,7 @@ export function Survey({
     [recovery, setRecovery] = useState<"status" | "signin" | "fresh">("status"),
     [loading, wait] = useState(false)
   const models = c.connectionId ? catalog : []
+  const refreshFor = useRef<string | undefined>(undefined)
   const [, refreshSettings] = useState(0)
   useEffect(() => {
     const update = () => refreshSettings((n) => n + 1)
@@ -2288,7 +2289,9 @@ export function Survey({
         setRecovery("status")
       }
       wait(true)
-      chatSetup("chat/status", {})
+      const requested = refreshFor.current
+      refreshFor.current = undefined
+      chatSetup("chat/status", requested ? { refreshFor: requested } : {})
         .then((data) => {
           if (!live) return
           remember(!!(data.registered || data.expiresAt || data.connected))
@@ -3198,6 +3201,17 @@ export function Survey({
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
+                {models.length > 0 && !a.credits && !a.reviewing && (
+                  <button
+                    disabled={loading || !!a.queue.length || !!a.auto}
+                    onClick={() => {
+                      refreshFor.current = c.connectionId
+                      reloadModels((n) => n + 1)
+                    }}
+                  >
+                    Refresh models
+                  </button>
+                )}
                 <button disabled={loading} onClick={() => disconnect()}>
                   Disconnect ChatGPT
                 </button>

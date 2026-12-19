@@ -2683,6 +2683,39 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     assert.notEqual(current.connectionId, session.connectionId)
   }
   const linked = await call("/api/chat/status")
+  const initialCalls = calls
+  duringCatalog = () => Response.json({ data: [{ id: "replacement" }] })
+  assert.deepEqual(
+    (await call("/api/chat/status", { refreshFor: "stale" })).models,
+    ["model-test"],
+  )
+  assert.deepEqual(
+    (await call("/api/chat/status", { refreshFor: linked.connectionId }))
+      .models,
+    ["replacement"],
+  )
+  assert.equal(
+    (
+      await call("/api/chat/review", {
+        model: "model-test",
+        connectionId: linked.connectionId,
+        input: "example",
+      })
+    ).notSent,
+    true,
+  )
+  assert.equal(calls, initialCalls)
+  duringReview = () => new Response("PRIVATE", { status: 403 })
+  const rejected = await call("/api/chat/review", {
+    model: "replacement",
+    connectionId: linked.connectionId,
+    input: "example",
+  })
+  assert.match(rejected.error, /Refresh models/)
+  assert.doesNotMatch(JSON.stringify(rejected), /PRIVATE|notSent/)
+  duringCatalog = undefined
+  assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
+  assert.equal(calls, initialCalls + 1)
   for (const [type, total] of [
     ["response.incomplete", 6100],
     ["response.failed", 51],
