@@ -315,6 +315,8 @@ export const server = createServer(async (req, res) => {
       sql("DELETE FROM sessions WHERE token=?").run(token)
       return send({})
     }
+    if (path === "/api/claim" && body.expectedPlayer !== undefined)
+      check(player && body.expectedPlayer === player, "Pilot changed. Refresh before launching.")
     if ((path === "/api/claim" || path === "/api/pilot") && !player) {
       throttle("guest:" + req.socket.remoteAddress, 64)
       const name = "Pilot-" + random().slice(0, 10)

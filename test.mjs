@@ -156,6 +156,20 @@ test("local beta relay keeps discovery, credentials and private fields separate"
   assert.equal(await request("claim", { probe: { secret: "private" } }), 400)
   assert.equal(calls, 0)
   assert.equal(
+    await request("claim", {
+      id: 5,
+      probe: "Test",
+      expectedPlayer: "Aster",
+      key: "private",
+    }),
+    200,
+  )
+  assert.deepEqual(JSON.parse(sent.body), {
+    id: 5,
+    probe: "Test",
+    expectedPlayer: "Aster",
+  })
+  assert.equal(
     await request("submit", {
       id: 5,
       result: { hits: 1, ai: "private" },
@@ -1173,8 +1187,12 @@ test("leased window, validation, verification, session recovery and concurrency"
     user.name,
   )
   await a("logout", {})
+  const staleClaim = { id: 2, probe: "Voyager", expectedPlayer: "Former" }
+  assert.match((await a("claim", staleClaim)).error, /Pilot changed/)
+  assert.equal((await a("state")).player, "")
   assert.ok((await a("account", { ...user, password: "wrong-secret" })).error)
   assert.equal((await a("account", user)).player, user.name)
+  assert.match((await a("claim", staleClaim)).error, /Pilot changed/)
   const job = { id: 2, probe: "Voyager" }
   const contenders = await Promise.all([a("claim", job), b("claim", job)])
   assert.equal(contenders.filter((x) => x.error).length, 1)
@@ -1596,6 +1614,7 @@ test("lost browser launch replies recover only one exact assignment without clai
       actions.push(action)
       if (action === "claim") {
         probe = body.probe
+        assert.equal(body.expectedPlayer, player)
         assert.equal(probeLabel(probe), name)
         assert.ok(probe.length <= 50)
         throw new TypeError("Disconnected")
@@ -1795,6 +1814,7 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
   t.after(() => clearTimeout(timer))
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "state") return Response.json({ player })
     if (action === "pilot")
       return Response.json(
         { player },
@@ -2042,6 +2062,46 @@ test("worker rejects unreadable sessions without revealing their contents or con
     assert.equal(readFileSync(sessionFile, "utf8"), text)
   }
   assert.equal(calls, 0)
+})
+test("expired or reassigned CPU sessions cannot register a replacement or verify under another identity", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-expired-"))
+  const sessionFile = join(dir, "worker.session")
+  t.after(() => {
+    unlinkSync(sessionFile)
+    rmdirSync(dir)
+  })
+  const origin = "http://127.0.0.1:5190"
+  const cookie = "listener=" + "a".repeat(48)
+  const actions = []
+  let player = ""
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.split("/")[2]
+    actions.push(action)
+    assert.equal(options.headers.cookie, cookie)
+    if (action === "state") return Response.json({ player })
+    if (action === "claim") {
+      assert.equal(JSON.parse(options.body).expectedPlayer, player)
+      return Response.json({ id: null })
+    }
+    throw Error("Unexpected request")
+  })
+  for (const saved of [
+    { origin, cookie },
+    { origin, cookie, player: "Original" },
+  ]) {
+    const text = JSON.stringify(saved)
+    writeFileSync(sessionFile, text)
+    player = saved.player ? "Other" : ""
+    await assert.rejects(
+      work({ sessionFile, team: "Fleet", verify: true }),
+      /Worker session expired or pilot changed/,
+    )
+    assert.equal(readFileSync(sessionFile, "utf8"), text)
+    assert.deepEqual(actions.splice(0), ["state"])
+    player = "Original"
+    assert.equal(await work({ sessionFile }), 0)
+    assert.deepEqual(actions.splice(0), ["state", "claim"])
+  }
 })
 test("worker excludes server payload fragments from malformed response errors", async (t) => {
   t.mock.method(

@@ -28,7 +28,7 @@ export async function claimWindow(
   const probe = name + " #" + tag
   let reply
   try {
-    reply = await api("claim", { ...request, probe })
+    reply = await api("claim", { ...request, probe, expectedPlayer: player })
   } catch (error) {
     if (error instanceof RequestRefused) throw error
     // An interrupted claim might already occupy a probe slot. Never send

@@ -179,6 +179,10 @@ function applyWork(data, pilot, action, body, refs) {
       (r) => !mine(r) || (id !== undefined && id !== r.id) || !matches(r),
     )
   } else if (action === "claim") {
+    check(
+      body.expectedPlayer === undefined || body.expectedPlayer === player,
+      "Pilot changed. Refresh before launching.",
+    )
     check(valid(probe, /^[^\x00-\x1f]{1,50}$/), "Invalid probe.")
     check(active.filter(mine).length < 3, "All three probes are busy.")
     const automatic =
@@ -478,6 +482,8 @@ export async function shared(store, request, action, refs, ip, cache) {
       let result = {},
         status = 200
       const account = action === "account"
+      if (action === "claim" && body.expectedPlayer !== undefined)
+        check(pilot, "Pilot changed. Refresh before launching.")
       if (account || (!pilot && ["claim", "pilot"].includes(action))) {
         checkLimit(data, account, ip, now)
         const name = account

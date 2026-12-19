@@ -125,6 +125,8 @@ export async function respond(client, req, action, references, ip) {
       token,
       now,
     )
+    if (action === "claim" && body.expectedPlayer !== undefined)
+      check(pilot && body.expectedPlayer === pilot.name, "Pilot changed. Refresh before launching.")
     if (
       action === "account" ||
       (!pilot && ["claim", "pilot"].includes(action))

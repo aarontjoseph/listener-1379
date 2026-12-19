@@ -110,7 +110,8 @@ export async function work({
     throw Error("Continuous work requires a persistent session.")
   if (team && !/^[a-zA-Z0-9_-]{3,20}$/.test(team))
     throw Error("Invalid team code.")
-  let cookie = ""
+  let cookie = "",
+    savedPlayer
   if (sessionFile && existsSync(sessionFile)) {
     let saved
     try {
@@ -123,11 +124,14 @@ export async function work({
     }
     if (
       saved?.origin !== target.origin ||
+      (saved.player !== undefined &&
+        (typeof saved.player !== "string" || !saved.player.trim())) ||
       typeof saved.cookie !== "string" ||
       !/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(saved.cookie)
     )
       throw Error("Worker session belongs to a different origin or is invalid.")
     cookie = saved.cookie
+    savedPlayer = saved.player
   }
   let halted = false
   async function attempt(action, body, cleanup) {
@@ -166,7 +170,11 @@ export async function work({
         if (sessionFile) {
           writeFileSync(
             sessionFile + ".tmp",
-            JSON.stringify({ origin: target.origin, cookie }),
+            JSON.stringify({
+              origin: target.origin,
+              cookie,
+              player: payload.player,
+            }),
             { mode: 0o600, flag: "wx" },
           )
           renameSync(sessionFile + ".tmp", sessionFile)
@@ -195,11 +203,25 @@ export async function work({
       }
     }
   }
-  const pilot = await request("pilot", {})
+  // A guest-creating POST would silently replace an expired identity and
+  // could make this pilot's previous flags eligible for self-verification.
+  const resumed = cookie ? await request("state") : null
+  if (
+    cookie &&
+    (typeof resumed?.player !== "string" ||
+      !resumed.player.trim() ||
+      (savedPlayer !== undefined && savedPlayer !== resumed.player))
+  )
+    throw Error(
+      "Worker session expired or pilot changed. Check WORKER_SESSION. No replacement pilot was created.",
+    )
+  const pilot = resumed
+    ? { player: resumed.player }
+    : await request("pilot", {})
   if (exact) {
     // Check older servers too. Never silently turn a targeted repeat into
     // a first pass, a different investigation or a poll for future work.
-    const state = await request("state")
+    const state = resumed ?? (await request("state"))
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
     const matches = (row) => row.id === verifyWindow - 1
@@ -235,12 +257,14 @@ export async function work({
         if (exact)
           return await request("claim", {
             id: verifyWindow - 1,
+            expectedPlayer: pilot.player,
             verify: true,
             campaign,
             probe,
           })
         return await request("claim", {
           next: true,
+          expectedPlayer: pilot.player,
           campaign,
           host: host || undefined,
           verify: repeat,

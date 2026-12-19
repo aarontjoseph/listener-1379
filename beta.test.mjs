@@ -457,6 +457,10 @@ test("release manifest binds every input to a stable campaign and frozen measure
 })
 async function campaignClaims(client) {
   const probe = "Scoped"
+  assert.match(
+    (await client("claim", { id: 399, probe, expectedPlayer: "Former" })).error,
+    /Pilot changed/,
+  )
   assert.ok((await client("claim", { id: 399, probe, verify: true })).error)
   assert.ok(
     (await client("claim", { next: true, probe, campaign: "future" })).error,
@@ -849,6 +853,12 @@ test("coalesced writes isolate pilots, retry against new leases and never acknow
     return json
   }
   const claim = { next: true, probe: "Test", campaign: "hip35136-v1" }
+  const stale = await Promise.all([
+    call(0, "claim", { ...claim, expectedPlayer: "Orion" }),
+    call(1, "claim", { ...claim, expectedPlayer: "Aster" }),
+  ])
+  assert.ok(stale.every((r) => /Pilot changed/.test(r.error)))
+  assert.equal(writes, 0)
   const pair = await Promise.all([
     call(0, "claim", claim),
     call(1, "claim", claim),
@@ -1182,6 +1192,16 @@ test("atomic shared store retries collisions and never returns pilot credentials
     35,
   )
   await relay("logout", {})
+  assert.match(
+    (
+      await relay("claim", {
+        id: 399,
+        probe: "Scout",
+        expectedPlayer: "Former",
+      })
+    ).error,
+    /Pilot changed/,
+  )
   assert.equal((await relay("state")).player, "")
   const order = []
   for (let i = 0; i < 3; i++)
@@ -1238,6 +1258,12 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
     "Alpha",
   )
   await a("logout", {})
+  assert.match(
+    (await a("claim", { id: 399, probe: "Scout", expectedPlayer: "Alpha" }))
+      .error,
+    /Pilot changed/,
+  )
+  assert.equal((await a("state")).player, "")
   assert.ok(
     (await a("account", { ...credential, password: "incorrect-test" })).error,
   )
