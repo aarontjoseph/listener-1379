@@ -931,6 +931,15 @@ test(
         ]) {
           await consent.check()
           await limit.selectOption(budget)
+          if (budget === "1000") {
+            assert.equal(
+              await p
+                .getByText(/tokens to reserve · Exceeds available budget/)
+                .count(),
+              3,
+            )
+            assert.equal(calls, 0)
+          }
           await start.click()
           await p.getByText(summary).waitFor()
           await p.getByText(/Scan limit reached · 3 scanned/).waitFor()

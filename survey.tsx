@@ -2405,24 +2405,40 @@ export function Survey({
     }
   }, [s])
   const completedMatches = matchingSystems.filter((s) => a.records[s.hostname])
+  const targets =
+    scanMode === "Team"
+      ? a.teamTargets
+      : scanMode === "Saved"
+        ? a.savedTargets
+        : scanMode === "Nearby"
+          ? a.nearby
+          : scanMode === "Matches"
+            ? a.matchTargets
+            : scanMode === "TESS"
+              ? a.tessTargets.filter((t) => !a.queue.includes(t))
+              : a.suggestions
+  const previewPlanets =
+    includeAI && !a.auto && !usesRadio(scanMode) && scanMode !== "TESS"
+  const reviewCandidates = previewPlanets
+    ? targets
+        .filter((t) => !radio(t))
+        .slice(0, a.scanLimit || undefined)
+        .filter((t) =>
+          selectedFilter === "published"
+            ? published.has(t)
+            : selectedFilter === "matches"
+              ? matchingSystems.includes(t)
+              : true,
+        )
+    : []
+  const runBalance = Math.min(a.credits, a.runTokenLimit || Infinity)
   const list =
     mode === "Log"
       ? Object.keys(a.records)
           .reverse()
           .map((key) => stars.find((t) => t.hostname === key)!)
           .filter(Boolean)
-      : (scanMode === "Team"
-          ? a.teamTargets
-          : scanMode === "Saved"
-            ? a.savedTargets
-            : scanMode === "Nearby"
-              ? a.nearby
-              : scanMode === "Matches"
-                ? a.matchTargets
-                : scanMode === "TESS"
-                  ? a.tessTargets.filter((t) => !a.queue.includes(t))
-                  : a.suggestions
-        ).slice(0, 3)
+      : targets.slice(0, 3)
   return (
     <div className={"survey box " + (mode || expanded ? "expanded" : "")}>
       <div className="bar">
@@ -2966,6 +2982,33 @@ export function Survey({
                   </>
                 )}
               </p>
+              {previewPlanets &&
+                (reviewCandidates.length ? (
+                  <div>
+                    <p>
+                      Upcoming AI review estimates in launch order. Parallel
+                      probes may finish in a different order.
+                    </p>
+                    {reviewCandidates.slice(0, a.slots).map((target) => {
+                      const reserve = reserveSize(
+                        c.provider,
+                        reviewPrompt(target),
+                      )
+                      return (
+                        <p key={target.hostname}>
+                          {target.hostname} · {reserve.toLocaleString()} tokens
+                          to reserve
+                          {reserve > runBalance &&
+                            " · Exceeds available budget"}
+                        </p>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p role="status">
+                    No systems in this scan match the AI review filter.
+                  </p>
+                ))}
             </>
           )}
           {a.outcome && reviewSummary}
