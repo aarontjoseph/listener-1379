@@ -745,6 +745,52 @@ test(
       },
     )
     await t.test(
+      "truncated local model output counts usage without saving partial reviews or stopping scans",
+      async () => {
+        const p = await page(390, 844)
+        let calls = 0
+        await p.route("http://localhost:11434/v1/chat/completions", (r) => {
+          calls++
+          return r.fulfill({
+            json: {
+              choices: [
+                {
+                  message: { content: "PRIVATE partial text" },
+                  finish_reason: "length",
+                },
+              ],
+              usage: { total_tokens: 450 },
+            },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByLabel("AI provider").selectOption("Ollama")
+        await p.getByPlaceholder("Model ID").fill("mock")
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        await p
+          .getByText(
+            /0 AI reviews · 450 reported tokens · Includes 450 from an incomplete review/,
+          )
+          .waitFor()
+        assert.equal(calls, 1)
+        const saved = await p.evaluate(() => ({
+          log: JSON.parse(localStorage.getItem("survey1")),
+          ledger: JSON.parse(localStorage.getItem("ledger:Ollama")),
+        }))
+        assert.equal(Object.keys(saved.log).length, 3)
+        assert.doesNotMatch(JSON.stringify(saved.log), /PRIVATE|"ai"/)
+        assert.equal(saved.ledger.used, 450)
+        assert.equal(saved.ledger.held, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered AI reviews spend only on published planet matches and validated radio flags",
       async () => {
         const p = await page(390, 844)

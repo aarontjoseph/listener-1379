@@ -409,6 +409,8 @@ import {
   withAllocation,
   chatFailure,
   ChatReviewError,
+  completedReview,
+  IncompleteReview,
   RunBudgetError,
   type Approval,
 } from "./allocation"
@@ -650,17 +652,12 @@ async function interpret(
         body: JSON.stringify(body),
       })
       if (!response.ok) throw Error("Model returned " + response.status)
-      const data = await response.json(),
-        ai = data.choices?.[0]?.message?.content
-      if (typeof ai !== "string" || !ai.trim())
-        throw Error("No model text received.")
+      const { ai, tokens } = completedReview(await response.json())
       return {
         ...report,
         ai,
         model: provider + " / " + model,
-        tokens: reportedTokens(data.usage?.total_tokens)
-          ? data.usage.total_tokens
-          : undefined,
+        tokens,
       }
     },
   )
@@ -1437,7 +1434,7 @@ export function useSurvey(
             }
             if (
               runStats &&
-              e instanceof ChatReviewError &&
+              (e instanceof ChatReviewError || e instanceof IncompleteReview) &&
               reportedTokens(e.tokens)
             ) {
               runStats.tokens += e.tokens

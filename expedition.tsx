@@ -42,7 +42,13 @@ import { stability } from "./science.mjs"
 import { useState, useEffect, useRef } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
-import { approve, reserveSize, withAllocation, chatFailure } from "./allocation"
+import {
+  approve,
+  reserveSize,
+  withAllocation,
+  chatFailure,
+  completedReview,
+} from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
 import {
   X,
@@ -585,16 +591,14 @@ function Review({
               usage: { total_tokens: raw.tokens },
             }
           : raw
-        return { data, tokens: data.usage?.total_tokens }
+        return completedReview(data)
       }
-      const { data } =
+      const { ai, tokens } =
         provider === "Ollama"
           ? await send()
           : await withAllocation(approve(provider), input, signal, send)
       signal.throwIfAborted()
-      const followup = data.choices?.[0]?.message.content
-        ?.split("\n")[0]
-        ?.trim()
+      const followup = ai.split("\n")[0].trim()
       if (
         [
           "Control pointing",
@@ -604,12 +608,7 @@ function Review({
         ].includes(followup)
       )
         setReview({ provider, model, followup })
-      reply(
-        (data.choices?.[0]?.message.content || "No text returned") +
-          " · " +
-          (data.usage?.total_tokens ?? "Unknown") +
-          " tokens",
-      )
+      reply(ai + " · " + (tokens ?? "Unknown") + " tokens")
     } catch (e) {
       if (controller.current === requestController) reply(String(e))
     } finally {

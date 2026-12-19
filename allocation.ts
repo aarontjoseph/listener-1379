@@ -147,6 +147,45 @@ export function reportedTokens(tokens: unknown): tokens is number {
   )
 }
 export class RunBudgetError extends Error {}
+export class IncompleteReview extends Error {
+  readonly tokens?: number
+  constructor(tokens?: number) {
+    super(
+      tokens
+        ? "No complete review. Provider reported " +
+            tokens.toLocaleString() +
+            " tokens used."
+        : "No complete review. Provider usage unknown.",
+    )
+    this.tokens = tokens
+  }
+}
+// A successful HTTP response may still contain truncated text or a refusal.
+// Keep the usage receipt, never an unfinished suggestion or provider error.
+export function completedReview(
+  data: {
+    choices?: {
+      finish_reason?: unknown
+      message?: { content?: unknown; refusal?: unknown }
+    }[]
+    usage?: { total_tokens?: unknown }
+    error?: unknown
+  } | null,
+) {
+  const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined
+  const ai = choice?.message?.content
+  const total = data?.usage?.total_tokens
+  const tokens = reportedTokens(total) ? total : undefined
+  if (
+    data?.error ||
+    choice?.message?.refusal ||
+    (choice?.finish_reason !== undefined && choice.finish_reason !== "stop") ||
+    typeof ai !== "string" ||
+    !ai.trim()
+  )
+    throw new IncompleteReview(tokens)
+  return { ai, tokens }
+}
 export class ChatReviewError extends Error {
   readonly status: number
   readonly notSent: boolean
@@ -249,7 +288,9 @@ async function dispatch<T extends { tokens?: number }>(
       result = await send(signal)
     } catch (error) {
       // A terminal response can report usage even without a usable review.
-      if (provider === "ChatGPT" && error instanceof ChatReviewError) {
+      if (error instanceof IncompleteReview && reportedTokens(error.tokens)) {
+        write({ ...record, used: record.used + error.tokens })
+      } else if (provider === "ChatGPT" && error instanceof ChatReviewError) {
         if (error.notSent) write(record)
         else if (reportedTokens(error.tokens))
           write({ ...record, used: record.used + error.tokens })

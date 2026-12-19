@@ -3185,6 +3185,7 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     preferenceKey,
     withAllocation,
     chatFailure,
+    completedReview,
     reserveSize,
   } = await import("./allocation.ts")
   const storage = new Map()
@@ -3214,6 +3215,46 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   const review = async () => {
     calls++
     return { tokens: 400 }
+  }
+  for (const name of ["OpenAI", "OpenRouter", "Ollama"]) {
+    storage.set(
+      preferenceKey(name),
+      JSON.stringify({ daily: 50000, percent: 20 }),
+    )
+    const submit = (choice, total) =>
+      withAllocation(approve(name), prompt, ctl.signal, async () =>
+        completedReview({
+          choices: [choice],
+          usage: { total_tokens: total },
+        }),
+      )
+    const message = { content: "PRIVATE" }
+    for (const choice of [
+      { message, finish_reason: "length" },
+      { message, finish_reason: "content_filter" },
+      { message, finish_reason: null },
+      { message: { ...message, refusal: "PRIVATE" } },
+      { message: { content: " " } },
+    ])
+      await assert.rejects(submit(choice, 100), (error) => {
+        assert.doesNotMatch(error.message, /PRIVATE/)
+        return /No complete review/.test(error.message)
+      })
+    assert.equal(ledger(name).used, 500)
+    assert.equal(ledger(name).held, 0)
+    await assert.rejects(submit({}, "100"), /usage unknown/)
+    assert.equal(ledger(name).held, reserveSize(name, prompt))
+    assert.deepEqual(await submit({ message, finish_reason: "stop" }, 42), {
+      ai: "PRIVATE",
+      tokens: 42,
+    })
+    assert.equal(ledger(name).used, 542)
+    assert.equal((await submit({ message }, 43)).tokens, 43)
+    await assert.rejects(
+      submit({ message, finish_reason: "length" }, 12000),
+      /No complete review/,
+    )
+    assert.equal(available(approve(name)), 0)
   }
   assert.equal(preference(provider).percent, 20)
   assert.equal(allocation({ daily: 25000, percent: 20 }), 5000)
