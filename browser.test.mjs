@@ -1851,10 +1851,40 @@ test(
         await stalled.fulfill({
           json: { ai: "Control pointing\nLATE response", tokens: 54 },
         })
+        const lookup = Promise.withResolvers()
+        await p.route(origin + "/api/chat/status", (r) => lookup.resolve(r), {
+          times: 1,
+        })
         await toggle.click()
+        const pendingStatus = await lookup.promise
+        const cancelled = p.waitForEvent(
+          "requestfailed",
+          (r) => r.url() === origin + "/api/chat/status",
+        )
+        await toggle.click()
+        await cancelled
+        await pendingStatus.abort().catch(() => {})
+        await toggle.click()
+        await p.getByLabel("Evidence review model").waitFor()
         await p.getByText(/80 reported · [1-9][\d,]* reserved/).waitFor()
         assert.equal(await share.count(), 0)
         assert.equal(await p.getByText(/LATE response/).count(), 0)
+        await p.getByPlaceholder("Enter your total").fill("100000")
+        await p.route(
+          origin + "/api/chat/review",
+          (r) =>
+            r.fulfill({
+              status: 403,
+              json: { error: "Model access changed." },
+            }),
+          { times: 1 },
+        )
+        await send.click()
+        await retry.waitFor()
+        assert.ok(await send.isDisabled())
+        await retry.click()
+        await p.getByLabel("Evidence review model").waitFor()
+        assert.equal(reviews.length, initial + 1)
         await provider.selectOption("OpenAI")
         const privateKey = p.getByPlaceholder("Provider API key")
         await privateKey.fill("mock-value")

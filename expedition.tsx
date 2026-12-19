@@ -161,6 +161,27 @@ export async function api(
     )
   }
 }
+export async function chatSetup(
+  action: string,
+  body: unknown,
+  parent?: AbortSignal,
+) {
+  // The local model catalog has a 15-second deadline. Bound the browser
+  // wait too, including a stalled response body.
+  const deadline = AbortSignal.timeout(20000)
+  try {
+    return await api(
+      action,
+      body,
+      parent ? AbortSignal.any([parent, deadline]) : deadline,
+    )
+  } catch (error) {
+    if (!deadline.aborted) throw error
+    throw Error(
+      "Local ChatGPT setup timed out. Check that Listener is running on this computer, then retry the connection.",
+    )
+  }
+}
 export function useResearch() {
   // A completed refresh can precede React's next render. Check the latest
   // identity before a finished scan enters the review queue.
@@ -455,6 +476,7 @@ function Review({
   const [models, setModels] = useState<string[]>([])
   const [connectionId, setConnectionId] = useState("")
   const [retry, retryConnection] = useState(0)
+  const [expanded, setExpanded] = useState(false)
   const [checking, setChecking] = useState(false)
   const [expiresAt, setExpiresAt] = useState<number>()
   const [modelError, setModelError] = useState("")
@@ -478,7 +500,8 @@ function Review({
     notify("")
   }
   useEffect(() => {
-    if (provider !== "ChatGPT") return
+    if (!expanded || provider !== "ChatGPT") return
+    const lookup = new AbortController()
     let current = true
     const changed = () => {
       current = false
@@ -492,7 +515,7 @@ function Review({
     window.addEventListener("pageshow", restored)
     chatChanges?.addEventListener("message", changed)
     setChecking(true)
-    api("chat/status", {})
+    chatSetup("chat/status", {}, lookup.signal)
       .then((status) => {
         if (current) {
           setConnectionId(status.connectionId || "")
@@ -511,10 +534,11 @@ function Review({
       })
     return () => {
       current = false
+      lookup.abort()
       window.removeEventListener("pageshow", restored)
       chatChanges?.removeEventListener("message", changed)
     }
-  }, [provider, retry])
+  }, [expanded, provider, retry])
   useEffect(() => {
     if (!expiresAt || provider !== "ChatGPT") return
     const timer = setTimeout(
@@ -581,7 +605,7 @@ function Review({
           if (chat) {
             if (
               controller.current === requestController &&
-              (response.status === 401 || response.status === 409)
+              [401, 403, 404, 409].includes(response.status)
             )
               clearConnection()
             return chatFailure(response)
@@ -626,8 +650,12 @@ function Review({
   return (
     <details
       onToggle={(event) => {
-        if (event.target === event.currentTarget && !event.currentTarget.open)
+        if (event.target !== event.currentTarget) return
+        setExpanded(event.currentTarget.open)
+        if (!event.currentTarget.open) {
           discardReview()
+          if (provider === "ChatGPT") clearConnection()
+        }
       }}
     >
       <summary>Request an AI review</summary>

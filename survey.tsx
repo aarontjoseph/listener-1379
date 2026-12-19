@@ -12,7 +12,7 @@ import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
 import planets from "./planets.json"
 import { flightDuration, launch, paths } from "./routes"
-import { api, useResearch } from "./expedition"
+import { api, chatSetup, useResearch } from "./expedition"
 
 import "./survey.css"
 import { campaignCoverage } from "./standings"
@@ -2154,19 +2154,6 @@ export function Survey({
     window.addEventListener("pageshow", resetReturn)
     return () => window.removeEventListener("pageshow", resetReturn)
   }, [])
-  async function chatSetup(action: string, body: unknown) {
-    // The local server allows 15 seconds for the model catalog. Bound
-    // the browser wait too, including a stalled response body.
-    const deadline = AbortSignal.timeout(20000)
-    try {
-      return await api(action, body, deadline)
-    } catch (error) {
-      if (!deadline.aborted) throw error
-      throw Error(
-        "Local ChatGPT setup timed out. Check that Listener is running on this computer, then retry the connection.",
-      )
-    }
-  }
   async function connect(newAccount = false) {
     setRecovery(newAccount ? "fresh" : "signin")
     showForgotten(false)
@@ -2291,7 +2278,12 @@ export function Survey({
       wait(true)
       const requested = refreshFor.current
       refreshFor.current = undefined
-      chatSetup("chat/status", requested ? { refreshFor: requested } : {})
+      const lookup = new AbortController()
+      chatSetup(
+        "chat/status",
+        requested ? { refreshFor: requested } : {},
+        lookup.signal,
+      )
         .then((data) => {
           if (!live) return
           remember(!!(data.registered || data.expiresAt || data.connected))
@@ -2337,6 +2329,7 @@ export function Survey({
         })
       return () => {
         live = false
+        lookup.abort()
       }
     }
   }, [mode, c.provider, retry])
