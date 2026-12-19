@@ -1960,6 +1960,7 @@ export function Survey({
     }
   }, [mode])
   const unavailable =
+    !navigator.locks ||
     budgetUnsaved(c.provider) ||
     !!a.auto ||
     !!a.queue.length ||
@@ -2223,6 +2224,8 @@ export function Survey({
           "Listener could not save the registration. Check that the local app folder is writable and has space available.",
         expired:
           "Sign-in expired. Restart from this browser and finish within ten minutes.",
+        browser:
+          "The sign-in cookie did not match. Allow cookies for 127.0.0.1 and start again in the same browser profile. Use only the newest sign-in tab.",
         exchange:
           "Could not exchange the sign-in code. Check this computer's network and reconnect.",
         identity:

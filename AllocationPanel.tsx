@@ -55,6 +55,13 @@ export function AllocationPanel({
     )
   return (
     <fieldset className="allocation" disabled={locked}>
+      {!navigator.locks && (
+        <p role="alert">
+          AI reviews require Web Locks to protect your daily budget. Open
+          Listener in a browser with Web Locks on HTTPS or the local app.
+          Numerical scans still work.
+        </p>
+      )}
       <legend>Today's {provider} research</legend>
       {budgetUnsaved(provider) && (
         <p role="alert">
@@ -130,7 +137,10 @@ export function AllocationPanel({
         today.
       </p>
       {reserve !== undefined && !locked && (
-        <button onClick={onReview} disabled={!onReview || left < reserve}>
+        <button
+          onClick={onReview}
+          disabled={!navigator.locks || !onReview || left < reserve}
+        >
           Send for review
         </button>
       )}

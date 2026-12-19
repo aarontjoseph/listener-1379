@@ -98,7 +98,7 @@ try {
       "/auth/callback?" +
       new URLSearchParams({ state, error: "access_denied" })
     for (const [binding, expected] of [
-      ["", "expired"],
+      ["", "browser"],
       [cookie, "denied"],
       [cookie, "expired"],
     ]) {

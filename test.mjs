@@ -2376,6 +2376,14 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   const binding = cookies.authorize
   delete cookies.authorize
   assert.match((await call("/api/chat/ready", start)).error, /cookie missing/)
+  const returned =
+    "/auth/callback?state=" +
+    auth.get("state") +
+    "&code=test&client_id=oaiapp_test"
+  assert.equal(await call(returned), "/?discovery=browser")
+  cookies.authorize = "authorize=other"
+  assert.equal(await call(returned), "/?discovery=browser")
+  assert.equal(exchanges, 0)
   cookies.authorize = binding
   assert.deepEqual(await call("/api/chat/ready", start), { ready: true })
   assert.equal(auth.get("client_id"), "dynamic_agent_client")

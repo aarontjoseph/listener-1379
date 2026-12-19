@@ -189,13 +189,10 @@ export function connection(db, request = fetch, jwks = keys) {
       const params = new URL(req.url, origin).searchParams
       const state = params.get("state"),
         flow = pending.get(state)
-      if (
-        !flow ||
-        flow.bind !== cookie("authorize") ||
-        flow.claimed ||
-        flow.expires <= Date.now()
-      )
+      if (!flow || flow.claimed || flow.expires <= Date.now())
         return back("expired")
+      // A handoff to another browser must not consume the original grant.
+      if (flow.bind !== cookie("authorize")) return back("browser")
       if (params.has("error")) {
         pending.delete(state)
         return back(

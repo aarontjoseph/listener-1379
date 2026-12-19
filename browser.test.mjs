@@ -368,6 +368,38 @@ test(
       },
     )
     await t.test(
+      "a browser mismatch explains recovery and missing Web Locks prevent AI consent",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() =>
+          Object.defineProperty(navigator, "locks", { value: undefined }),
+        )
+        await p.route(
+          "**/api/chat/status",
+          (r) => r.fulfill({ json: { connected: false } }),
+          { times: 1 },
+        )
+        await p.goto(origin + "/?discovery=browser")
+        await p.getByText(/same browser profile/).waitFor()
+        assert.equal(new URL(p.url()).search, "")
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByText(/AI reviews require Web Locks/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.ok(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isDisabled(),
+        )
+        assert.equal(reviews.length, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "blocked sign-in cookie stops navigation before authorization",
       async () => {
         const p = await page(1440, 900)
