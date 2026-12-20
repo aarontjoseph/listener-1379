@@ -599,6 +599,7 @@ test(
     await t.test(
       "session expiry disarms reviews and offers reconnection",
       async () => {
+        const initial = reviews.length
         const p = await page(1440, 900)
         await p.route("**/api/chat/status", (r) =>
           r.fulfill({
@@ -621,7 +622,7 @@ test(
           await p.getByText("Stop reviews", { exact: true }).count(),
           0,
         )
-        assert.equal(reviews.length, 0)
+        assert.equal(reviews.length, initial)
         await p.close()
       },
     )
@@ -1028,6 +1029,23 @@ test(
         await cap.selectOption("2")
         const count = p.getByLabel("Scan limit", { exact: true })
         await count.selectOption("5")
+        await p.getByText(/Up to 2 catalog reviews/).waitFor()
+        await count.selectOption("1")
+        await p.getByText(/Up to 1 catalog review ·/).waitFor()
+        await count.selectOption("3")
+        const estimates = (
+          await p.getByText(/tokens to reserve/).allTextContents()
+        )
+          .map((row) => Number(row.split(" · ")[1].replace(/\D/g, "")))
+          .sort((a, b) => b - a)
+        assert.equal(estimates.length, 3)
+        const total = await p.getByText(/Up to 2 catalog reviews/).textContent()
+        assert.equal(
+          Number(total.split(" · ")[1].replace(/\D/g, "")),
+          estimates[0] + estimates[1],
+        )
+        await count.selectOption("5")
+        assert.equal(reviews.length, before)
         const start = p.getByText("Auto scan", { exact: true })
         await start.click()
         await p
@@ -1086,6 +1104,7 @@ test(
           await consent.check()
           await limit.selectOption(budget)
           if (budget === "1000") {
+            await p.getByText(/Up to 3 catalog reviews .* Only 0 fit/).waitFor()
             assert.equal(
               await p
                 .getByText(/tokens to reserve · Exceeds available budget/)
@@ -1108,6 +1127,12 @@ test(
         assert.equal(state.scans, 9)
         assert.equal(state.ledger.used, 8700)
         assert.equal(state.ledger.held, 0)
+        await p.getByLabel("Autonomous scan targets").selectOption("TESS")
+        await consent.check()
+        await p.getByText(/2 TESS targets need measurements/).waitFor()
+        assert.equal(await p.getByText(/Pending TESS analysis/).count(), 2)
+        assert.equal(await p.getByText(/tokens to reserve/).count(), 0)
+        assert.equal(calls, 2)
         await p.close()
       },
     )

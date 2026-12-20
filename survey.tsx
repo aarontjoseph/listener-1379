@@ -631,6 +631,19 @@ function reviewPrompt(
     })
   )
 }
+// Catalog prompts are immutable. Cache their sizes, never provider credentials
+// or results. A transit prompt depends on measurements made after launch.
+const catalogReserves = new WeakMap<Star, Map<string, number>>()
+function catalogReserve(target: Star, provider: string) {
+  if (hasLightCurve(target.hostname)) return undefined
+  const sizes = catalogReserves.get(target) ?? new Map<string, number>()
+  const known = sizes.get(provider)
+  if (known !== undefined) return known
+  const size = reserveSize(provider, reviewPrompt(target))
+  sizes.set(provider, size)
+  catalogReserves.set(target, sizes)
+  return size
+}
 type SavedRun = ReturnType<typeof useResearch>["network"]["runs"][number]
 async function replayRadio(item: SavedRun, signal: AbortSignal) {
   const measurement = await measure(item.id, signal)
@@ -2678,8 +2691,7 @@ export function Survey({
             : scanMode === "TESS"
               ? a.tessTargets.filter((t) => !a.queue.includes(t))
               : a.suggestions
-  const previewPlanets =
-    includeAI && !a.auto && !usesRadio(scanMode) && scanMode !== "TESS"
+  const previewPlanets = includeAI && !a.auto && !usesRadio(scanMode)
   const reviewCandidates = previewPlanets
     ? targets
         .filter((t) => !radio(t))
@@ -2693,6 +2705,18 @@ export function Survey({
         )
     : []
   const runBalance = Math.min(a.credits, a.runTokenLimit || Infinity)
+  // Parallel probes can finish in any order. Budget for the largest eligible
+  // prompts up to the review cap, not just the first probes to launch.
+  const reserves = reviewCandidates
+    .flatMap((target) => {
+      const reserve = catalogReserve(target, c.provider)
+      return reserve === undefined ? [] : [{ reserve }]
+    })
+    .sort((a, b) => b.reserve - a.reserve)
+  const unknownReserves = reviewCandidates.length - reserves.length
+  const estimatedRun = reserves.slice(0, a.reviewLimit || undefined)
+  const runTotal = estimatedRun.reduce((sum, item) => sum + item.reserve, 0)
+  const runFits = fittingReviews(estimatedRun, runBalance, 0)
   const list =
     mode === "Log"
       ? Object.keys(a.records)
@@ -3377,11 +3401,40 @@ export function Survey({
                       Upcoming AI review estimates in launch order. Parallel
                       probes may finish in a different order.
                     </p>
+                    {unknownReserves > 0 && (
+                      <p role="status">
+                        {unknownReserves} TESS{" "}
+                        {unknownReserves === 1
+                          ? "target needs"
+                          : "targets need"}{" "}
+                        measurements before estimating tokens.
+                        {reserves.length > 0 &&
+                          " Catalog totals exclude these reviews."}
+                      </p>
+                    )}
+                    {estimatedRun.length > 0 && (
+                      <p role="status">
+                        Up to {estimatedRun.length} catalog{" "}
+                        {estimatedRun.length === 1 ? "review" : "reviews"} ·{" "}
+                        {runTotal.toLocaleString()} tokens estimated using the
+                        largest prompts first.
+                        {runFits < estimatedRun.length && (
+                          <>
+                            {" "}
+                            Only {runFits} fit in that order. Actual usage and
+                            completion order can change the count.
+                          </>
+                        )}
+                      </p>
+                    )}
                     {reviewCandidates.slice(0, a.slots).map((target) => {
-                      const reserve = reserveSize(
-                        c.provider,
-                        reviewPrompt(target),
-                      )
+                      const reserve = catalogReserve(target, c.provider)
+                      if (reserve === undefined)
+                        return (
+                          <p key={target.hostname}>
+                            {target.hostname} · Pending TESS analysis
+                          </p>
+                        )
                       return (
                         <p key={target.hostname}>
                           {target.hostname} · {reserve.toLocaleString()} tokens
