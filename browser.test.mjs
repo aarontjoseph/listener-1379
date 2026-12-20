@@ -362,6 +362,61 @@ test(
       },
     )
     await t.test(
+      "unreachable ChatGPT status and lost sign-out replies allow direct retry without stale consent",
+      async () => {
+        const p = await page(390, 844, true)
+        const other = await p.context().newPage()
+        let disconnects = 0
+        const initial = reviews.length
+        await p.route("**/api/chat/disconnect", (r) => {
+          disconnects++
+          if (disconnects === 1) return r.abort()
+          return r.fulfill({ json: { registered: true } })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const disconnect = p.getByText("Disconnect ChatGPT", { exact: true })
+        const unknown = p.getByText(/Local session status unknown/)
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await other.goto(origin + "/?setup=ai")
+        await other.getByText(/ChatGPT connected/).waitFor()
+        await other
+          .getByText("Enable automatic reviews", { exact: true })
+          .click()
+        await other.getByText(/AI · .*tokens/).waitFor()
+        await disconnect.click()
+        await p.getByText(/Could not confirm disconnection/).waitFor()
+        await other.getByText("AI setup", { exact: true }).waitFor()
+        await unknown.waitFor()
+        assert.equal(await p.getByLabel("ChatGPT model").count(), 0)
+        assert.ok(await enable.isDisabled())
+        await p.route("**/api/chat/status", (r) => r.abort())
+        await p.getByText("Retry connection").click()
+        await unknown.waitFor()
+        assert.ok(await enable.isDisabled())
+        await disconnect.click()
+        await unknown.waitFor({ state: "detached" })
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        await p.waitForFunction(
+          () => !document.querySelector(".chatlogin")?.disabled,
+        )
+        assert.equal(disconnects, 2)
+        assert.equal(await unknown.count(), 0)
+        assert.equal(await p.getByText("Retry connection").count(), 0)
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "50000",
+        )
+        assert.equal(reviews.length, initial)
+        await p.context().close()
+      },
+    )
+    await t.test(
       "model lookup failure keeps local sign-out and retry separate from review consent",
       async () => {
         const p = await page(1440, 900)

@@ -2006,6 +2006,7 @@ export function Survey({
   const [catalog, setModels] = useState<string[]>([]),
     [registered, remember] = useState(false),
     [forgotten, showForgotten] = useState(false),
+    [sessionUnknown, setSessionUnknown] = useState(false),
     [retry, reloadModels] = useState(0),
     [labels, setLabels] = useState<Record<string, string>>({}),
     [authError, notify] = useState(""),
@@ -2240,6 +2241,10 @@ export function Survey({
   async function disconnect(forget = false) {
     wait(true)
     a.stopAI()
+    // A lost response may mean the local server already ended the session.
+    // Never leave an old model selectable while its status is uncertain.
+    setModels([])
+    a.configure(defaults)
     try {
       const result = await chatSetup(
         forget ? "chat/forget" : "chat/disconnect",
@@ -2247,14 +2252,18 @@ export function Survey({
       )
       remember(!!result.registered)
       showForgotten(forget)
-      chatChanges?.postMessage(null)
-      setModels([])
-      a.configure(defaults)
+      setSessionUnknown(false)
       notify("")
     } catch (e) {
+      setSessionUnknown(true)
       setRecovery("status")
-      notify("Could not confirm disconnection. " + String(e))
+      notify(
+        (forget
+          ? "Could not confirm removal of the local registration. "
+          : "Could not confirm disconnection. ") + String(e),
+      )
     } finally {
+      chatChanges?.postMessage(null)
       wait(false)
     }
   }
@@ -2345,6 +2354,7 @@ export function Survey({
       )
         .then((data) => {
           if (!live) return
+          setSessionUnknown(false)
           remember(!!(data.registered || data.expiresAt || data.connected))
           setModels(data.models || [])
           setLabels(data.labels || {})
@@ -2376,6 +2386,7 @@ export function Survey({
         })
         .catch((e) => {
           if (live) {
+            setSessionUnknown(true)
             setRecovery("status")
             a.stopAI()
             a.configure(defaults)
@@ -3253,6 +3264,18 @@ export function Survey({
               )}
             </>
           )}
+          {c.provider === "ChatGPT" &&
+            loopback &&
+            sessionUnknown &&
+            !loading && (
+              <>
+                <p role="status">
+                  Local session status unknown. Reviews are off. Retry the
+                  connection or disconnect directly from the local app.
+                </p>
+                <button onClick={() => disconnect()}>Disconnect ChatGPT</button>
+              </>
+            )}
           {c.provider === "ChatGPT" &&
           !loopback &&
           location.hostname === "localhost" &&
