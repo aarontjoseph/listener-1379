@@ -10,6 +10,8 @@ export type Coverage = {
   windows: number
   measured: number
   active: number
+  probes: number
+  repeatProbes: number
   free: number
   flagged: number
   repeated: number
@@ -21,7 +23,8 @@ export function campaignCoverage(network: Snapshot) {
   const rows = new Map<string, Coverage>()
   const checks = verificationWindows(network)
   const eligible = new Set(checks)
-  const live = new Set(network.active.map((r) => r.id))
+  const live = new Map<number, number>()
+  for (const r of network.active) live.set(r.id, (live.get(r.id) ?? 0) + 1)
   const measured = new Map<number, Set<string>>()
   const flagged = new Set<number>()
   for (const run of network.runs) {
@@ -36,13 +39,20 @@ export function campaignCoverage(network: Snapshot) {
       windows: 0,
       measured: 0,
       active: 0,
+      probes: 0,
+      repeatProbes: 0,
       free: 0,
       flagged: 0,
       repeated: 0,
       eligible: 0,
     }
     row.windows++
-    if (live.has(id)) row.active++
+    const probes = live.get(id) ?? 0
+    if (probes) {
+      row.active++
+      row.probes += probes
+      if (measured.has(id)) row.repeatProbes += probes
+    }
     if (measured.has(id)) {
       row.measured++
       if (flagged.has(id)) {
@@ -56,6 +66,18 @@ export function campaignCoverage(network: Snapshot) {
     rows.set(host, row)
   }
   return { rows, checks }
+}
+export function fleetSummary(row: Coverage) {
+  return (
+    row.probes +
+    (row.probes === 1 ? " probe" : " probes") +
+    " on " +
+    row.active +
+    (row.active === 1 ? " window" : " windows") +
+    " · " +
+    row.repeatProbes +
+    " verifying"
+  )
 }
 // Only server-validated threshold crossings are eligible for another pilot's check.
 export function verificationWindows(network: Snapshot) {

@@ -483,6 +483,11 @@ function App() {
         page={panel}
         go={show}
         state={research}
+        coverage={actions.coverage}
+        focusHost={(host) => {
+          const target = stars.find((t) => t.hostname === host)
+          if (target) choose(target)
+        }}
         running={!!actions.queue.length || !!actions.auto || actions.reviewing}
       />
       {panel && !panel.startsWith("Inspect/") && !pages.includes(panel) && (

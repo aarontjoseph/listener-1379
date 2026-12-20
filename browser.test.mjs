@@ -1643,6 +1643,93 @@ test(
       },
     )
     await t.test(
+      "mobile active fleet centers on a busy star without claiming work or overcounting repeat windows",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        const scans = await (await fetch(origin + "/api/cadence/262")).json()
+        const runs = [
+          {
+            id: 262,
+            player: "First",
+            result: compare(scans, 262),
+            points: 10,
+            probe: "Test",
+            at: Date.now(),
+          },
+        ]
+        let active = [0, 262, 257, 262].map((id, i) => ({
+          id,
+          player: "Remote" + i,
+          probe: "Scout #abcdef123456",
+          expires: Date.now() + 120000,
+        }))
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: {
+              player: "Pilot",
+              active,
+              runs,
+              reviews: [],
+              leaderboard: [],
+            },
+          }),
+        )
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText("Active", { exact: true }).click()
+        const group = p.getByRole("region", { name: "51 Peg activity" })
+        await group.getByText("3 probes on 2 windows · 2 verifying").waitFor()
+        assert.equal(await group.getByText(/#263 · Repeat check/).count(), 2)
+        assert.equal(await group.getByText(/#258 · First pass/).count(), 1)
+        assert.doesNotMatch(await group.textContent(), /abcdef123456/)
+        assert.equal(
+          await p
+            .locator(".console button")
+            .filter({ hasText: /Center on/ })
+            .first()
+            .textContent(),
+          "Center on 51 Peg",
+        )
+        await group.getByText("Center on 51 Peg").click()
+        const marker = p.locator('.markers button[aria-label="51 Peg"]')
+        await p
+          .locator('.markers button.selected.occupied[aria-label="51 Peg"]')
+          .waitFor({ state: "attached" })
+        const activity = p.getByText(
+          "Network · 3 probes on 2 windows · 2 verifying",
+        )
+        await activity.waitFor()
+        assert.match(
+          await marker.getAttribute("aria-description"),
+          /1\/9 windows analyzed · 3 probes on 2 windows/,
+        )
+        active = []
+        await p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        await activity.waitFor({ state: "detached" })
+        await p
+          .locator(
+            '.markers button.selected:not(.occupied)[aria-label="51 Peg"]',
+          )
+          .waitFor({ state: "attached" })
+        assert.match(
+          await marker.getAttribute("aria-description"),
+          /1\/9 windows analyzed · No active probes/,
+        )
+        assert.deepEqual(writes, [])
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          null,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "investigation filters combine archive matches with repeat eligibility and export only selected measurements",
       async () => {
         const { slice } = await import("./data.mjs")

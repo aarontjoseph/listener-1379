@@ -1,4 +1,5 @@
 import radioStars from "./radio-stars.json"
+import { fleetSummary } from "./standings"
 import { targets } from "./cadence.mjs"
 import { paths, drawNetwork } from "./routes"
 import data from "./stars.json"
@@ -353,8 +354,8 @@ export async function mount(
           "/" +
           coverage.windows +
           " windows analyzed · " +
-          coverage.active +
-          " active · " +
+          (coverage.probes ? fleetSummary(coverage) : "No active probes") +
+          " · " +
           coverage.eligible +
           " available to verify"
         if (b.dataset.coverage !== detail) {

@@ -17,7 +17,11 @@ import { flightDuration, launch, paths } from "./routes"
 import { api, chatSetup, useResearch } from "./expedition"
 
 import "./survey.css"
-import { campaignCoverage, verificationWindows } from "./standings"
+import {
+  campaignCoverage,
+  fleetSummary,
+  verificationWindows,
+} from "./standings"
 import {
   planetPlan,
   parsePlan,
@@ -4001,9 +4005,12 @@ export function Survey({
                       max={coverage.windows}
                     />
                     <p>
-                      {coverage.free} unassigned · {coverage.active} active ·{" "}
-                      {coverage.flagged} flagged · {coverage.repeated} repeated
+                      {coverage.free} unassigned · {coverage.flagged} flagged ·{" "}
+                      {coverage.repeated} repeated
                     </p>
+                    {coverage.probes > 0 && (
+                      <p role="status">Network · {fleetSummary(coverage)}</p>
+                    )}
                     {coverage.flagged > 0 && (
                       <p>
                         Repeats check the same data. Interference remains

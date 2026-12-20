@@ -1,5 +1,5 @@
 test("sky coverage counts distinct windows and separates active repeats from new work", async () => {
-  const { campaignCoverage } = await import("./standings.ts")
+  const { campaignCoverage, fleetSummary } = await import("./standings.ts")
   const run = (id, player, hits = 1) => ({
     id,
     player,
@@ -12,20 +12,26 @@ test("sky coverage counts distinct windows and separates active repeats from new
     active: [
       { id: 262, player: "C" },
       { id: 257, player: "D" },
-      { id: 257, player: "E" },
+      { id: 262, player: "E" },
     ],
   })
   assert.deepEqual(rows.get("51 Peg"), {
     windows: 9,
     measured: 2,
     active: 2,
+    probes: 3,
+    repeatProbes: 2,
     free: 6,
-    eligible: 1,
+    eligible: 0,
     flagged: 1,
     repeated: 1,
     evidence: 262,
   })
-  assert.deepEqual(checks, [262])
+  assert.deepEqual(checks, [])
+  assert.equal(
+    fleetSummary(rows.get("51 Peg")),
+    "3 probes on 2 windows · 2 verifying",
+  )
   assert.equal(rows.get("HIP 35136").free, 255)
   assert.equal(rows.get("HIP 35136").evidence, 0)
   assert.equal(rows.get("HIP 35136").eligible, 0)

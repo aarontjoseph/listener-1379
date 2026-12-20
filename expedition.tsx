@@ -23,6 +23,8 @@ import { fetchWindow, createPacket, observationPath } from "./replay.mjs"
 import { Laboratory, Worksheet } from "./Laboratory"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
 import {
+  fleetSummary,
+  type Coverage,
   pilotProgress,
   rankContributions,
   standings,
@@ -945,11 +947,15 @@ function PilotRecord({
   )
 }
 export function Expedition({
+  coverage,
+  focusHost,
   running,
   page,
   go,
   state,
 }: {
+  coverage: ReadonlyMap<string, Coverage>
+  focusHost: (host: string) => void
   running: boolean
   page: string
   go: (p: string) => void
@@ -1797,12 +1803,43 @@ export function Expedition({
                 )}
                 {tab === "Active" && (
                   <>
-                    {!n.active.length && <p>No active reservations.</p>}
-                    {n.active.map((r) => (
-                      <p key={r.player + ":" + r.id}>
-                        {r.player} · {probeLabel(r.probe)} · #{r.id + 1}
-                      </p>
-                    ))}
+                    {offline ? (
+                      <p>Live reservations unavailable.</p>
+                    ) : !n.active.length ? (
+                      <p>No active reservations.</p>
+                    ) : (
+                      <>
+                        <p>
+                          Updated about every 18 seconds while visible.
+                          Centering the map does not launch a probe.
+                        </p>
+                        {[...coverage]
+                          .filter(([, row]) => row.probes)
+                          .sort(([, a], [, b]) => b.probes - a.probes)
+                          .map(([host, row]) => (
+                            <section key={host} aria-label={host + " activity"}>
+                              <div className="record">
+                                <strong>{host}</strong>
+                                <span>{fleetSummary(row)}</span>
+                                <button onClick={() => focusHost(host)}>
+                                  Center on {host}
+                                </button>
+                              </div>
+                              {n.active
+                                .filter((r) => hostFor(r.id) === host)
+                                .map((r) => (
+                                  <p key={r.player + ":" + r.id}>
+                                    #{r.id + 1} ·{" "}
+                                    {jobs[r.id].runs.length
+                                      ? "Repeat check"
+                                      : "First pass"}{" "}
+                                    · {r.player} · {probeLabel(r.probe)}
+                                  </p>
+                                ))}
+                            </section>
+                          ))}
+                      </>
+                    )}
                   </>
                 )}
                 {tab === "Investigations" && (
