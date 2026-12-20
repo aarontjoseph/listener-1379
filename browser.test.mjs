@@ -4369,6 +4369,13 @@ test(
         assert.equal(log["TRAPPIST-1"].notes, "PRIVATE notes")
         assert.equal(log["Gliese 12"].summary, "PRIVATE prior")
         assert.equal(log["LHS 1140"].ai, "PRIVATE completed")
+        assert.equal(log["LHS 1140"].review, undefined)
+        assert.equal(log["TRAPPIST-1"].review.input, prompt)
+        assert.equal(log["TRAPPIST-1"].review.reserve, reserve)
+        assert.ok(
+          Number.isFinite(Date.parse(log["TRAPPIST-1"].review.completedAt)),
+        )
+        assert.equal(log["Proxima Cen"].review.input, selectedPrompt)
         assert.equal(log["Proxima Cen"].ai, "Simulated review")
         assert.equal(log["GJ 1002"].ai, undefined)
         assert.equal(log.Unknown.ai, undefined)
@@ -4621,11 +4628,40 @@ test(
         assert.equal(saved.previous[0].summary, "PRIVATE PRIOR")
         assert.equal(saved.previous[0].windowId, 262)
         assert.equal(saved.previous[0].ai, "Simulated review")
+        assert.equal(saved.previous[0].review.input, flagged)
+        assert.equal(saved.review.input, unflagged)
+        assert.equal(saved.previous[0].review.reserve, reserves[0])
+        assert.equal(saved.review.reserve, reserves[1])
+        assert.deepEqual(Object.keys(saved.review).sort(), [
+          "completedAt",
+          "input",
+          "reserve",
+        ])
         await p.getByText("AI setup", { exact: true }).click()
         assert.equal(
           await p.getByLabel("Include enabled AI reviews").count(),
           0,
         )
+        await p.getByText("Log", { exact: true }).click()
+        const pending = p.waitForEvent("download")
+        await p.getByText("Download private log", { exact: true }).click()
+        const exported = JSON.parse(
+          readFileSync(await (await pending).path(), "utf8"),
+        )
+        assert.deepEqual(exported.systems["51 Peg"], saved)
+        await p
+          .locator(".survey button.target")
+          .filter({ hasText: "51 Peg" })
+          .click()
+        await p.getByText(/Previous windows · 1/).click()
+        const inputs = p.getByText("View original AI prompt", { exact: true })
+        assert.equal(await inputs.count(), 2)
+        await inputs.last().click()
+        assert.equal(
+          await p.locator(".survey pre:visible").textContent(),
+          flagged,
+        )
+        assert.equal(reviews.length, initial + 2)
         await p.close()
       },
     )

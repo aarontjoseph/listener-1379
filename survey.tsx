@@ -471,6 +471,29 @@ type Report = {
   ai?: string
   model?: string
   tokens?: number
+  review?: { input: string; completedAt: string; reserve: number }
+}
+function ReviewInput({ review }: Pick<Report, "review">) {
+  if (
+    !review ||
+    typeof review.input !== "string" ||
+    typeof review.completedAt !== "string" ||
+    !Number.isFinite(Date.parse(review.completedAt)) ||
+    !Number.isSafeInteger(review.reserve)
+  )
+    return null
+  return (
+    <details>
+      <summary>View original AI prompt</summary>
+      <p>
+        Completed {new Date(review.completedAt).toLocaleString()} ·{" "}
+        {review.reserve.toLocaleString()} tokens reserved before sending
+      </p>
+      <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {review.input}
+      </pre>
+    </details>
+  )
 }
 type Records = Record<string, Report>
 const logKey = workspaceKey("survey1")
@@ -494,6 +517,7 @@ function mergeReport(log: Records, { host, report, supplement }: LogUpdate) {
       ai: report.ai,
       model: report.model,
       tokens: report.tokens,
+      review: report.review,
     }
   }
   if (last.windowId === report.windowId) return update(last)
@@ -681,7 +705,7 @@ async function interpret(
       },
     ],
   }
-  return withAllocation(
+  const reviewed = await withAllocation(
     approval,
     body.messages[0].content,
     signal,
@@ -725,6 +749,17 @@ async function interpret(
       }
     },
   )
+  // Keep the actual message, even if future releases change the catalog or
+  // instructions. Never copy request headers, connection IDs or provider keys.
+  const input = body.messages[0].content
+  return {
+    ...reviewed,
+    review: {
+      input,
+      completedAt: new Date().toISOString(),
+      reserve: reserveSize(provider, input),
+    },
+  }
 }
 export function useSurvey(
   network: ReturnType<typeof useResearch>,
@@ -4242,6 +4277,7 @@ export function Survey({
                     {report.model} · {report.tokens ?? "Unknown"} tokens
                   </summary>
                   <p>{report.ai}</p>
+                  <ReviewInput review={report.review} />
                 </details>
               )}
               {!!report?.previous?.length && (
@@ -4257,6 +4293,7 @@ export function Survey({
                           {entry.ai}
                         </p>
                       )}
+                      <ReviewInput review={entry.review} />
                       <button onClick={() => show("Inspect/" + entry.windowId)}>
                         Evidence · #{entry.windowId! + 1}
                       </button>
@@ -4367,7 +4404,7 @@ export function Survey({
               )}
               <p>
                 Your download includes saved measurements and private AI
-                reviews.
+                reviews, including original prompts when available.
               </p>
               <button onClick={() => downloadLog(a.records)}>
                 Download private log
