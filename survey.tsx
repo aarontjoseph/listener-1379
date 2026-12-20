@@ -453,6 +453,7 @@ import {
   budgetUnsaved,
   available,
   reportedTokens,
+  fittingReviews,
   reserveSize,
   withAllocation,
   chatFailure,
@@ -2353,6 +2354,7 @@ export function Survey({
             }))
           : []
   const plannedTotal = planned.reduce((sum, item) => sum + item.reserve, 0)
+  const fits = fittingReviews(planned, remaining, batchBudget)
   const minimum = minimumReserve(c.provider)
   const savedTitles = {
     radio: "Radio windows",
@@ -4036,6 +4038,23 @@ export function Survey({
                             won't fit.
                           </p>
                         </details>
+                      )}
+                      {fits > 0 && fits < planned.length && (
+                        <>
+                          <p>
+                            The first {fits} of {planned.length} fit the current
+                            estimates. Reducing the maximum keeps this order and
+                            sends no requests.
+                            {radioRun &&
+                              " Replay the shorter selection to check its estimate again."}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => changeBatch(fits)}
+                          >
+                            Reduce to {fits} {fits === 1 ? "review" : "reviews"}
+                          </button>
+                        </>
                       )}
                       <button
                         disabled={

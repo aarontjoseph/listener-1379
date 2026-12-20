@@ -4278,7 +4278,17 @@ test(
         )
         assert.ok(plannedTotal > reserve)
         assert.equal(reviews.length, initial)
+        const reduce = p.getByText("Reduce to 1 review", { exact: true })
+        assert.equal(await reduce.count(), 0)
+        await p.getByPlaceholder("Enter your total").fill(String(reserve * 5))
+        await reduce.click()
+        assert.equal(await limit.inputValue(), "1")
+        assert.equal(await plan.count(), 0)
+        assert.equal(await preview.count(), 1)
+        assert.equal(reviews.length, initial)
+        await limit.fill("2")
         await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.equal(await reduce.count(), 0)
         assert.equal(
           await p
             .getByText(/The total exceeds today's remaining allocation/)
@@ -4523,7 +4533,13 @@ test(
         await p
           .getByText(/The total exceeds today's remaining allocation/)
           .waitFor()
-        await limit.fill("1")
+        await p
+          .getByPlaceholder("Enter your total")
+          .fill(String(reserves[0] * 5))
+        await p.getByText("Reduce to 1 review", { exact: true }).click()
+        assert.equal(await limit.inputValue(), "1")
+        assert.equal(reviews.length, initial)
+        await p.getByPlaceholder("Enter your total").fill("1000")
         assert.equal(await total.count(), 0)
         assert.equal(await prompt.count(), 0)
         await limit.fill("2")

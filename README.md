@@ -467,6 +467,8 @@ For multiple windows, set **Maximum reviews** and choose **Replay and estimate b
 
 This one-time batch uses your daily allocation (initially 20% of the total you enter). Set **Batch token budget** to give this batch a smaller allowance. Each request must fit both remaining allowances using its estimated reserve. Actual usage can exceed the estimate. Listener stops after an overrun and shows the tokens the provider reported. Provider charges may apply. **Stop reviews** or close the panel to cancel. An interrupted request can retain its token reserve. Future scans still require separate AI approval.
 
+If only part of a previewed batch fits, **Reduce to … reviews** sets the maximum to the number of consecutive targets that fit both estimates, starting at the top of the list. It preserves priority order and sends no AI requests. For radio windows, replay the shorter selection to see its updated estimate. Review the selection before starting.
+
 Open an evidence report, expand AI review and supply a model ID. The browser calls Ollama on localhost port 11434, OpenAI or OpenRouter only after Send. Provider support depends on local CORS configuration, credentials and compatibility with chat completions. The app does not store keys. Reviewers can explicitly share an allowed follow-up category with model ID and provider. These self-reported suggestions are separate from scoring. Never paste secrets into public fields. Provider spending and availability are not verified by the server.
 
 ## Hosting status

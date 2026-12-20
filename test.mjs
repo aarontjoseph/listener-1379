@@ -3523,6 +3523,18 @@ test("leaderboard filters periods and retains contribution-time team credit", as
   assert.equal(standings(runs, 30, true, now)[0].points, 35)
   assert.equal(standings(runs, 7, false, now)[0].player, "omega")
 })
+test("batch sizing fits the ranked prefix within both allowances without substituting targets", async () => {
+  const { fittingReviews } = await import("./allocation.ts")
+  const plan = [3000, 4000, 2000].map(reserve => ({ reserve }))
+  assert.equal(fittingReviews(plan, 9000, 0), 3)
+  assert.equal(fittingReviews(plan, 7000, 8000), 2)
+  assert.equal(fittingReviews(plan, 9000, 5000), 1)
+  assert.equal(fittingReviews(plan, 2999, 0), 0)
+  assert.equal(fittingReviews(plan, 0, 9000), 0)
+  assert.equal(fittingReviews(plan, 9000, NaN), 0)
+  assert.equal(fittingReviews([{reserve:0}], 9000, 0), 0)
+})
+
 test("daily allocation is opt-in and accounts for interrupted, oversized and unmetered reviews", async (t) => {
   const {
     dayKey,

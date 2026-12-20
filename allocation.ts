@@ -145,6 +145,23 @@ export function available(approval: Approval) {
       record.held,
   )
 }
+// A smaller maximum must select the same leading targets as the preview.
+// Never skip an expensive observation to substitute a cheaper one.
+export function fittingReviews(
+  plan: readonly { reserve: number }[],
+  remaining: number,
+  batchLimit: number,
+) {
+  let left = Math.min(remaining, batchLimit === 0 ? remaining : batchLimit)
+  if (!Number.isSafeInteger(left)) return 0
+  let count = 0
+  for (const { reserve } of plan) {
+    if (!Number.isSafeInteger(reserve) || reserve <= 0 || reserve > left) break
+    left -= reserve
+    count++
+  }
+  return count
+}
 export function reserveSize(provider: string, prompt: string) {
   // Allow for message framing. The plan API doesn't accept an output cap.
   return (
