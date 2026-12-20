@@ -33,9 +33,7 @@ function project(data, version, now) {
     if (r.points === 25) row.checks++
     scores.set(r.player, row)
   }
-  const active = data.active.filter((r) => r.expires > now)
-  const json = JSON.stringify({
-    active,
+  const history = JSON.stringify({
     runs: data.runs,
     reviews: data.reviews,
     leaderboard: [...scores.values()].sort(
@@ -51,16 +49,33 @@ function project(data, version, now) {
         team: teams.get(s.player),
         expires: s.expires,
       })
+  return liveView(
+    {
+      version,
+      cursor,
+      prefixes,
+      runs: data.runs,
+      active: data.active,
+      reviews: data.reviews,
+      history,
+      sessions,
+    },
+    now,
+  )
+}
+
+// A lease can age out without any write to the store. After confirming the
+// version, rebuild only the public activity list and its HTTP validator.
+// Never mutate a snapshot held by another poll or reuse its pilot identity.
+function liveView(view, now) {
+  if (view.expires > now) return view
+  const active = view.active.filter((r) => r.expires > now)
+  const activity = '"active":' + JSON.stringify(active) + ","
   return {
-    version,
-    cursor,
-    prefixes,
-    runs: data.runs,
+    ...view,
     active,
-    reviews: data.reviews,
-    json,
-    digest: digest(json),
-    sessions,
+    activity,
+    digest: digest("{" + activity + view.history.slice(1)),
     expires: active.reduce((end, r) => Math.min(end, r.expires), Infinity),
   }
 }
@@ -90,17 +105,16 @@ async function loadView(store, cache) {
   if (cache) latestRead.set(cache, marker)
   const options = { type: "json", consistency: "strong" }
   let view = cache?.view
-  if (!view?.version || view.expires <= Date.now()) view = null
+  if (!view?.version) view = null
   let saved = await store.getWithMetadata(
     "network",
     view ? { ...options, etag: view.version } : options,
   )
   const unchanged =
-    view &&
-    saved?.data === null &&
-    (!saved.etag || saved.etag === view.version) &&
-    view.expires > Date.now()
-  if (!unchanged) {
+    view && saved?.data === null && (!saved.etag || saved.etag === view.version)
+  if (unchanged) {
+    view = liveView(view, Date.now())
+  } else {
     if (saved?.data === null)
       saved = await store.getWithMetadata("network", options)
     if (saved && !saved.data) throw Error("Invalid network state")
@@ -115,13 +129,12 @@ async function loadView(store, cache) {
       saved?.etag,
       Date.now(),
     )
-    if (cache && latestRead.get(cache) === marker) cache.view = view
   }
+  if (cache && latestRead.get(cache) === marker) cache.view = view
   return view
 }
 async function readState(store, request, headers, key, cache) {
-  let view = await snapshotForPoll(store, cache)
-  if (view.expires <= Date.now()) view = await loadView(store, cache)
+  const view = liveView(await snapshotForPoll(store, cache), Date.now())
   const session = view.sessions.get(key)
   const account =
     session?.expires > Date.now()
@@ -156,9 +169,12 @@ async function readState(store, request, headers, key, cache) {
       { headers },
     )
   }
-  return new Response(identity.slice(0, -1) + "," + view.json.slice(1), {
-    headers,
-  })
+  return new Response(
+    identity.slice(0, -1) + "," + view.activity + view.history.slice(1),
+    {
+      headers,
+    },
+  )
 }
 // Apply exactly one validated work request. Check before mutating so an
 // invalid submission never changes the next pilot's view of the batch.

@@ -584,7 +584,10 @@ test("conditional network reads isolate pilots, recheck session and lease expiry
     runs: [],
     reviews: [],
     limits: [],
-    active: [{ id: 2, player: "Pilot", expires: now + 200 }],
+    active: [
+      { id: 2, player: "Pilot", expires: now + 200 },
+      { id: 3, player: "Other", expires: now + 300 },
+    ],
   }
   let version = "1",
     reads = 0,
@@ -629,16 +632,109 @@ test("conditional network reads isolate pilots, recheck session and lease expiry
   now += 100
   assert.equal((await (await poll(tag)).json()).player, "")
   expireMidRead = true
+  const prior = cache.view
   const expired = await poll(anonymous)
-  assert.equal((await expired.json()).active.length, 0)
-  assert.equal(transfers, 2)
-  const last = expired.headers.get("etag")
+  assert.deepEqual(
+    (await expired.json()).active.map((r) => r.id),
+    [3],
+  )
+  assert.equal(prior.active.length, 2)
+  assert.equal(cache.view.active.length, 1)
+  assert.equal(transfers, 1)
+  assert.equal(reads, 5)
+  const partial = expired.headers.get("etag")
+  assert.notEqual(partial, anonymous)
+  assert.equal((await poll(partial)).status, 304)
+  now += 100
+  const empty = await poll(partial)
+  assert.equal((await empty.json()).active.length, 0)
+  assert.equal(transfers, 1)
+  const last = empty.headers.get("etag")
+  assert.notEqual(last, partial)
+  assert.equal((await poll(last)).status, 304)
   version = "2"
   data.runs.push({ id: 2, player: "Pilot", points: 10 })
   const updated = await poll(last)
   assert.equal((await updated.json()).leaderboard[0].points, 10)
-  assert.equal(transfers, 3)
+  assert.equal(transfers, 2)
   assert.equal((await poll(updated.headers.get("etag"))).status, 304)
+})
+
+test("staggered lease expiry keeps history cursors and reuses one confirmed store body across 5,000 sessions", async (t) => {
+  let now = 100000
+  t.mock.method(Date, "now", () => now)
+  const leases = 50
+  const pilots = Array.from({ length: 5000 }, (_, i) => ({ name: "Pilot" + i }))
+  const data = {
+    pilots,
+    sessions: pilots.map(({ name }, i) => ({
+      player: name,
+      token: createHash("sha256")
+        .update(i.toString(16).padStart(48, "0"))
+        .digest("hex"),
+      expires: now + 60000,
+    })),
+    runs: references
+      .slice(leases)
+      .map(({ id, measurement }) => ({
+        id,
+        player: pilots[id].name,
+        points: 10,
+        result: measurement,
+      })),
+    active: pilots
+      .slice(0, leases)
+      .map(({ name }, id) => ({ player: name, id, expires: now + id + 1 })),
+    reviews: [],
+  }
+  let checks = 0,
+    transfers = 0
+  const cache = {}
+  const store = {
+    async getWithMetadata(_, opts) {
+      assert.equal(opts.consistency, "strong")
+      checks++
+      if (opts.etag === "stable") return { etag: "stable", data: null }
+      transfers++
+      return { etag: "stable", data: structuredClone(data) }
+    },
+  }
+  const poll = (cursor, tag = "", view = cache) =>
+    shared(
+      store,
+      new Request("https://listener.test/api/state", {
+        headers: {
+          cookie: "__Host-listener=" + (4999).toString(16).padStart(48, "0"),
+          "X-Listener-Runs": cursor,
+          "If-None-Match": tag,
+        },
+      }),
+      "state",
+      references,
+      "127.0.0.1",
+      view,
+    )
+  const initial = await (await poll("start")).json()
+  assert.equal(initial.runs.length, references.length - leases)
+  assert.equal(initial.active.length, leases)
+  let tag = (await poll(initial.cursor)).headers.get("etag")
+  for (let i = 1; i <= leases; i++) {
+    now++
+    const response = await poll(initial.cursor, tag)
+    assert.equal(response.status, 200)
+    const next = await response.json()
+    assert.equal(next.player, "Pilot4999")
+    assert.equal(next.cursor, initial.cursor)
+    assert.equal(next.base, initial.cursor)
+    assert.deepEqual(next.runs, [])
+    assert.deepEqual(next.active, data.active.slice(i))
+    tag = response.headers.get("etag")
+  }
+  assert.equal((await poll(initial.cursor, tag)).status, 304)
+  assert.equal(checks, leases + 3)
+  assert.equal(transfers, 1)
+  // A separate cold instance must agree with the progressively pruned view.
+  assert.equal((await poll(initial.cursor, tag, {})).status, 304)
 })
 
 test("poll batches isolate sessions, cursors and deployment stores, and recover after read failures", async () => {
