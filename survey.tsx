@@ -805,6 +805,7 @@ export function useSurvey(
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
   const [stopOnFlag, setStopOnFlag] = useState(false)
+  const [requireUnmatched, setRequireUnmatched] = useState(false)
   const [stopOnPublished, setStopOnPublished] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
@@ -1369,7 +1370,9 @@ export function useSurvey(
             (automatic === "Radio" || automatic === "Priority") &&
             !verify &&
             points === 10 &&
-            measurement.result.hits > 0
+            measurement.result.hits > 0 &&
+            (!requireUnmatched ||
+              archiveMatch(id, measurement.result) === "unmatched")
           ) {
             flaggedWindow.current ??= id
           }
@@ -1842,6 +1845,8 @@ export function useSurvey(
     stopWhenHidden,
     setStopWhenHidden,
     stopOnFlag,
+    requireUnmatched,
+    setRequireUnmatched,
     stopOnPublished,
     setStopOnPublished,
     runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
@@ -2865,11 +2870,36 @@ export function Survey({
                 type="checkbox"
                 checked={a.stopOnFlag}
                 disabled={!!a.queue.length}
-                onChange={(e) => a.setStopOnFlag(e.target.checked)}
+                onChange={(e) => {
+                  a.setStopOnFlag(e.target.checked)
+                  if (!e.target.checked) a.setRequireUnmatched(false)
+                }}
               />
               Stop on first new radio flag
             </label>
           )}
+          {(scanMode === "Radio" || scanMode === "Priority") &&
+            a.stopOnFlag && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={a.requireUnmatched}
+                    disabled={!!a.queue.length}
+                    onChange={(e) => a.setRequireUnmatched(e.target.checked)}
+                  />
+                  Only stop on flags without close matches
+                </label>
+                {a.requireUnmatched && (
+                  <p>
+                    Continue past missing comparisons and HIP peaks seen in
+                    either HIP 28267 pointing. For cadence, stop when at least
+                    one hit has no other control within ±10 Hz. All flags are
+                    recorded. AI review settings are separate.
+                  </p>
+                )}
+              </>
+            )}
           <label>
             Scan limit
             <select
