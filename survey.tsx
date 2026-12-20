@@ -1055,15 +1055,19 @@ export function useSurvey(
   })
   const savedQueues = {
     radio: pendingRadio,
-    tess: ranked.filter((s) => {
-      const saved = records[s.hostname]
-      return (
-        hasLightCurve(s.hostname) &&
-        saved?.transit &&
-        !saved.ai &&
-        saved.windowId === undefined
-      )
-    }),
+    tess: useMemo(
+      () =>
+        ranked.filter((s) => {
+          const saved = records[s.hostname]
+          return (
+            hasLightCurve(s.hostname) &&
+            saved?.transit &&
+            !saved.ai &&
+            saved.windowId === undefined
+          )
+        }),
+      [records],
+    ),
     published: pendingMatches.filter((s) => published.has(s)),
     estimated: pendingMatches.filter((s) => !published.has(s)),
   }
@@ -2160,43 +2164,75 @@ export function Survey({
     }
   }
   const radioCheck = radioPreview?.key === radioKey ? radioPreview : undefined
-  const tessStar =
-    mode === "AI" &&
-    savedMode === "tess" &&
-    nextSaved &&
-    "hostname" in nextSaved
-      ? nextSaved
-      : undefined
-  const storedTransit = tessStar && a.records[tessStar.hostname]?.transit
+  // Bind the preview to the entire selection, including the saved measurements.
+  // A log update in a sibling tab must invalidate even the last item.
+  const tessQueue = useMemo(() => {
+    if (
+      mode !== "AI" ||
+      savedMode !== "tess" ||
+      a.reviewing ||
+      a.auto ||
+      !Number.isSafeInteger(batchSize) ||
+      batchSize < 1 ||
+      batchSize > batch.length
+    )
+      return
+    return a.savedQueues.tess
+      .filter((s) => !selectedHost || s.hostname === selectedHost)
+      .slice(0, batchSize)
+      .map((star) => ({ star, saved: a.records[star.hostname]?.transit }))
+  }, [
+    mode,
+    savedMode,
+    a.reviewing,
+    a.auto,
+    batchSize,
+    batch.length,
+    a.savedQueues.tess,
+    selectedHost,
+    a.records,
+  ])
   const [preview, setPreview] = useState<{
-    source?: Transit
-    prompt?: string
+    source?: typeof tessQueue
+    prompts?: { host: string; input: string }[]
     error?: string
   }>({})
   useEffect(() => {
-    if (!tessStar || !storedTransit) return
+    if (!tessQueue) return
     let active = true
-    replayTransit(tessStar, storedTransit)
-      .then((transit) => {
-        if (active)
-          setPreview({
-            source: storedTransit,
-            prompt: reviewPrompt(tessStar, { transit }),
+    async function checkTransits(queue: NonNullable<typeof tessQueue>) {
+      const prompts = []
+      for (const { star, saved } of queue) {
+        try {
+          const transit = await replayTransit(star, saved)
+          if (!active) return
+          prompts.push({
+            host: star.hostname,
+            input: reviewPrompt(star, { transit }),
           })
-      })
-      .catch((error) => {
-        if (active) setPreview({ source: storedTransit, error: String(error) })
-      })
+        } catch (error) {
+          if (active)
+            setPreview({
+              source: tessQueue,
+              error:
+                star.hostname + " · " + String(error).replace(/^Error: /, ""),
+            })
+          return
+        }
+      }
+      setPreview({ source: tessQueue, prompts })
+    }
+    void checkTransits(tessQueue)
     return () => {
       active = false
     }
-  }, [tessStar, storedTransit])
+  }, [tessQueue])
+  const transitCheck =
+    tessQueue && preview.source === tessQueue ? preview : undefined
   const nextPrompt = radioRun
     ? radioCheck?.prompt
-    : tessStar
-      ? preview.source === storedTransit
-        ? preview.prompt
-        : ""
+    : savedMode === "tess"
+      ? transitCheck?.prompts?.[0]?.input
       : mode === "AI" && nextSaved && "hostname" in nextSaved
         ? reviewPrompt(nextSaved)
         : ""
@@ -2204,19 +2240,24 @@ export function Survey({
   const remaining = mode === "AI" ? available(approve(c.provider)) : 0
   const missing = nextReserve - Math.min(remaining, batchBudget || Infinity)
   const planned =
-    radioCheck?.plan && radioCheck.plan.length > 1
-      ? radioCheck.plan
-      : mode === "AI" &&
-          (savedMode === "published" || savedMode === "estimated") &&
-          !selectedHost &&
-          Number.isSafeInteger(batchSize) &&
-          batchSize > 1 &&
-          batchSize <= savedHosts.length
-        ? savedHosts.slice(0, batchSize).map((host) => ({
-            host: host.hostname,
-            reserve: reserveSize(c.provider, reviewPrompt(host)),
-          }))
-        : []
+    transitCheck?.prompts && transitCheck.prompts.length > 1
+      ? transitCheck.prompts.map(({ host, input }) => ({
+          host,
+          reserve: reserveSize(c.provider, input),
+        }))
+      : radioCheck?.plan && radioCheck.plan.length > 1
+        ? radioCheck.plan
+        : mode === "AI" &&
+            (savedMode === "published" || savedMode === "estimated") &&
+            !selectedHost &&
+            Number.isSafeInteger(batchSize) &&
+            batchSize > 1 &&
+            batchSize <= savedHosts.length
+          ? savedHosts.slice(0, batchSize).map((host) => ({
+              host: host.hostname,
+              reserve: reserveSize(c.provider, reviewPrompt(host)),
+            }))
+          : []
   const plannedTotal = planned.reduce((sum, item) => sum + item.reserve, 0)
   const minimum = minimumReserve(c.provider)
   const savedTitles = {
@@ -3686,10 +3727,9 @@ export function Survey({
                           </p>
                         </>
                       )}
-                      {tessStar && !nextPrompt && (
+                      {tessQueue && !nextPrompt && (
                         <p role="status">
-                          {(preview.source === storedTransit &&
-                            preview.error) ||
+                          {transitCheck?.error ||
                             "Rechecking TESS measurements…"}
                         </p>
                       )}

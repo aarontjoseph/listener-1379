@@ -3385,6 +3385,55 @@ test(
         assert.ok(await start.isDisabled())
         assert.deepEqual(writes, [])
         const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const limit = p.getByLabel("Maximum reviews")
+        await limit.fill("2")
+        const total = p.getByText(/2 planned reviews/)
+        await total.click()
+        const rows = await p.locator(".autoScan ol li").allTextContents()
+        assert.deepEqual(rows.map((row) => row.split(" · ")[0]).sort(), [
+          "HD 39091",
+          "LHS 3844",
+        ])
+        const reserve = (row) => Number(row.split(" · ")[1].replace(/\D/g, ""))
+        assert.equal(
+          reserve(await total.textContent()),
+          reserve(rows[0]) + reserve(rows[1]),
+        )
+        await p
+          .getByText(/The total exceeds today's remaining allocation/)
+          .waitFor()
+        const second = rows[1].split(" · ")[0]
+        await p.evaluate((host) => {
+          const log = JSON.parse(localStorage.getItem("survey1"))
+          log[host].transit.observations[2].depth += 100
+          localStorage.setItem("survey1", JSON.stringify(log))
+          window.dispatchEvent(
+            new StorageEvent("storage", {
+              key: "survey1",
+              storageArea: localStorage,
+            }),
+          )
+        }, second)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p
+          .getByText(second + " · Saved TESS measurements differ")
+          .waitFor()
+        assert.equal(await total.count(), 0)
+        assert.equal(await p.getByText(/Preview next prompt/).count(), 0)
+        assert.ok(
+          await p
+            .getByText("Review TESS transits", { exact: true })
+            .isDisabled(),
+        )
+        assert.equal(reviews.length, before)
+        await limit.fill("1")
+        await p.getByText(/Preview next prompt/).waitFor()
+        await p.evaluate(
+          (records) => localStorage.setItem("survey1", JSON.stringify(records)),
+          records,
+        )
         await p.evaluate(() => {
           const log = JSON.parse(localStorage.getItem("survey1"))
           log["HD 39091"].summary = "PRIVATE note"
