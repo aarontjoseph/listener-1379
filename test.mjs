@@ -2314,6 +2314,44 @@ test("HIP grid persists across shifted boundaries with the same neighboring chan
     }
   }
 })
+test("three pointing comparison aligns the same 64 frequencies and reproduces the shared row cut", () => {
+  const report = JSON.parse(readFileSync("grid-comparison.json", "utf8"))
+  assert.equal(report.version, "grid-pointings-1")
+  assert.equal(report.rows, 232)
+  assert.deepEqual(report.offsets, [0, 64, 128, 192])
+  assert.deepEqual(
+    report.recordings.map((r) => r.source),
+    ["HIP35136", "HIP28267", "HIP28267_OFF"],
+  )
+  const expected = gridIds.map((id) => id * width)
+  for (const [i, r] of report.recordings.entries()) {
+    assert.deepEqual(
+      r.grid.map((g) => g.channel),
+      expected,
+    )
+    assert.match(r.sha256, /^[0-9a-f]{64}$/)
+    assert.equal(r.firstChannel, i ? 131072 : 0)
+    for (const [k] of report.offsets.entries()) {
+      assert.deepEqual(
+        r.grid.filter((g) => g.passed[k]).map((g) => g.channel),
+        i ? [512, 16896, 33280, 49664] : expected.filter((c) => c !== 18944),
+      )
+      assert.equal(
+        r.grid.reduce((n, g) => n + g.neighborHits[k], 0),
+        i ? 2 : 0,
+      )
+    }
+  }
+  for (const g of report.recordings[0].grid) {
+    const samples = slice(g.channel / width)
+    const ratios = []
+    for (let row = 0; row < report.rows; row++) {
+      const band = samples.slice(row * width, (row + 1) * width)
+      ratios.push(band[0] / band.sort()[width / 2])
+    }
+    assert.equal(g.bright[0], ratios.filter((v) => v >= 1.25).length)
+  }
+})
 test("peak timing preserves row counts across blocks, ties and gaps", () => {
   const flat = new Float32Array(width * rows).fill(1)
   assert.equal(peakTiming(flat, 0).startRow, null)

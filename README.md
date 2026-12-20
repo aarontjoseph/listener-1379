@@ -122,6 +122,8 @@ Open Research lab → Calibration to plant synthetic carriers in local copies of
 
 Under **Check repeating channel spacing**, select a grid window and choose **Test window boundaries**. Listener checks two archived windows and measures the same channel in four comparison bands without injecting power. Try windows 3 and 75 to compare passing and failing scores. Download one result in the browser or run `node calibrate-radio.mjs --grid` for [all 64 positions](METHODS.md#changing-the-comparison-band). The CLI uses the verified HIP recording and downloads it if missing.
 
+In **Research lab → Calibration → Compare three GBT pointings**, change frequency and band offset to compare HIP 35136 with HIP 28267 and its off-target observation. Download the [measurements and source metadata](METHODS.md#comparing-three-pointings) without a new telescope download. For a matching grid peak, optional AI reviews include the comparison counts and their limitations. These checks do not affect points.
+
 ## Compare a proposed radio detector
 
 [Generate the five benchmark inputs](CONTRIBUTING.md#compare-radio-detectors) with Node 24 and compare your predictions against two reference detectors. Use **Research lab → Open research** to inspect a prediction file in your browser. The comparison separates synthetic injections and interference from a real observation of unknown origin. It uses no model tokens or pilot account.

@@ -6,7 +6,7 @@ import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement } from "./submission"
-import { RadioChecks, radioContext } from "./RadioChecks"
+import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
 import { describeTiming, timingContext } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
@@ -613,7 +613,10 @@ function reviewPrompt(
               matches: catalog.matches,
               complete: catalog.complete,
             },
-      archiveChecks: radioContext(report?.windowId),
+      archiveChecks:
+        radioMeasurement && "timing" in radioMeasurement
+          ? gridContext(radioMeasurement.result.channel)
+          : radioContext(report?.windowId),
     })
   )
 }

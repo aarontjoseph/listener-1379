@@ -3,6 +3,7 @@
 !*.tsx
 !*.mts
 !*.mjs
+!compare-grid.py
 !*.css
 !*.json
 radio-audit-1-*.json

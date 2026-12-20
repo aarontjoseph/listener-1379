@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { band, count, rows, width } from "./science.mjs"
+import comparison from "./grid-comparison.json"
 import {
   summarize,
   summarizeTiming,
@@ -9,12 +10,15 @@ import {
   type Timing,
 } from "./calibration.mjs"
 
-function download(report: Calibration | GridCheck) {
+function download(report: Calibration | GridCheck | typeof comparison) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
     new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
   )
-  link.download = report.version + "-window-" + report.window + ".json"
+  link.download =
+    report.version +
+    ("window" in report ? "-window-" + report.window : "") +
+    ".json"
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
@@ -46,8 +50,90 @@ export function CalibrationPanel() {
         Compare detectors · window 74
       </button>
       <GridExperiment />
+      <GridComparison />
       <Experiment key={id} id={id} />
     </>
+  )
+}
+function GridComparison() {
+  const [index, select] = useState(0)
+  const [placement, shift] = useState(0)
+  const { recordings, offsets, firstMHz, stepMHz, rows: samples } = comparison
+  const channel = recordings[0].grid[index].channel
+  const labels = ["HIP 35136", "HIP 28267", "Off target"]
+  return (
+    <details className="evidenceCheck">
+      <summary>Compare three GBT pointings</summary>
+      <p>
+        Does the pattern repeat in a different direction? These precomputed
+        checks use the first {samples} samples of each recording at the same 64
+        frequencies.
+      </p>
+      <p>
+        HIP 35136 passed at 63 positions. HIP 28267 and its off-target
+        observation passed at the same four positions. These counts hold for all
+        four band placements.
+      </p>
+      <label>
+        Comparison frequency
+        <select value={index} onChange={(e) => select(Number(e.target.value))}>
+          {recordings[0].grid.map((g, i) => (
+            <option key={i} value={i}>
+              {(firstMHz + g.channel * stepMHz).toFixed(6)} MHz ·{" "}
+              {recordings.filter((r) => r.grid[i].passed[placement]).length}/3
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Comparison offset
+        <select
+          value={placement}
+          onChange={(e) => shift(Number(e.target.value))}
+        >
+          {offsets.map((offset, i) => (
+            <option key={offset} value={i}>
+              {offset} channels
+            </option>
+          ))}
+        </select>
+      </label>
+      <table className="matchTable" aria-label="Pointing comparison">
+        <thead>
+          <tr>
+            <th>Pointing</th>
+            <th>Score</th>
+            <th>Bright</th>
+            <th>Pass</th>
+          </tr>
+        </thead>
+        <tbody>
+          {recordings.map((r, i) => {
+            const g = r.grid[index]
+            return (
+              <tr key={r.source}>
+                <th>{labels[i]}</th>
+                <td>{g.score[placement].toFixed(2)}</td>
+                <td>{g.bright[placement]}</td>
+                <td>{g.passed[placement] ? "Yes" : "No"}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p>
+        Channel {channel} in HIP 35136. Passing requires a score of at least 8
+        and {Math.ceil(0.6 * samples)} bright rows. The off-target observation
+        belongs to HIP 28267 only.
+      </p>
+      <p>
+        Shared frequencies warrant an interference check. These observations
+        differ in time and sampling. They cannot establish signal origin.
+      </p>
+      <button onClick={() => download(comparison)}>
+        Download pointing comparison
+      </button>
+    </details>
   )
 }
 function GridExperiment() {

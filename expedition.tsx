@@ -20,7 +20,7 @@ const stageLabels: Record<string, string> = {
 }
 import { fetchWindow, createPacket, observationPath } from "./replay.mjs"
 import { Laboratory, Worksheet } from "./Laboratory"
-import { RadioChecks, radioContext } from "./RadioChecks"
+import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
 import {
   pilotProgress,
   rankContributions,
@@ -489,7 +489,13 @@ function Review({
         JSON.stringify({ ...result, archiveChecks: radioContext(id) })
       : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
         JSON.stringify(
-          timing ? { ...result, ...timingContext(timing) } : result,
+          timing
+            ? {
+                ...result,
+                ...timingContext(timing),
+                archiveChecks: gridContext(result.channel),
+              }
+            : result,
         )
   function clearConnection() {
     setModelError("")
@@ -1497,6 +1503,9 @@ export function Expedition({
                     {timing.thirds.join(" / ")}
                   </p>
                   <p>{describeTiming(timing)}</p>
+                  {timing.onGrid && (
+                    <p>{gridContext(evidence.result.channel)}</p>
+                  )}
                   <p>Green Bank Telescope · RA 108.9586° · Dec +47.2389°</p>
                   <p>
                     High to low frequency → &nbsp; Time ↓ &nbsp; Brightness

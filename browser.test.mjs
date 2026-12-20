@@ -1088,6 +1088,11 @@ test(
         assert.equal(runs.length, 3)
         assert.equal(reviews.length, before + 4)
         assert.match(reviews.at(-1).input, /persistent-1\/2"/)
+        assert.match(
+          reviews.at(-1).input,
+          /HIP 28267 passed 4\/4 band placements/,
+        )
+        assert.doesNotMatch(reviews.at(-1).input, /inputHashes|\.h5|sha256/)
         assert.equal(
           await p.evaluate(
             () => JSON.parse(localStorage.getItem("ledger:ChatGPT")).used,
@@ -2307,6 +2312,11 @@ test(
         await evidence.click()
         await p.getByText("HIP 35136 / WINDOW 3", { exact: true }).waitFor()
         await p
+          .getByText(
+            /^At this frequency, HIP 28267 passed 4\/4 band placements/,
+          )
+          .waitFor()
+        await p
           .getByText(/Longest stretch · 273 samples .*62 of 63/)
           .first()
           .waitFor()
@@ -2550,6 +2560,25 @@ test(
         await p.goto(origin)
         await p.getByText(/Open research lab/).click()
         await p.getByText("Calibration", { exact: true }).click()
+        const compare = p.getByText("Compare three GBT pointings")
+        await compare.click()
+        const table = p.getByRole("table", { name: "Pointing comparison" })
+        const decisions = () =>
+          table.locator("tbody tr td:last-child").allTextContents()
+        assert.deepEqual(await decisions(), ["Yes", "Yes", "Yes"])
+        await p.getByLabel("Comparison frequency").selectOption("1")
+        assert.deepEqual(await decisions(), ["Yes", "No", "No"])
+        await p.getByLabel("Comparison offset").selectOption("2")
+        await table.getByText("109.61").waitFor()
+        await p.getByLabel("Comparison frequency").selectOption("18")
+        assert.deepEqual(await decisions(), ["No", "No", "No"])
+        const comparison = p.waitForEvent("download")
+        await p.getByText("Download pointing comparison").click()
+        assert.deepEqual(
+          JSON.parse(readFileSync(await (await comparison).path(), "utf8")),
+          JSON.parse(readFileSync("grid-comparison.json", "utf8")),
+        )
+        await compare.click()
         await p.getByText("Check repeating channel spacing").click()
         const grid = p.getByLabel("Grid window")
         const testGrid = p.getByText("Test window boundaries")
