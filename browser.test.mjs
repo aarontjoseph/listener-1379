@@ -2267,6 +2267,101 @@ test(
       },
     )
     await t.test(
+      "filtered automatic repeats claim distinct eligible windows at one star and Watch waits for a match",
+      async () => {
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const p = await page(390, 844)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "2")
+        })
+        const player = "Verifier"
+        const original = (id) => ({
+          id,
+          player: "First",
+          at: Date.now(),
+          probe: "First",
+          points: 10,
+          result: analyze(slice(id), id),
+        })
+        const runs = [2, 110, 6, 10].map(original)
+        const claims = []
+        const before = reviews.length
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          if (body.id === 14) {
+            for (const pilot of ["A", "B", "C"])
+              runs.push({ ...original(14), player: pilot, points: 25 })
+            runs.push(original(18))
+            return r.fulfill({
+              status: 400,
+              json: { error: "Window already assigned or complete." },
+            })
+          }
+          return r.fulfill({
+            json: {
+              id: body.id,
+              player,
+              probe: body.probe,
+              expires: Date.now() + 60000,
+            },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 25,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Verify")
+        const filter = p.getByLabel("Repeat checks", { exact: true })
+        await filter.selectOption("unmatched")
+        await p.getByText(/2 eligible for repeat/).waitFor()
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        assert.deepEqual(
+          claims.map((c) => c.id).sort((a, b) => a - b),
+          [6, 10],
+        )
+        assert.ok(await start.isDisabled())
+        await mode.selectOption("Watch")
+        await start.click()
+        await p.getByText(/Watching for eligible flags/).waitFor()
+        assert.equal(claims.length, 2)
+        runs.push(original(14))
+        await p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        await p.getByText(/Auto · Watch · 1/).waitFor()
+        await p.getByText("Stop auto", { exact: true }).click()
+        assert.deepEqual(
+          claims.slice(2).map((c) => c.id),
+          [14, 18],
+        )
+        assert.ok(
+          claims.every(
+            (c) => c.verify === true && !c.next && c.expectedPlayer === player,
+          ),
+        )
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "Watch waits without claims, repeats a new flag once and respects campaign, stop and expiry",
       async () => {
         const p = await page(390, 844)

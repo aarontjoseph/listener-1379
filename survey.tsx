@@ -6,7 +6,7 @@ import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch } from "./radio-review"
 import { checkedPoints } from "./replay.mjs"
-import { claimWindow, submitMeasurement } from "./submission"
+import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
 import { describeTiming, timingContext } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
@@ -17,7 +17,7 @@ import { flightDuration, launch, paths } from "./routes"
 import { api, chatSetup, useResearch } from "./expedition"
 
 import "./survey.css"
-import { campaignCoverage } from "./standings"
+import { campaignCoverage, verificationWindows } from "./standings"
 import {
   planetPlan,
   parsePlan,
@@ -58,8 +58,15 @@ type ScanTask = {
   target: Star
   automatic?: AutoMode
   verify: boolean
-  alertId?: number
+  repeatId?: number
 }
+const repeatFilters = {
+  all: "All eligible flags",
+  unmatched: "No close match",
+  matched: "Close match",
+  unknown: "Comparison unavailable",
+}
+type RepeatFilter = keyof typeof repeatFilters
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
@@ -786,6 +793,7 @@ export function useSurvey(
     [regionCandidates, radius],
   )
   const [campaign, setCampaign] = useState("")
+  const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
     () =>
@@ -1289,7 +1297,10 @@ export function useSurvey(
   }
   async function scan(task: ScanTask) {
     const { target: s, automatic, verify } = task
-    const approval = task.alertId === undefined ? budget.current : null
+    // One-off alert repeats never authorize a review. Automatic repeats
+    // still require the run's explicit review opt-in.
+    const approval =
+      automatic || task.repeatId === undefined ? budget.current : null
     const ship: Ship =
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
       factory
@@ -1328,21 +1339,41 @@ export function useSurvey(
             return
           }
         }
+        let refreshedConflict = false
         const reservation = await claimWindow(
           api,
           player,
           vessel,
-          task.alertId !== undefined
-            ? { id: task.alertId, verify: true }
+          task.repeatId !== undefined
+            ? { id: task.repeatId, verify: true }
             : {
                 host: s.hostname,
                 campaign: automatic && campaign ? campaign : undefined,
                 ...(automatic || verify ? { next: true, verify } : {}),
               },
-        )
+        ).catch(async (error) => {
+          // Only refill after a definite refusal and a fresh snapshot showing
+          // that this pilot can no longer claim the requested repeat.
+          if (
+            automatic &&
+            task.repeatId !== undefined &&
+            error instanceof RequestRefused &&
+            (await network.refresh())
+          ) {
+            const latest = network.latestNetwork()
+            if (
+              latest.player === player &&
+              !verificationWindows(latest).includes(task.repeatId)
+            ) {
+              refreshedConflict = true
+              return null
+            }
+          }
+          throw error
+        })
         if (!reservation) {
           if (automatic) remainingScans.current++
-          if (!(await network.refresh()))
+          if (!refreshedConflict && !(await network.refresh()))
             throw Error("Could not refresh assignments.")
           if (!automatic)
             throw Error(
@@ -1575,7 +1606,7 @@ export function useSurvey(
         await reviewChain.current
       }
     } catch (e) {
-      if (task.alertId !== undefined) await network.refresh()
+      if (task.repeatId !== undefined) await network.refresh()
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     } finally {
@@ -1653,7 +1684,17 @@ export function useSurvey(
         ].filter((id) => verificationIds.includes(id)),
       )
   }, [network.network, network.ready])
-  const scopedChecks = verificationIds.filter((id) => contains(range, id))
+  const scopedChecks = useMemo(() => {
+    const inCampaign = verificationIds.filter((id) => contains(range, id))
+    if (repeatFilter === "all") return inCampaign
+    const measurements = new Map(
+      network.network.runs.map((r) => [r.id, r.result]),
+    )
+    return inCampaign.filter((id) => {
+      const result = measurements.get(id)
+      return result && archiveMatch(id, result) === repeatFilter
+    })
+  }, [verificationIds, network.network, range.start, range.end, repeatFilter])
   const verifyHosts = [...new Set(scopedChecks.map(hostFor))]
   const verifyChoices = verifyHosts
     .map((host) => stars.find((s) => s.hostname === host))
@@ -1725,7 +1766,17 @@ export function useSurvey(
             (q) => q.target === target && q.verify === verify,
           ).length
           if (reserved !== round || reserved >= (available ?? 0)) continue
-          next.push({ target, automatic: auto!, verify })
+          if (verify && repeatFilter !== "all") {
+            // A host can have several flags in different categories. Reserve
+            // the exact window so a new claim cannot silently change scope.
+            const repeatId = scopedChecks.find(
+              (id) =>
+                hostFor(id) === target.hostname &&
+                ![...waiting.current, ...next].some((q) => q.repeatId === id),
+            )
+            if (repeatId === undefined) continue
+            next.push({ target, automatic: auto!, verify, repeatId })
+          } else next.push({ target, automatic: auto!, verify })
         }
         if (!usesRadio(auto!)) break
       }
@@ -1762,6 +1813,7 @@ export function useSurvey(
     network.offline,
     network.foreground,
     campaignHosts,
+    repeatFilter,
     includeEstimates,
     vicinity,
   ])
@@ -1775,23 +1827,26 @@ export function useSurvey(
       ]),
     ]
     const highlighted =
-      scanMode === "Team"
-        ? teamTargets.slice(0, 5)
-        : scanMode === "Saved"
-          ? savedTargets.slice(0, 5)
-          : scanMode === "Nearby"
-            ? nearby.slice(0, 5)
-            : scanMode === "Matches"
-              ? matchTargets.slice(0, 5)
-              : scanMode === "TESS"
-                ? tessTargets.filter((s) => !queue.includes(s))
-                : [initial, ...suggestions.slice(0, 5)]
+      scanMode === "Verify" || scanMode === "Watch"
+        ? verifyChoices.slice(0, 5)
+        : scanMode === "Team"
+          ? teamTargets.slice(0, 5)
+          : scanMode === "Saved"
+            ? savedTargets.slice(0, 5)
+            : scanMode === "Nearby"
+              ? nearby.slice(0, 5)
+              : scanMode === "Matches"
+                ? matchTargets.slice(0, 5)
+                : scanMode === "TESS"
+                  ? tessTargets.filter((s) => !queue.includes(s))
+                  : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
   }, [
     records,
     queue,
     network.network,
     scanMode,
+    scopedChecks,
     includeEstimates,
     vicinity,
     savedPool,
@@ -1891,6 +1946,8 @@ export function useSurvey(
     radioChoices,
     openHosts,
     checks: scopedChecks.length,
+    repeatFilter,
+    setRepeatFilter,
     campaign,
     setCampaign,
     alerts,
@@ -1911,7 +1968,7 @@ export function useSurvey(
       if (!target) return
       warn("")
       choose(target)
-      waiting.current.push({ target, verify: true, alertId: id })
+      waiting.current.push({ target, verify: true, repeatId: id })
       dispatch()
     },
     dismissAlerts: () => setAlerts([]),
@@ -2641,6 +2698,7 @@ export function Survey({
                 onClick={() => {
                   scanType("Verify")
                   a.setCampaign("")
+                  a.setRepeatFilter("all")
                   setAutoAI(false)
                   open("")
                   a.dismissAlerts()
@@ -2981,6 +3039,40 @@ export function Survey({
               </select>
             </label>
           )}
+          {(scanMode === "Verify" ||
+            scanMode === "Priority" ||
+            scanMode === "Watch") && (
+            <>
+              <label>
+                Repeat checks
+                <select
+                  aria-label="Repeat checks"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!!a.queue.length}
+                  value={a.repeatFilter}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setRepeatFilter(e.target.value as RepeatFilter)
+                  }}
+                >
+                  {Object.entries(repeatFilters).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {a.repeatFilter !== "all" && (
+                <p>
+                  {a.checks} eligible for repeat. Compares HIP peaks with
+                  earlier HIP 28267 pointings and cadence hits with other
+                  controls within ±10 Hz. Interference remains possible.{" "}
+                  {scanMode === "Priority" &&
+                    "First passes remain unrestricted within the campaign."}
+                </p>
+              )}
+            </>
+          )}
           {!usesRadio(scanMode) && scanMode !== "TESS" && (
             <label title="Already assigned probes finish their scans.">
               <input
@@ -3249,6 +3341,12 @@ export function Survey({
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
           {reviewSummary}
+          {(a.auto === "Watch" ||
+            a.auto === "Verify" ||
+            a.auto === "Priority") &&
+            a.repeatFilter !== "all" && (
+              <p>Repeat checks · {repeatFilters[a.repeatFilter]}</p>
+            )}
           {a.auto === "Team" && (
             <p>
               Part {a.part} of {a.size} · {a.teamPool.length} systems assigned

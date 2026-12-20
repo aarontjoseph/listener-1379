@@ -202,7 +202,7 @@ export async function chatSetup(
 export function useResearch() {
   // A completed refresh can precede React's next render. Check the latest
   // identity before a finished scan enters the review queue.
-  const currentPlayer = useRef("")
+  const snapshot = useRef(empty)
   const version = useRef(""),
     history = useRef<{ cursor: string; runs: Run[] }>({
       cursor: "start",
@@ -249,7 +249,7 @@ export function useResearch() {
         }
         history.current = { cursor: data.cursor || "start", runs: data.runs }
         version.current = response.headers.get("ETag") || ""
-        currentPlayer.current = data.player
+        snapshot.current = data
         set(data)
       }
       error("")
@@ -280,7 +280,8 @@ export function useResearch() {
     offline,
     foreground,
     ready: network !== empty,
-    latestPlayer: () => currentPlayer.current,
+    latestPlayer: () => snapshot.current.player,
+    latestNetwork: () => snapshot.current,
   }
 }
 function Waterfall({ data }: { data: Float32Array }) {
