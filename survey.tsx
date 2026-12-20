@@ -797,6 +797,7 @@ export function useSurvey(
     [regionCandidates, radius],
   )
   const [campaign, setCampaign] = useState("")
+  const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
@@ -1689,7 +1690,11 @@ export function useSurvey(
       )
   }, [network.network, network.ready])
   const scopedChecks = useMemo(() => {
-    const inCampaign = verificationIds.filter((id) => contains(range, id))
+    const inCampaign = verificationIds.filter(
+      (id) =>
+        contains(range, id) &&
+        (!radioFocus || hostFor(id) === radioFocus.hostname),
+    )
     if (repeatFilter === "all") return inCampaign
     const measurements = new Map(
       network.network.runs.map((r) => [r.id, r.result]),
@@ -1698,7 +1703,14 @@ export function useSurvey(
       const result = measurements.get(id)
       return result && archiveMatch(id, result) === repeatFilter
     })
-  }, [verificationIds, network.network, range.start, range.end, repeatFilter])
+  }, [
+    verificationIds,
+    network.network,
+    range.start,
+    range.end,
+    repeatFilter,
+    radioFocus,
+  ])
   const verifyHosts = [...new Set(scopedChecks.map(hostFor))]
   const verifyChoices = verifyHosts
     .map((host) => stars.find((s) => s.hostname === host))
@@ -1760,6 +1772,7 @@ export function useSurvey(
           const radioTarget = radio(target)
           if (!radioTarget && claimedElsewhere.current.has(target)) continue
           if (radioTarget && !campaignHosts.has(target.hostname)) continue
+          if (radioTarget && radioFocus && target !== radioFocus) continue
           const row = coverage.get(target.hostname)
           const available = radioTarget
             ? verify
@@ -1817,6 +1830,7 @@ export function useSurvey(
     network.offline,
     network.foreground,
     campaignHosts,
+    radioFocus,
     repeatFilter,
     includeEstimates,
     vicinity,
@@ -1831,25 +1845,28 @@ export function useSurvey(
       ]),
     ]
     const highlighted =
-      scanMode === "Verify" || scanMode === "Watch"
-        ? verifyChoices.slice(0, 5)
-        : scanMode === "Team"
-          ? teamTargets.slice(0, 5)
-          : scanMode === "Saved"
-            ? savedTargets.slice(0, 5)
-            : scanMode === "Nearby"
-              ? nearby.slice(0, 5)
-              : scanMode === "Matches"
-                ? matchTargets.slice(0, 5)
-                : scanMode === "TESS"
-                  ? tessTargets.filter((s) => !queue.includes(s))
-                  : [initial, ...suggestions.slice(0, 5)]
+      usesRadio(scanMode) && radioFocus
+        ? [radioFocus]
+        : scanMode === "Verify" || scanMode === "Watch"
+          ? verifyChoices.slice(0, 5)
+          : scanMode === "Team"
+            ? teamTargets.slice(0, 5)
+            : scanMode === "Saved"
+              ? savedTargets.slice(0, 5)
+              : scanMode === "Nearby"
+                ? nearby.slice(0, 5)
+                : scanMode === "Matches"
+                  ? matchTargets.slice(0, 5)
+                  : scanMode === "TESS"
+                    ? tessTargets.filter((s) => !queue.includes(s))
+                    : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
   }, [
     records,
     queue,
     network.network,
     scanMode,
+    radioFocus,
     scopedChecks,
     includeEstimates,
     vicinity,
@@ -1953,7 +1970,13 @@ export function useSurvey(
     repeatFilter,
     setRepeatFilter,
     campaign,
-    setCampaign,
+    campaignHosts,
+    radioFocus,
+    setRadioFocus,
+    setCampaign: (next: string) => {
+      setCampaign(next)
+      setRadioFocus(null)
+    },
     alerts,
     nextAlert: () =>
       setAlerts((old) => (old.length > 1 ? [...old.slice(1), old[0]] : old)),
@@ -2025,7 +2048,7 @@ export function useSurvey(
           }
         : null
       automate(mode)
-      choose(mode === "Nearby" ? center : null)
+      choose(mode === "Nearby" ? center : usesRadio(mode) ? radioFocus : null)
     },
     stopAuto: () => {
       stopAuto()
@@ -2544,6 +2567,8 @@ export function Survey({
   const availableHosts = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)
   const { scanMode, scanType } = a
+  const focusedRadio = a.radioFocus && a.coverage.get(a.radioFocus.hostname)
+  const focusedChecks = scanMode === "Radio" ? focusedRadio?.eligible : a.checks
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all")
@@ -2744,6 +2769,10 @@ export function Survey({
               disabled={
                 !!a.queue.length ||
                 (scanMode === "Verify" && !a.checks) ||
+                (!!a.radioFocus &&
+                  !a.openHosts.has(a.radioFocus.hostname) &&
+                  (scanMode === "Radio" ||
+                    (scanMode === "Priority" && !a.checks))) ||
                 (scanMode === "Nearby" && !a.nearby.length) ||
                 (scanMode === "Saved" && !a.savedTargets.length) ||
                 (scanMode === "Team" && !a.teamTargets.length) ||
@@ -3032,6 +3061,7 @@ export function Survey({
                 onChange={(e) => {
                   setAutoAI(false)
                   a.setCampaign(e.target.value)
+                  if (a.radioFocus) choose(null)
                 }}
               >
                 <option value="">All radio data</option>
@@ -3042,6 +3072,43 @@ export function Survey({
                 ))}
               </select>
             </label>
+          )}
+          {usesRadio(scanMode) && (
+            <>
+              <label>
+                Radio system
+                <select
+                  aria-label="Radio system"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!!a.queue.length}
+                  value={a.radioFocus?.hostname ?? ""}
+                  onChange={(e) => {
+                    const target =
+                      stars.find((t) => t.hostname === e.target.value) ?? null
+                    setAutoAI(false)
+                    a.setRadioFocus(target)
+                    choose(target)
+                  }}
+                >
+                  <option value="">All campaign systems</option>
+                  {centers
+                    .filter((t) => a.campaignHosts.has(t.hostname))
+                    .map((t) => (
+                      <option key={t.hostname} value={t.hostname}>
+                        {name(t)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {a.radioFocus && focusedRadio && a.ready && !a.offline && (
+                <p>
+                  Only {name(a.radioFocus)} · {focusedRadio.free} unassigned{" "}
+                  {focusedRadio.free === 1 ? "window" : "windows"} ·{" "}
+                  {focusedChecks} eligible{" "}
+                  {focusedChecks === 1 ? "check" : "checks"}.
+                </p>
+              )}
+            </>
           )}
           {(scanMode === "Verify" ||
             scanMode === "Priority" ||
@@ -3072,7 +3139,7 @@ export function Survey({
                   earlier HIP 28267 pointings and cadence hits with other
                   controls within ±10 Hz. Interference remains possible.{" "}
                   {scanMode === "Priority" &&
-                    "First passes remain unrestricted within the campaign."}
+                    "The repeat filter does not affect first passes."}
                 </p>
               )}
             </>
@@ -3341,6 +3408,7 @@ export function Survey({
               {a.scanned}
               {a.scanLimit > 0 && " / " + a.scanLimit}
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
+              {usesRadio(a.auto) && a.radioFocus && " · " + name(a.radioFocus)}
             </strong>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
@@ -4080,6 +4148,27 @@ export function Survey({
                 </details>
               )}
               <div className="bar">
+                {radio(s) && !a.auto && !a.queue.length && (
+                  <button
+                    disabled={!a.ready || !!a.offline}
+                    onClick={() => {
+                      setAutoAI(false)
+                      a.setCampaign("")
+                      a.setRadioFocus(s)
+                      a.setRepeatFilter("all")
+                      scanType(
+                        availableHosts.has(s.hostname)
+                          ? "Radio"
+                          : coverage?.eligible
+                            ? "Verify"
+                            : "Watch",
+                      )
+                      document.querySelector(".survey")?.scrollTo(0, 0)
+                    }}
+                  >
+                    Plan radio scan
+                  </button>
+                )}
                 {!a.auto && !a.queue.length && (
                   <button
                     onClick={() => {

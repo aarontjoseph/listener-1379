@@ -1721,11 +1721,65 @@ test(
           await marker.getAttribute("aria-description"),
           /1\/9 windows analyzed · No active probes/,
         )
+        await p.getByText("Plan radio scan", { exact: true }).click()
+        const scope = p.getByLabel("Radio system", { exact: true })
+        const mode = p.getByLabel("Autonomous scan targets")
+        assert.equal(await scope.inputValue(), "51 Peg")
+        assert.equal(await mode.inputValue(), "Radio")
+        await p
+          .getByText(/Only 51 Peg · 8 unassigned windows · 1 eligible/)
+          .waitFor()
         assert.deepEqual(writes, [])
         assert.equal(
           await p.evaluate(() => localStorage.getItem("survey1")),
           null,
         )
+        const claims = []
+        const before = reviews.length
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          return r.fulfill({
+            json: {
+              player: "Pilot",
+              probe: body.probe,
+              id: body.verify ? 262 : 256,
+              expires: Date.now() + 60000,
+            },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const body = r.request().postDataJSON()
+          const row = {
+            ...body,
+            player: "Pilot",
+            at: Date.now(),
+            points: body.id === 262 ? 25 : 10,
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await mode.selectOption("Priority")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.equal(claims.length, 2)
+        assert.ok(claims.every((c) => c.host === "51 Peg" && c.next))
+        assert.equal(claims.filter((c) => c.verify).length, 1)
+        assert.equal(reviews.length, before)
+        await p
+          .locator('.markers button.selected[aria-label="51 Peg"]')
+          .waitFor({ state: "attached" })
+        await mode.selectOption("Verify")
+        assert.ok(await p.getByText("Auto scan", { exact: true }).isDisabled())
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        assert.equal(await scope.inputValue(), "")
+        assert.equal(await scope.locator("option").count(), 2)
+        await scope.selectOption("HIP 35136")
+        await p
+          .locator('.markers button.selected[aria-label="HIP 35136"]')
+          .waitFor({ state: "attached" })
+        assert.equal(claims.length, 2)
         await p.close()
       },
     )
