@@ -2065,6 +2065,7 @@ export function useSurvey(
     },
     reviewing,
     savedQueues,
+    pendingMatches,
     reviewSaved,
     stopSaved,
     batchStatus,
@@ -2633,6 +2634,26 @@ export function Survey({
     }
   }, [s])
   const completedMatches = matchingSystems.filter((s) => a.records[s.hostname])
+  const followUp = a.pendingMatches.length > 0 && (
+    <>
+      <p>
+        Take {a.savedQueues.published.length} published-radius and{" "}
+        {a.savedQueues.estimated.length} estimated-radius systems awaiting AI
+        review to another device. The file reveals only system names and the
+        plan version.
+      </p>
+      <button
+        onClick={() => downloadPlan(a.pendingMatches.map((s) => s.hostname))}
+      >
+        Download follow-up plan
+      </button>
+      <p>
+        Open the file under Team survey in the local app. Leave team size at 1
+        and choose Auto scan to repeat the catalog screen. For optional AI
+        review, use AI setup → Review completed scans afterward.
+      </p>
+    </>
+  )
   const targets =
     scanMode === "Team"
       ? a.teamTargets
@@ -3579,6 +3600,7 @@ export function Survey({
                     Approval and a daily budget are separate steps.
                   </li>
                 </ol>
+                {followUp}
                 <p>
                   For public radio work, select Network → Join public beta
                   before enabling reviews. Browser budgets and pilot logins are
@@ -4249,6 +4271,7 @@ export function Survey({
                   <button onClick={() => downloadMatches(completedMatches)}>
                     Download planet matches
                   </button>
+                  {followUp}
                 </>
               )}
               <p>

@@ -4148,6 +4148,19 @@ test(
             body: Buffer.from(await response.arrayBuffer()),
           })
         })
+        await p.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "TRAPPIST-1": { summary: "PRIVATE" },
+              "Proxima Cen": { notes: "PRIVATE" },
+              "Gliese 12": { transit: { private: true } },
+              "LHS 1140": { ai: "PRIVATE" },
+              "GJ 1002": { windowId: 0 },
+              "55 Cnc": { summary: "PRIVATE" },
+            }),
+          ),
+        )
         await p.goto("https://listener.test/?setup=ai")
         const link = p.getByText("Download Listener ZIP")
         await link.waitFor()
@@ -4158,6 +4171,28 @@ test(
           "http://127.0.0.1:5190/?setup=ai",
         )
         assert.equal(await p.getByPlaceholder("Enter your total").count(), 0)
+        const download = p.waitForEvent("download")
+        await p.getByText("Download follow-up plan").click()
+        const file = await (await download).path()
+        const plan = JSON.parse(readFileSync(file, "utf8"))
+        assert.deepEqual(Object.keys(plan), ["schema", "hosts"])
+        assert.deepEqual([...plan.hosts].sort(), ["Proxima Cen", "TRAPPIST-1"])
+        const local = await page(1440, 900)
+        const before = reviews.length
+        await local.goto(origin)
+        await local.getByLabel("Autonomous scan targets").selectOption("Team")
+        await local.getByLabel("Planet survey plan").setInputFiles(file)
+        await local.getByText(/2 left in part 1 of 1/).waitFor()
+        await local.getByText("Auto scan", { exact: true }).click()
+        await local.getByText(/No available targets left · 2 scanned/).waitFor()
+        const log = await local.evaluate(() => localStorage.getItem("survey1"))
+        assert.deepEqual(Object.keys(JSON.parse(log)).sort(), [
+          "Proxima Cen",
+          "TRAPPIST-1",
+        ])
+        assert.doesNotMatch(log, /PRIVATE/)
+        assert.equal(reviews.length, before)
+        await local.close()
         await p.getByLabel("AI provider").selectOption("Ollama")
         await p.getByPlaceholder("Enter your total").waitFor()
         assert.ok(
