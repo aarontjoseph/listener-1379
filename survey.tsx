@@ -444,6 +444,7 @@ function LifeSearch({ target }: { target: Star }) {
 import { AllocationPanel } from "./AllocationPanel"
 import {
   approve,
+  stopProviderReviews,
   budgetUnsaved,
   available,
   reportedTokens,
@@ -1998,6 +1999,8 @@ export function Survey({
     c = a.config
   const coverage = s && a.coverage.get(s.hostname)
   const [batchSize, changeBatch] = useState(1)
+  const [stopNotice, setStopNotice] = useState("")
+  useEffect(() => setStopNotice(""), [mode, c.provider])
   const [batchBudget, setBatchBudget] = useState(0)
   const [savedChoice, chooseSaved] = useState<SavedMode>("radio")
   useEffect(() => {
@@ -3427,6 +3430,30 @@ export function Survey({
                   ? "Requires a local model."
                   : "One request per system. Paid provider rates apply."}
             </p>
+          )}
+          {(c.provider !== "ChatGPT" || loopback) && (
+            <>
+              {(approve(c.provider).limit > 0 ||
+                a.credits > 0 ||
+                a.reviewing) && (
+                <button
+                  onClick={() => {
+                    a.stopAI()
+                    const stopped = stopProviderReviews(c.provider)
+                    setStopNotice(
+                      stopped
+                        ? "Stop requested for " +
+                            c.provider +
+                            " across tabs on this site in this browser. Scans continue. Sent requests may still use tokens."
+                        : "Check other tabs. Listener could not save the stop request.",
+                    )
+                  }}
+                >
+                  Stop {c.provider} reviews across tabs
+                </button>
+              )}
+              {stopNotice && <p role="status">{stopNotice}</p>}
+            </>
           )}
           {a.credits || a.reviewing ? (
             <>

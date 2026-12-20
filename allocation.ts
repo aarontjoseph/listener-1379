@@ -28,16 +28,27 @@ export function budgetUnsaved(provider: string) {
   return unsaved.has(provider)
 }
 export function savePreference(provider: string, next: Allowance) {
+  persistPreference(provider, next)
+}
+// Rotate only the consent revision. Read the current setting here rather
+// than reusing a possibly stale form value from a background tab.
+export function stopProviderReviews(provider: string) {
+  return persistPreference(provider)
+}
+function persistPreference(provider: string, edit?: Allowance) {
   const key = preferenceKey(provider)
   try {
     const previous = preference(provider)
+    if (!edit && !allocation(previous)) return false
+    const next = edit ?? previous
     if (
+      edit &&
       !unsaved.has(provider) &&
       previous.daily === next.daily &&
       previous.percent === next.percent &&
       allocation(next)
     )
-      return
+      return true
     localStorage.setItem(
       key,
       JSON.stringify({
@@ -57,6 +68,7 @@ export function savePreference(provider: string, next: Allowance) {
     }
   }
   window.dispatchEvent(new Event("listener-budget"))
+  return !unsaved.has(provider)
 }
 export function preference(
   provider: string,
@@ -224,7 +236,7 @@ export async function withAllocation<T extends { tokens?: number }>(
   const check = () => {
     if (!currentBudget(approval))
       changed.abort(
-        Error("Budget changed. Review the new allocation and opt in again."),
+        Error("Review approval ended. Check the allocation and opt in again."),
       )
   }
   if (typeof window !== "undefined") {
