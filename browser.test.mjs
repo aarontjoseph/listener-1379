@@ -1643,6 +1643,83 @@ test(
       },
     )
     await t.test(
+      "investigation filters combine archive matches with repeat eligibility and export only selected measurements",
+      async () => {
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const { prepareRegistry } = await import("./registry.mjs")
+        const scans = await (await fetch(origin + "/api/cadence/262")).json()
+        const p = await page(390, 844)
+        const runs = [2, 6, 110, 262, 6].map((id, i) => ({
+          id,
+          player: i === 4 ? "Mine" : "PilotA",
+          probe: "PrivateProbe",
+          points: i === 4 ? 25 : 10,
+          at: Date.now() + i,
+          result: id === 262 ? compare(scans, id) : analyze(slice(id), id),
+        }))
+        const posts = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") posts.push(r.url())
+        })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: {
+              player: "Mine",
+              runs,
+              reviews: [],
+              active: [],
+              leaderboard: [],
+            },
+          }),
+        )
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText("Investigations", { exact: true }).click()
+        const filter = p.getByLabel("Archive comparison")
+        const rows = p.locator(".console .record")
+        await p.getByText("All · 4", { exact: true }).waitFor()
+        for (const [value, id] of [
+          ["matched", 2],
+          ["unknown", 110],
+        ]) {
+          await filter.selectOption(value)
+          assert.equal(await rows.count(), 1)
+          assert.match(
+            await rows.textContent(),
+            new RegExp("#" + (id + 1) + " ·"),
+          )
+        }
+        await filter.selectOption("unmatched")
+        assert.equal(await rows.count(), 2)
+        const download = p.waitForEvent("download")
+        await p.getByText("Download filtered registry · 2").click()
+        const file = await download
+        assert.equal(file.suggestedFilename(), "listener-investigations.json")
+        const raw = readFileSync(await file.path(), "utf8")
+        assert.doesNotMatch(raw, /Mine|PilotA|PrivateProbe|player|reviews/)
+        const packet = JSON.parse(raw)
+        assert.deepEqual(
+          prepareRegistry(packet).map((r) => r.id),
+          [6, 262],
+        )
+        assert.deepEqual(
+          packet.results.map((r) => r.repeatChecks),
+          [1, 0],
+        )
+        await p.getByText("Open to me · 1").click()
+        assert.equal(await rows.count(), 1)
+        assert.match(await rows.textContent(), /51 Peg · #263/)
+        await p.getByText("Repeated · 1").click()
+        assert.match(await rows.textContent(), /HIP 35136 · #7/)
+        await filter.selectOption("unknown")
+        await p.getByText("No windows in this view.").waitFor()
+        assert.equal(await p.getByText(/Download filtered registry/).count(), 0)
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "a second pilot verifies a real archived window and replays the evidence on mobile",
       async () => {
         const res = await fetch(origin + "/api/claim", {

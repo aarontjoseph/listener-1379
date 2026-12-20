@@ -7,6 +7,7 @@ import {
 } from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
 import { registry } from "./registry.mjs"
+import { archiveMatch } from "./radio-review"
 import { Interference } from "./InterferencePanel"
 import { caseIndex } from "./cases.mjs"
 import historyEvents from "./case-history.json"
@@ -64,6 +65,22 @@ import {
 } from "lucide-react"
 import "./expedition.css"
 type Result = ReturnType<typeof analyze>
+const archiveLabels = {
+  matched: "Close match",
+  unmatched: "No close match",
+  unknown: "Comparison unavailable",
+  quiet: "Below threshold",
+}
+async function downloadRegistry(runs: Run[], filename: string) {
+  const snapshot = registry(runs)
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(
+    new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json" }),
+  )
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
 type Run = {
   team?: string | null
   player: string
@@ -993,16 +1010,24 @@ export function Expedition({
     done = jobs.filter((j) => j.runs.length)
   const [campaign, switchCampaign] = useState("HIP 35136")
   const [stage, setStage] = useState("All")
+  const [archiveFilter, setArchiveFilter] = useState("")
+  const investigations = flagged
+    .map((j) => ({
+      ...j,
+      comparison: archiveMatch(j.id, j.runs[0].result),
+    }))
+    .filter((j) => !archiveFilter || j.comparison === archiveFilter)
   const queues = {
-    All: flagged,
-    "Needs first repeat": flagged.filter((j) => j.runs.length === 1),
-    Repeated: flagged.filter((j) => j.runs.length > 1),
-    "Open to me": flagged.filter(
+    All: investigations,
+    "Needs first repeat": investigations.filter((j) => j.runs.length === 1),
+    Repeated: investigations.filter((j) => j.runs.length > 1),
+    "Open to me": investigations.filter(
       (j) =>
         j.runs.length + j.active.length < 4 &&
         ![...j.runs, ...j.active].some((r) => r.player === n.player),
     ),
   }
+  const visibleInvestigations = queues[stage as keyof typeof queues]
   const group = jobs.filter((j) => hostFor(j.id) === campaign)
   const free = group.filter((j) => !j.runs.length && !j.active.length)
   const job =
@@ -1786,6 +1811,31 @@ export function Expedition({
                       repeats the same data. Terrestrial interference remains
                       possible.
                     </p>
+                    <label>
+                      Archive comparison{" "}
+                      <select
+                        aria-label="Archive comparison"
+                        value={archiveFilter}
+                        onChange={(e) => setArchiveFilter(e.target.value)}
+                      >
+                        <option value="">All flags</option>
+                        <option value="unmatched">No close match</option>
+                        <option value="matched">Close match</option>
+                        <option value="unknown">Comparison unavailable</option>
+                      </select>
+                    </label>
+                    <details>
+                      <summary>How close matches are counted</summary>
+                      <p>
+                        For HIP 35136, a close match means the peak frequency
+                        passed in either earlier HIP 28267 pointing. These
+                        observations were taken at different times. For cadence,
+                        every retained hit must have another control within ±10
+                        Hz. One hit without a match puts the window in No close
+                        match. Missing comparisons are separate. These filters
+                        do not determine the source of a signal.
+                      </p>
+                    </details>
                     <div className="tabs">
                       {Object.entries(queues).map(([name, items]) => (
                         <button
@@ -1798,11 +1848,27 @@ export function Expedition({
                         </button>
                       ))}
                     </div>
-                    {!queues[stage as keyof typeof queues].length && (
+                    {!visibleInvestigations.length ? (
                       <p>No windows in this view.</p>
+                    ) : (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          perform(() =>
+                            downloadRegistry(
+                              visibleInvestigations.flatMap((j) => j.runs),
+                              "listener-investigations.json",
+                            ),
+                          )
+                        }
+                      >
+                        Download filtered registry ·{" "}
+                        {visibleInvestigations.length}
+                      </button>
                     )}
-                    {queues[stage as keyof typeof queues].map((j) => (
+                    {visibleInvestigations.map((j) => (
                       <div className="record" key={j.id}>
+                        <small>{archiveLabels[j.comparison]}</small>
                         {cases.has(j.id) && (
                           <small>
                             {stageLabels[cases.get(j.id)!.at(-1)!.stage]}
@@ -1848,21 +1914,12 @@ export function Expedition({
                         <button
                           disabled={busy}
                           onClick={() =>
-                            perform(async () => {
-                              const snapshot = registry(n.runs)
-                              const link = document.createElement("a")
-                              link.href = URL.createObjectURL(
-                                new Blob([JSON.stringify(snapshot, null, 2)], {
-                                  type: "application/json",
-                                }),
-                              )
-                              link.download = "listener-registry.json"
-                              link.click()
-                              setTimeout(
-                                () => URL.revokeObjectURL(link.href),
-                                1000,
-                              )
-                            })
+                            perform(() =>
+                              downloadRegistry(
+                                n.runs,
+                                "listener-registry.json",
+                              ),
+                            )
                           }
                         >
                           Download radio registry

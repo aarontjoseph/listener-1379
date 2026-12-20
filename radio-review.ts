@@ -41,7 +41,7 @@ export function gridContext(channel: number) {
 export function archiveMatch(
   id: number,
   result: { hits: number; channel?: number },
-) {
+): "quiet" | "matched" | "unmatched" | "unknown" {
   if (!result.hits) return "quiet"
   if (id < count) {
     const peak = result.channel

@@ -124,6 +124,8 @@ Explore the resulting waterfall and download a row-major float32 little-endian s
 
 Network → Investigations lists threshold crossings validated by server recomputation. A different pilot can run a check directly there for 25 points. An ordinary first analysis earns 10. Checks repeat the same telescope data. No extraordinary discovery points or external announcements are issued automatically. Evidence panels link to machine-readable records at `/api/evidence/{id}`, using zero-based IDs and one-based window labels. The report includes measurement, method, source, public pilot attribution and replication count through its submissions.
 
+Use **Archive comparison** with **Open to me** to find checks you can contribute to. **No close match** uses the same criteria as selective autonomous scans. Missing comparisons have their own category. Interference remains possible in all categories. **Download filtered registry** exports the visible windows and their repeat counts without pilot identities or AI reviews. Open the file in **Research lab → Radio registry** to reproduce those measurements. Filtering and exporting do not claim work or use tokens.
+
 Use Network → Account to create or join a public group with a shared code. Group codes are case-insensitive, open to all and do not verify affiliations. Leaving or switching groups affects only future submissions. Filter the team and pilot boards by the last seven days, 30 days or all time.
 
 ## Check detector performance
