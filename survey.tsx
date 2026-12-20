@@ -2062,19 +2062,28 @@ export function Survey({
   const nextSaved = batch[0]
   const radioRun =
     mode === "AI" && nextSaved && "id" in nextSaved ? nextSaved : undefined
-  // Polling replaces run objects. Invalidate the preview only when the
-  // validated observation or pilot changes, not on every poll.
-  const radioKey =
+  const replayQueue =
     radioRun &&
-    JSON.stringify([
-      radioRun.player,
-      radioRun.id,
-      radioRun.points,
-      radioRun.result,
-    ])
+    Number.isSafeInteger(batchSize) &&
+    batchSize > 0 &&
+    batchSize <= batch.length
+      ? selectedRun
+        ? [selectedRun]
+        : a.savedQueues.radio.slice(0, batchSize)
+      : []
+  // Polls replace run objects. Match every selected window in order so a
+  // changed second observation cannot inherit the previous batch estimate.
+  const radioKey = replayQueue.length
+    ? JSON.stringify([
+        c.provider,
+        replayQueue.map((r) => [r.player, r.id, r.points, r.result]),
+      ])
+    : undefined
   const [radioPreview, setRadioPreview] = useState<{
     key: string
     prompt?: string
+    plan?: { host: string; reserve: number }[]
+    progress?: string
     error?: string
   }>()
   const previewRequest = useRef<AbortController | null>(null)
@@ -2092,19 +2101,39 @@ export function Survey({
     cancelPreview()
     const ctl = new AbortController()
     previewRequest.current = ctl
-    setRadioPreview({ key: radioKey })
+    const plan = []
+    let prompt: string | undefined
+    let windowNumber = radioRun.id + 1
     try {
-      const target = stars.find((s) => s.hostname === hostFor(radioRun.id))
-      if (!target) throw Error("Unknown radio target.")
-      const measurement = await replayRadio(radioRun, ctl.signal)
-      ctl.signal.throwIfAborted()
-      setRadioPreview({
-        key: radioKey,
-        prompt: reviewPrompt(target, { windowId: radioRun.id }, measurement),
-      })
+      for (const run of replayQueue) {
+        windowNumber = run.id + 1
+        const host = hostFor(run.id)
+        const target = stars.find((s) => s.hostname === host)
+        if (!target) throw Error("Unknown radio target.")
+        setRadioPreview({
+          key: radioKey,
+          progress: `Replaying ${plan.length + 1} of ${replayQueue.length} · #${run.id + 1}`,
+        })
+        const measurement = await replayRadio(run, ctl.signal)
+        ctl.signal.throwIfAborted()
+        const input = reviewPrompt(target, { windowId: run.id }, measurement)
+        prompt ??= input
+        plan.push({
+          host: host + " #" + (run.id + 1),
+          reserve: reserveSize(c.provider, input),
+        })
+      }
+      setRadioPreview({ key: radioKey, prompt, plan })
     } catch (error) {
       if (!ctl.signal.aborted)
-        setRadioPreview({ key: radioKey, error: String(error) })
+        setRadioPreview({
+          key: radioKey,
+          error:
+            "Window #" +
+            windowNumber +
+            " · " +
+            String(error).replace(/^(Error: )+/, ""),
+        })
     }
   }
   const radioCheck = radioPreview?.key === radioKey ? radioPreview : undefined
@@ -2152,17 +2181,19 @@ export function Survey({
   const remaining = mode === "AI" ? available(approve(c.provider)) : 0
   const missing = nextReserve - Math.min(remaining, batchBudget || Infinity)
   const planned =
-    mode === "AI" &&
-    (savedMode === "published" || savedMode === "estimated") &&
-    !selectedHost &&
-    Number.isSafeInteger(batchSize) &&
-    batchSize > 1 &&
-    batchSize <= savedHosts.length
-      ? savedHosts.slice(0, batchSize).map((host) => ({
-          host: host.hostname,
-          reserve: reserveSize(c.provider, reviewPrompt(host)),
-        }))
-      : []
+    radioCheck?.plan && radioCheck.plan.length > 1
+      ? radioCheck.plan
+      : mode === "AI" &&
+          (savedMode === "published" || savedMode === "estimated") &&
+          !selectedHost &&
+          Number.isSafeInteger(batchSize) &&
+          batchSize > 1 &&
+          batchSize <= savedHosts.length
+        ? savedHosts.slice(0, batchSize).map((host) => ({
+            host: host.hostname,
+            reserve: reserveSize(c.provider, reviewPrompt(host)),
+          }))
+        : []
   const plannedTotal = planned.reduce((sum, item) => sum + item.reserve, 0)
   const minimum = minimumReserve(c.provider)
   const savedTitles = {
@@ -3551,13 +3582,15 @@ export function Survey({
                               Cancel replay
                             </button>
                           ) : (
-                            <button onClick={previewRadio}>
-                              Replay and preview prompt
+                            <button disabled={!radioKey} onClick={previewRadio}>
+                              {batchSize > 1
+                                ? "Replay and estimate batch"
+                                : "Replay and preview prompt"}
                             </button>
                           )}
-                          <p>
-                            Checks the next archived window locally without
-                            using AI or tokens.
+                          <p role="status">
+                            {radioCheck?.progress ||
+                              "Downloads and checks each selected window locally without using AI or tokens."}
                           </p>
                         </>
                       )}

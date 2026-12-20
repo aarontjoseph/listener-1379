@@ -3866,9 +3866,65 @@ test(
         await start.click()
         await p.getByText(/This review needs a reserve/).waitFor()
         assert.equal(reviews.length, initial)
-        await preview.click()
+        const estimate = p.getByText("Replay and estimate batch", {
+          exact: true,
+        })
+        let heldReplay
+        await p.route(
+          origin + "/api/cadence/256",
+          (route) => {
+            heldReplay = route
+          },
+          { times: 1 },
+        )
+        const secondWindow = p.waitForRequest(origin + "/api/cadence/256")
+        await estimate.click()
+        await secondWindow
+        await p.getByText(/Replaying 2 of 2 · #257/).waitFor()
+        assert.ok(await start.isDisabled())
+        await p.getByText("Cancel replay", { exact: true }).click()
+        await heldReplay.abort()
+        await estimate.waitFor()
+        assert.equal(await prompt.count(), 0)
+        assert.equal(reviews.length, initial)
+        await p.route(
+          origin + "/api/cadence/256",
+          (r) => r.fulfill({ json: [] }),
+          { times: 1 },
+        )
+        await estimate.click()
+        await p
+          .getByText(/Window #257 · Observation checksum mismatch/)
+          .waitFor()
+        assert.ok(await start.isDisabled())
+        assert.equal(await prompt.count(), 0)
+        await estimate.click()
         const flagged = await prompt.textContent()
         assert.match(flagged, /cadence-v1\/cadence-1\/6/)
+        const total = p.getByText(/2 planned reviews/)
+        await total.click()
+        const entries = await p.locator(".autoScan ol li").allTextContents()
+        assert.equal(entries.length, 2)
+        assert.match(entries[0], /51 Peg #263/)
+        assert.match(entries[1], /51 Peg #257/)
+        const reserves = entries.map((row) =>
+          Number(row.split(" · ")[1].replace(/\D/g, "")),
+        )
+        assert.ok(reserves.every((n) => n > 2048))
+        assert.equal(
+          Number(
+            (await total.textContent()).split(" · ")[1].replace(/\D/g, ""),
+          ),
+          reserves[0] + reserves[1],
+        )
+        await p
+          .getByText(/The total exceeds today's remaining allocation/)
+          .waitFor()
+        await limit.fill("1")
+        assert.equal(await total.count(), 0)
+        assert.equal(await prompt.count(), 0)
+        await limit.fill("2")
+        await estimate.click()
         await p.getByText(/The next review needs/).waitFor()
         assert.ok(await start.isDisabled())
         assert.equal(reviews.length, initial)
