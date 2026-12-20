@@ -1902,6 +1902,62 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
   assert.equal(readdirSync(dir).length, 2)
   assert.equal(readFileSync(join(dir, logs[0].replayFile), "utf8"), packet)
 })
+test("selective CPU stops preserve matched and unknown flags and stop only on a validated unmatched first pass", async (t) => {
+  const player = "Selective"
+  const windows = [262, 2, 110, 3, 6, 10]
+  const logs = [],
+    submitted = []
+  let claims = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (action === "claim") {
+      const { verify, probe } = JSON.parse(options.body)
+      if (verify && claims > 0) return Response.json({ id: null })
+      return Response.json({
+        id: windows[claims++],
+        player,
+        probe,
+        expires: Date.now() + 120000,
+      })
+    }
+    if (action === "cadence")
+      return Response.json(section(cadences, Number(index)))
+    if (action === "data") return new Response(slice(Number(index)).buffer)
+    if (action === "submit") {
+      const { id, result } = JSON.parse(options.body)
+      submitted.push(id)
+      return Response.json({ points: id === 262 ? 25 : 10, result })
+    }
+    throw Error("Unexpected action " + action)
+  })
+  const config = {
+    limit: windows.length,
+    stopOnFlag: "unmatched",
+    verify: "priority",
+    log: (r) => logs.push(r),
+  }
+  await assert.rejects(work({ ...config, verify: true }), /STOP_ON_FLAG/)
+  assert.equal(await work(config), 5)
+  assert.equal(claims, 5)
+  assert.deepEqual(submitted, windows.slice(0, 5))
+  assert.deepEqual(
+    logs.map((r) => r.archiveMatch),
+    ["unmatched", "matched", "unknown", "quiet", "unmatched"],
+  )
+  assert.deepEqual(
+    logs.filter((r) => r.stoppedOnFlag).map((r) => r.window),
+    [7],
+  )
+  assert.deepEqual(
+    logs.map((r) => r.points),
+    [25, 10, 10, 10, 10],
+  )
+})
 test("a free CPU probe refills before a slow sibling finishes and shares its window cap", async (t) => {
   const player = "Parallel"
   const active = new Map()

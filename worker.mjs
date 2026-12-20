@@ -16,6 +16,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
+import { archiveMatch } from "./radio-review.ts"
 
 class Rejection extends Error {
   constructor(action, status) {
@@ -93,9 +94,12 @@ export async function work({
     throw Error(
       "VERIFY_WINDOW needs a window number in the selected campaign and target, VERIFY=1, WINDOWS=1 and WAIT_FOR_WORK off.",
     )
-  if (typeof stopOnFlag !== "boolean" || (stopOnFlag && verify === true))
+  if (
+    ![false, true, "unmatched"].includes(stopOnFlag) ||
+    (stopOnFlag && verify === true)
+  )
     throw Error(
-      "Use STOP_ON_FLAG=1 with first passes or priority, or 0 to disable.",
+      "Use STOP_ON_FLAG=1 or unmatched with first passes or priority, or 0 to disable.",
     )
   if (replayDir !== undefined) {
     try {
@@ -347,7 +351,13 @@ export async function work({
       const points = checkedPoints(receipt, result)
       committed = true
       completed++
-      const trigger = stopOnFlag && !halted && points === 10 && result.hits > 0
+      const comparison =
+        stopOnFlag === "unmatched" ? archiveMatch(id, result) : undefined
+      const trigger =
+        !halted &&
+        points === 10 &&
+        result.hits > 0 &&
+        (stopOnFlag === true || comparison === "unmatched")
       if (trigger) halted = true
       let replayFile
       if (replayDir && result.hits > 0) {
@@ -379,6 +389,7 @@ export async function work({
         key: identity(id).key,
         points,
         hits: result.hits,
+        ...(comparison ? { archiveMatch: comparison } : {}),
         ...(trigger ? { stoppedOnFlag: true } : {}),
         ...(replayFile ? { replayFile } : {}),
       })

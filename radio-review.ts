@@ -36,8 +36,8 @@ export function gridContext(channel: number) {
   )
 }
 
-// This choice only routes private AI reviews. It never changes the detector,
-// a pilot's score, a verification claim or the decision to flag a window.
+// Shared by private AI review filters and browser/CPU stop rules. It never
+// changes the detector, credit, verification claims or the original flag.
 export function archiveMatch(
   id: number,
   result: { hits: number; channel?: number },

@@ -13,7 +13,7 @@ listener.mjs server.mjs local-schema.mjs backup.mjs campaigns.mjs cadence.mjs po
 worker.mjs compute.mjs replay.mjs crosscheck.mjs verify-evidence.mjs registry.mjs verify-registry.mjs radio-audit.mjs radio-cluster.mjs radio-fingerprints.json benchmark-fleet.mjs
 timing-cluster.mjs cluster-hashes.json methods.ts data.mjs calibration.mjs calibrate-radio.mjs interval.mjs
 detector-check.mjs detector-trial.mjs channel-check.mjs CONTRIBUTING.md
-window-hashes.json cadences.json radio-stars.json cases.mjs radio-diagnostics.json audit-cadence.mjs interference.mjs LICENSE README.md METHODS.md
+window-hashes.json cadences.json radio-stars.json cases.mjs radio-diagnostics.json radio-review.ts grid-comparison.json audit-cadence.mjs interference.mjs LICENSE README.md METHODS.md
 dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html
 node_modules/jose/package.json node_modules/jose/LICENSE.md
 `
@@ -65,7 +65,8 @@ For local CPU research leave the local server running and open a second terminal
 in this directory. Run node worker.mjs to process one window. The worker uses
 a separate pilot. Keep listener-worker.session private. See README.md for
 bounded batches and explicit public participation. Set STOP_ON_FLAG=1 to
-end new launches on a first-pass flag. Set FLAG_REPLAY_DIR to an existing
+end new launches on a first-pass flag or STOP_ON_FLAG=unmatched to wait for
+a flag without close archive matches. Set FLAG_REPLAY_DIR to an existing
 folder to save checked replay files. Open them in Research lab > Replay file.
 Keep listener.sqlite, its side files and your browser profile private.
 The first HIP 35136 power request retrieves a 72 MB telescope file.

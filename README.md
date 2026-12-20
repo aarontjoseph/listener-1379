@@ -284,6 +284,8 @@ This repeats the archived analysis and does not supply an independent telescope 
 
 Set `STOP_ON_FLAG=1` to stop new launches on this worker when a validated first pass crosses the detector threshold. Assigned probes finish, even with `WAIT_FOR_WORK=1`. The triggering result includes `stoppedOnFlag`. This works with `VERIFY=0` and `VERIFY=priority`. A repeat alone never triggers the stop.
 
+Use `STOP_ON_FLAG=unmatched` for the same selective stop as the browser. The worker logs `archiveMatch` for each completed window and continues past `quiet`, `matched` and `unknown` results. A new `unmatched` flag stops launches. HIP 35136 needs a peak with no passes in either earlier HIP 28267 pointing. Cadence needs at least one retained hit without another control match within ±10 Hz. The comparison runs locally without AI. Interference remains possible. All flags still count and remain eligible for replay export.
+
 Independently, set `FLAG_REPLAY_DIR` to an existing writable folder. For every flagged result, including repeats, the worker fetches the published evidence, checks the original bytes and measurement, then writes a uniquely named JSON replay. Each file is at most 2 MiB. If the check or save fails, the worker stops new launches and reports the credited window. The server keeps the validated submission. Both options default off.
 
 For example, with the local app running, use this in a second PowerShell terminal in the extracted folder. It processes up to nine windows for 51 Peg on the local server.
