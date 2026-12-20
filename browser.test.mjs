@@ -2927,6 +2927,7 @@ test(
         assert.equal(await scope.inputValue(), "all")
         await scope.selectOption("published")
         assert.ok(await start.isDisabled())
+        assert.equal(await p.getByText(/Create team plan/).count(), 0)
         await p.getByText(/Gliese 12 · 39.8 ly from Sol/).waitFor()
         assert.equal(await radius.inputValue(), "10")
         await p.getByText("Expand to 50 ly", { exact: true }).click()
@@ -2952,8 +2953,38 @@ test(
         await start.click()
         await p.getByText(/1 of 3 matching systems screened/).waitFor()
         assert.match(await targets.first().textContent(), /TRAPPIST-1/)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await p.getByText("Create team plan · 3 systems").click()
+        await p.getByText(/Published matches within 50 ly of Sol/).waitFor()
+        assert.equal(await mode.inputValue(), "Team")
+        await p.getByText(/2 left in part 1 of 1 · 3 total systems/).waitFor()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download team plan").click()
+        const packet = JSON.parse(
+          readFileSync(await (await download).path(), "utf8"),
+        )
+        assert.deepEqual(Object.keys(packet), ["schema", "hosts"])
+        assert.deepEqual([...packet.hosts].sort(), [
+          "Gliese 12",
+          "LHS 1140",
+          "TRAPPIST-1",
+        ])
+        await p.getByLabel("Team size").selectOption("2")
+        await p.getByLabel("My part").selectOption("2")
+        await mode.selectOption("Nearby")
         await radius.selectOption("10")
         await scope.selectOption("matches")
+        await mode.selectOption("Team")
+        assert.equal(await p.getByLabel("My part").inputValue(), "2")
+        await p.getByText(/Published matches within 50 ly of Sol/).waitFor()
+        await mode.selectOption("Nearby")
+        await p
+          .getByText("Replace team plan · 1 system", { exact: true })
+          .click()
+        await p.getByText(/All matches within 10 ly of Sol/).waitFor()
+        assert.equal(await p.getByLabel("Team size").inputValue(), "1")
+        assert.equal(await p.getByLabel("My part").inputValue(), "1")
+        await mode.selectOption("Nearby")
         await p.getByText(/Includes estimated radii/).waitFor()
         assert.equal(await targets.count(), 1)
         assert.match(

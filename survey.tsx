@@ -160,14 +160,8 @@ function downloadJSON(data: unknown, filename: string) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
-function downloadPlan(saved: Star[]) {
-  downloadJSON(
-    planetPlan(
-      planetCatalog,
-      saved.map((t) => t.hostname),
-    ),
-    "listener-planet-plan.json",
-  )
+function downloadPlan(hosts: string[]) {
+  downloadJSON(planetPlan(planetCatalog, hosts), "listener-planet-plan.json")
 }
 
 // Build the export from public catalog fields. Never serialize the pilot log.
@@ -1808,6 +1802,31 @@ export function useSurvey(
     plan,
     planStatus,
     loadPlan,
+    planRegion() {
+      if (queue.length || auto || !vicinity.length) return
+      // Keep completed hosts so assignments are stable across pilot histories.
+      // Ignore any file read that was still pending when this plan was made.
+      reading.current++
+      const { hosts } = planetPlan(
+        planetCatalog,
+        vicinity.map((t) => t.hostname),
+      )
+      setPlan(hosts)
+      setSize(1)
+      setPart(1)
+      reportPlan(
+        nearbyFilters[nearbyFilter] +
+          " within " +
+          radius +
+          " ly of " +
+          (center ? name(center) : "Sol") +
+          " · " +
+          hosts.length +
+          (hosts.length === 1 ? " system" : " systems") +
+          " in catalog priority order.",
+      )
+      scanType("Team")
+    },
     size,
     part,
     setPart,
@@ -2650,7 +2669,11 @@ export function Survey({
               </button>
               {!!a.savedPlanets.length && (
                 <>
-                  <button onClick={() => downloadPlan(a.savedPlanets)}>
+                  <button
+                    onClick={() =>
+                      downloadPlan(a.savedPlanets.map((t) => t.hostname))
+                    }
+                  >
                     Download planet plan
                   </button>
                   <p>
@@ -2665,9 +2688,9 @@ export function Survey({
           {scanMode === "Team" && (
             <>
               <p>
-                Open a plan from Saved planets. Give each pilot the same file
-                and team size, then choose distinct parts. The file stays in
-                this tab.
+                Create a plan in Nearby or open a planet plan here. Give each
+                pilot the same file and team size, then choose distinct parts.
+                The file stays in this tab.
               </p>
               <input
                 aria-label="Planet survey plan"
@@ -2687,6 +2710,13 @@ export function Survey({
               {a.planStatus && <p role="status">{a.planStatus}</p>}
               {!!a.plan.length && (
                 <>
+                  <button onClick={() => downloadPlan(a.plan)}>
+                    Download team plan
+                  </button>
+                  <p>
+                    Includes every system in the plan, even completed ones. Only
+                    system names and the format version are shared.
+                  </p>
                   <label>
                     Team size
                     <select
@@ -2835,6 +2865,18 @@ export function Survey({
                       : "Nearest first, including the center if eligible.")
                   : "No eligible planet systems in range."}
               </p>
+              {a.regionSize > 0 && (
+                <button
+                  disabled={!!a.queue.length}
+                  onClick={() => {
+                    setAutoAI(false)
+                    a.planRegion()
+                  }}
+                >
+                  {a.plan.length ? "Replace team plan" : "Create team plan"} ·{" "}
+                  {a.regionSize} {a.regionSize === 1 ? "system" : "systems"}
+                </button>
+              )}
               {a.nextOutside && a.widerRadius ? (
                 <>
                   <p>
