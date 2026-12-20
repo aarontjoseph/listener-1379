@@ -4179,6 +4179,14 @@ test(
         assert.deepEqual([...plan.hosts].sort(), ["Proxima Cen", "TRAPPIST-1"])
         const local = await page(1440, 900)
         const before = reviews.length
+        await local.addInitScript(() =>
+          localStorage.setItem(
+            "survey1",
+            JSON.stringify({
+              "Gliese 12": { summary: "unrelated prior result" },
+            }),
+          ),
+        )
         await local.goto(origin)
         await local.getByLabel("Autonomous scan targets").selectOption("Team")
         await local.getByLabel("Planet survey plan").setInputFiles(file)
@@ -4187,11 +4195,26 @@ test(
         await local.getByText(/No available targets left · 2 scanned/).waitFor()
         const log = await local.evaluate(() => localStorage.getItem("survey1"))
         assert.deepEqual(Object.keys(JSON.parse(log)).sort(), [
+          "Gliese 12",
           "Proxima Cen",
           "TRAPPIST-1",
         ])
         assert.doesNotMatch(log, /PRIVATE/)
         assert.equal(reviews.length, before)
+        await local.getByLabel("Team size").selectOption("2")
+        await local.getByText("AI setup", { exact: true }).click()
+        await local.getByText(/Only catalog matches assigned/).waitFor()
+        await local.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(await local.getByLabel("Review targets").count(), 0)
+        await local.getByPlaceholder("Enter your total").fill("50000")
+        await local.getByText("Review planet matches", { exact: true }).click()
+        await local.getByText(/No assigned matches await review/).waitFor()
+        assert.equal(reviews.length, before + 1)
+        assert.match(reviews[before].input, /TRAPPIST-1 e/)
+        assert.doesNotMatch(
+          reviews[before].input,
+          /Gliese 12|Proxima Cen|unrelated/,
+        )
         await local.close()
         await p.getByLabel("AI provider").selectOption("Ollama")
         await p.getByPlaceholder("Enter your total").waitFor()

@@ -1066,23 +1066,31 @@ export function useSurvey(
     const saved = records[s.hostname]
     return saved && !saved.ai && saved.windowId === undefined && !saved.transit
   })
+  // Scope both the prompt preview and the actual batch, including when
+  // the last match is reviewed or a replacement file is still being read.
+  const teamReview = scanMode === "Team"
+  const reviewMatches = teamReview
+    ? pendingMatches.filter((s) => teamPool.includes(s))
+    : pendingMatches
   const savedQueues = {
-    radio: pendingRadio,
+    radio: teamReview ? [] : pendingRadio,
     tess: useMemo(
       () =>
-        ranked.filter((s) => {
-          const saved = records[s.hostname]
-          return (
-            hasLightCurve(s.hostname) &&
-            saved?.transit &&
-            !saved.ai &&
-            saved.windowId === undefined
-          )
-        }),
-      [records],
+        teamReview
+          ? []
+          : ranked.filter((s) => {
+              const saved = records[s.hostname]
+              return (
+                hasLightCurve(s.hostname) &&
+                saved?.transit &&
+                !saved.ai &&
+                saved.windowId === undefined
+              )
+            }),
+      [records, teamReview],
     ),
-    published: pendingMatches.filter((s) => published.has(s)),
-    estimated: pendingMatches.filter((s) => !published.has(s)),
+    published: reviewMatches.filter((s) => published.has(s)),
+    estimated: reviewMatches.filter((s) => !published.has(s)),
   }
   const stopSaved = () => savedBatch.current?.abort()
   useEffect(() => stopSaved, [network.network.player])
@@ -2065,6 +2073,7 @@ export function useSurvey(
     },
     reviewing,
     savedQueues,
+    teamReview,
     pendingMatches,
     reviewSaved,
     stopSaved,
@@ -2637,10 +2646,11 @@ export function Survey({
   const followUp = a.pendingMatches.length > 0 && (
     <>
       <p>
-        Take {a.savedQueues.published.length} published-radius and{" "}
-        {a.savedQueues.estimated.length} estimated-radius systems awaiting AI
-        review to another device. The file reveals only system names and the
-        plan version.
+        Take {a.pendingMatches.filter((s) => published.has(s)).length}{" "}
+        published-radius and{" "}
+        {a.pendingMatches.filter((s) => !published.has(s)).length}{" "}
+        estimated-radius systems awaiting AI review to another device. The file
+        reveals only system names and the plan version.
       </p>
       <button
         onClick={() => downloadPlan(a.pendingMatches.map((s) => s.hostname))}
@@ -3807,6 +3817,15 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {a.teamReview && !a.auto && (
+                    <p role="status">
+                      {a.plan.length
+                        ? `Team survey · Part ${a.part} of ${a.size}. Only catalog matches assigned to this part are available for review. ${nextSaved ? "" : "No assigned matches await review."}`
+                        : "Open a planet plan in Team survey to review assigned matches."}{" "}
+                      Switch scan targets away from Team survey to review the
+                      full Log.
+                    </p>
+                  )}
                   {nextSaved && !a.auto && (
                     <div className="autoScan">
                       <strong>Review completed scans</strong>
