@@ -61,6 +61,8 @@ To check the installation without signing in, run node listener.mjs --check.
 This checks the setup page, simulates cancelled and signed returns, model
 selection and token reporting, and verifies two radio windows in memory.
 It cannot confirm ChatGPT plan access. It uses no real account or tokens.
+For an optional online connectivity check run node listener.mjs --check-auth.
+This requests public sign-in keys from auth.openai.com without signing in.
 For local CPU research leave the local server running and open a second terminal
 in this directory. Run node worker.mjs to process one window. The worker uses
 a separate pilot. Keep listener-worker.session private. See README.md for

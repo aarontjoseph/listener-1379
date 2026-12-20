@@ -2470,6 +2470,10 @@ export function Survey({
           "Could not exchange the sign-in code. Check this computer's network and reconnect.",
         identity:
           "Could not verify the ChatGPT identity. Check this computer's clock and connection.",
+        signingkeys:
+          "Listener could not get the signing key for this return. Run node listener.mjs --check-auth in the local app folder to check access to the public keys, then start a new sign-in.",
+        identityexpired:
+          "The signed ChatGPT identity expired. Check this computer’s date and time, then start a new sign-in.",
         invalid:
           "Account mismatch or incomplete registration. Try Use another account.",
         authorization:

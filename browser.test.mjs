@@ -266,6 +266,35 @@ test(
       },
     )
     await t.test(
+      "sign-in distinguishes signing key access from clock errors without starting a review",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        for (const [code, notice] of [
+          ["signingkeys", /node listener.mjs --check-auth/],
+          ["identityexpired", /signed ChatGPT identity expired/],
+        ]) {
+          await p.goto(origin + "/?discovery=" + code)
+          await p.getByText(notice).waitFor()
+          assert.equal(new URL(p.url()).search, "")
+          assert.ok(
+            await p
+              .getByText("Continue with ChatGPT", { exact: true })
+              .isEnabled(),
+          )
+          assert.equal(
+            await p.getByLabel("Share for Listener").inputValue(),
+            "20",
+          )
+        }
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "stalled ChatGPT setup releases the controls and retries only on request",
       async () => {
         const p = await page(390, 844)

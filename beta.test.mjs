@@ -479,6 +479,48 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
       timeout: 10000,
     })
   assert.equal(run("--chek").status, 2)
+  // Exercise the independent online diagnostic with no real network traffic.
+  const probe = (reply) => {
+    writeFileSync(
+      join(root, "issuer-fixture.mjs"),
+      `
+      globalThis.fetch = async (url, options) => {
+        const headers = new Headers(options.headers)
+        if (String(url) !== "https://auth.openai.com/.well-known/jwks.json" ||
+            (options.method || "GET") !== "GET" || options.body ||
+            headers.has("authorization") || headers.has("cookie")) {
+          throw Error("Unexpected request")
+        }
+        ${reply}
+      }
+    `,
+    )
+    return spawnSync(
+      process.execPath,
+      ["--import", "./issuer-fixture.mjs", "listener.mjs", "--check-auth"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    )
+  }
+  const reachable = probe(
+    'return Response.json({keys:[{kty:"RSA",kid:"PRIVATE fixture"}]})',
+  )
+  assert.equal(reachable.status, 0)
+  assert.match(reachable.stdout, /Public ChatGPT sign-in keys reached/)
+  assert.doesNotMatch(reachable.stdout + reachable.stderr, /PRIVATE/)
+  for (const reply of [
+    'throw Error("PRIVATE transport")',
+    "return Response.json({keys:[]})",
+  ]) {
+    const failed = probe(reply)
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, /Could not load public ChatGPT sign-in keys/)
+    assert.doesNotMatch(failed.stdout + failed.stderr, /PRIVATE/)
+  }
+  assert.equal(existsSync(join(root, "listener.sqlite")), false)
   // A damaged model catalog reader should fail the offline check at the
   // correct stage, even if the initial callback and identity checks pass.
   const bridge = join(root, "chatgpt.mjs")
@@ -674,14 +716,12 @@ test("staggered lease expiry keeps history cursors and reuses one confirmed stor
         .digest("hex"),
       expires: now + 60000,
     })),
-    runs: references
-      .slice(leases)
-      .map(({ id, measurement }) => ({
-        id,
-        player: pilots[id].name,
-        points: 10,
-        result: measurement,
-      })),
+    runs: references.slice(leases).map(({ id, measurement }) => ({
+      id,
+      player: pilots[id].name,
+      points: 10,
+      result: measurement,
+    })),
     active: pilots
       .slice(0, leases)
       .map(({ name }, id) => ({ player: name, id, expires: now + id + 1 })),

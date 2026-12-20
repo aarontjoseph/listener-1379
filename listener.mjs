@@ -3,8 +3,12 @@ import { once } from "node:events"
 import assert from "node:assert/strict"
 
 const check = process.argv[2] === "--check"
-if (process.argv.length > 3 || (process.argv.length === 3 && !check)) {
-  console.error("Usage: node listener.mjs [--check]")
+const checkAuth = process.argv[2] === "--check-auth"
+if (
+  process.argv.length > 3 ||
+  (process.argv.length === 3 && !check && !checkAuth)
+) {
+  console.error("Usage: node listener.mjs [--check | --check-auth]")
   process.exit(2)
 }
 if (Number(process.versions.node.split(".")[0]) < 24) {
@@ -12,141 +16,158 @@ if (Number(process.versions.node.split(".")[0]) < 24) {
   process.exit(1)
 }
 process.chdir(fileURLToPath(new URL(".", import.meta.url)))
-process.env.HOST = "127.0.0.1"
-process.env.LISTENER_DB = check ? ":memory:" : "listener.sqlite"
-delete process.env.SECURE_COOKIE
-let server
 let stage = "loading the server, dependencies and radio catalog"
-try {
-  server = (await import("./server.mjs")).server
-  stage = "starting the local server"
-  server.listen(check ? 0 : 5190, "127.0.0.1")
-  await once(server, "listening")
-  const origin = "http://127.0.0.1:" + server.address().port
-  if (check) {
-    const post = async (action) =>
-      fetch(origin + "/api/chat/" + action, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: "{}",
-        redirect: "error",
-      })
-    stage = "checking the AI setup page and its JavaScript and CSS"
-    const page = await fetch(origin + "/?setup=ai", { redirect: "error" })
-    assert.ok(page.ok)
-    const html = await page.text()
-    for (const [extension, type] of [
-      ["js", "text/javascript"],
-      ["css", "text/css"],
-    ]) {
-      const asset = [
-        ...html.matchAll(
-          /(?:src|href)="(\/assets\/index-[\w-]+\.(?:js|css))"/g,
-        ),
-      ].find((match) => match[1].endsWith("." + extension))
-      assert.ok(asset)
-      const response = await fetch(origin + asset[1], { redirect: "error" })
-      assert.ok(
-        response.ok && response.headers.get("content-type")?.startsWith(type),
-      )
-      assert.ok((await response.arrayBuffer()).byteLength)
-    }
-    stage = "checking the campaign manifest"
-    assert.equal(
-      (await (await fetch(origin + "/campaigns.json")).json()).windows.length,
-      400,
-    )
-    stage = "checking the local ChatGPT session"
-    assert.equal((await (await post("status")).json()).connected, false)
-    stage = "checking the ChatGPT authorization URL"
-    const started = await post("start")
-    const auth = new URL((await started.json()).url)
-    assert.equal(auth.origin, "https://auth.openai.com")
-    assert.equal(
-      auth.searchParams.get("redirect_uri"),
-      origin + "/auth/callback",
-    )
-    const state = auth.searchParams.get("state")
-    assert.ok(state)
-    assert.equal(auth.searchParams.get("code_challenge_method"), "S256")
-    assert.ok(
-      auth.searchParams
-        .get("scope")
-        ?.split(" ")
-        .includes("chatgpt.tokens.use.direct"),
-    )
-    stage = "checking local sign-in session persistence"
-    const cookie = started.headers
-      .getSetCookie()
-      .map((c) => c.split(";")[0])
-      .join("; ")
-    const ready = await fetch(origin + "/api/chat/ready", {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        origin,
-        "content-type": "application/json",
-        cookie,
-      },
-      body: JSON.stringify({ state }),
-    })
-    assert.equal((await ready.json()).ready, true)
-    stage = "checking the local sign-in callback"
-    // Exercise a cancelled return without opening the issuer or exchanging a code.
-    const callback =
-      origin +
-      "/auth/callback?" +
-      new URLSearchParams({ state, error: "access_denied" })
-    for (const [binding, expected] of [
-      ["", "browser"],
-      [cookie, "denied"],
-      [cookie, "expired"],
-    ]) {
-      const result = await fetch(callback, {
-        redirect: "manual",
-        headers: { cookie: binding },
-      })
-      assert.equal(result.status, 303)
-      assert.equal(result.headers.get("location"), "/?discovery=" + expected)
-      assert.equal(result.headers.get("set-cookie"), null)
-    }
-    console.log("Local cancellation and single-use callback checks passed.")
-    await checkSignIn(origin)
+if (checkAuth) {
+  try {
+    const { checkIssuer } = await import("./chatgpt.mjs")
+    await checkIssuer()
     console.log(
-      "Offline simulation passed for signed sign-in, model selection, review usage and sign-out.",
+      "Public ChatGPT sign-in keys reached. Account and model access were not tested.",
     )
-    console.log(
-      "Local app and sign-in route passed. ChatGPT access has not been tested.",
+  } catch {
+    console.error(
+      "Could not load public ChatGPT sign-in keys. Run node listener.mjs --check offline, then check this computer's clock and HTTPS connection to auth.openai.com.",
     )
-    stage = "validating two archived windows with the CPU workers"
-    const { work } = await import("./worker.mjs")
-    const validated = await work({
-      origin,
-      limit: 2,
-      slots: 2,
-      campaign: "cadence-v1",
-      log: () => {},
-    })
-    assert.equal(validated, 2)
-    const network = await (await fetch(origin + "/api/state")).json()
-    assert.equal(network.active.length, 0)
-    assert.equal(new Set(network.runs.map((row) => row.id)).size, 2)
-    console.log("Two CPU probes validated separate radio windows in memory.")
-    server.close()
-  } else {
-    console.log("Open " + origin + "/?setup=ai in your browser.")
-    console.log("Keep this terminal open. Press Ctrl+C to stop Listener.")
+    process.exitCode = 1
   }
-} catch (error) {
-  server?.close()
-  console.error(
-    error.code === "EADDRINUSE"
-      ? "Port 5190 is already in use. Close the previous server before starting Listener."
-      : "Listener failed while " +
-          stage +
-          ". Check Node.js and extract the complete ZIP into a writable folder.",
-  )
-  process.exitCode = 1
+} else await runLocal()
+
+async function runLocal() {
+  process.env.HOST = "127.0.0.1"
+  process.env.LISTENER_DB = check ? ":memory:" : "listener.sqlite"
+  delete process.env.SECURE_COOKIE
+  let server
+  try {
+    server = (await import("./server.mjs")).server
+    stage = "starting the local server"
+    server.listen(check ? 0 : 5190, "127.0.0.1")
+    await once(server, "listening")
+    const origin = "http://127.0.0.1:" + server.address().port
+    if (check) {
+      const post = async (action) =>
+        fetch(origin + "/api/chat/" + action, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: "{}",
+          redirect: "error",
+        })
+      stage = "checking the AI setup page and its JavaScript and CSS"
+      const page = await fetch(origin + "/?setup=ai", { redirect: "error" })
+      assert.ok(page.ok)
+      const html = await page.text()
+      for (const [extension, type] of [
+        ["js", "text/javascript"],
+        ["css", "text/css"],
+      ]) {
+        const asset = [
+          ...html.matchAll(
+            /(?:src|href)="(\/assets\/index-[\w-]+\.(?:js|css))"/g,
+          ),
+        ].find((match) => match[1].endsWith("." + extension))
+        assert.ok(asset)
+        const response = await fetch(origin + asset[1], { redirect: "error" })
+        assert.ok(
+          response.ok && response.headers.get("content-type")?.startsWith(type),
+        )
+        assert.ok((await response.arrayBuffer()).byteLength)
+      }
+      stage = "checking the campaign manifest"
+      assert.equal(
+        (await (await fetch(origin + "/campaigns.json")).json()).windows.length,
+        400,
+      )
+      stage = "checking the local ChatGPT session"
+      assert.equal((await (await post("status")).json()).connected, false)
+      stage = "checking the ChatGPT authorization URL"
+      const started = await post("start")
+      const auth = new URL((await started.json()).url)
+      assert.equal(auth.origin, "https://auth.openai.com")
+      assert.equal(
+        auth.searchParams.get("redirect_uri"),
+        origin + "/auth/callback",
+      )
+      const state = auth.searchParams.get("state")
+      assert.ok(state)
+      assert.equal(auth.searchParams.get("code_challenge_method"), "S256")
+      assert.ok(
+        auth.searchParams
+          .get("scope")
+          ?.split(" ")
+          .includes("chatgpt.tokens.use.direct"),
+      )
+      stage = "checking local sign-in session persistence"
+      const cookie = started.headers
+        .getSetCookie()
+        .map((c) => c.split(";")[0])
+        .join("; ")
+      const ready = await fetch(origin + "/api/chat/ready", {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          cookie,
+        },
+        body: JSON.stringify({ state }),
+      })
+      assert.equal((await ready.json()).ready, true)
+      stage = "checking the local sign-in callback"
+      // Exercise a cancelled return without opening the issuer or exchanging a code.
+      const callback =
+        origin +
+        "/auth/callback?" +
+        new URLSearchParams({ state, error: "access_denied" })
+      for (const [binding, expected] of [
+        ["", "browser"],
+        [cookie, "denied"],
+        [cookie, "expired"],
+      ]) {
+        const result = await fetch(callback, {
+          redirect: "manual",
+          headers: { cookie: binding },
+        })
+        assert.equal(result.status, 303)
+        assert.equal(result.headers.get("location"), "/?discovery=" + expected)
+        assert.equal(result.headers.get("set-cookie"), null)
+      }
+      console.log("Local cancellation and single-use callback checks passed.")
+      await checkSignIn(origin)
+      console.log(
+        "Offline simulation passed for signed sign-in, model selection, review usage and sign-out.",
+      )
+      console.log(
+        "Local app and sign-in route passed. ChatGPT access has not been tested.",
+      )
+      stage = "validating two archived windows with the CPU workers"
+      const { work } = await import("./worker.mjs")
+      const validated = await work({
+        origin,
+        limit: 2,
+        slots: 2,
+        campaign: "cadence-v1",
+        log: () => {},
+      })
+      assert.equal(validated, 2)
+      const network = await (await fetch(origin + "/api/state")).json()
+      assert.equal(network.active.length, 0)
+      assert.equal(new Set(network.runs.map((row) => row.id)).size, 2)
+      console.log("Two CPU probes validated separate radio windows in memory.")
+      server.close()
+    } else {
+      console.log("Open " + origin + "/?setup=ai in your browser.")
+      console.log("Keep this terminal open. Press Ctrl+C to stop Listener.")
+    }
+  } catch (error) {
+    server?.close()
+    console.error(
+      error.code === "EADDRINUSE"
+        ? "Port 5190 is already in use. Close the previous server before starting Listener."
+        : "Listener failed while " +
+            stage +
+            ". Check Node.js and extract the complete ZIP into a writable folder.",
+    )
+    process.exitCode = 1
+  }
 }
 
 // Exercise the installed handler in isolation. This simulation has no HTTP
@@ -162,6 +183,8 @@ async function checkSignIn(origin) {
   const cookies = new Map()
   const client = "oaiapp_offline"
   let nonce,
+    keyUnavailable = false,
+    expired = false,
     authorized = false,
     reviews = 0
   async function provider(url, options) {
@@ -173,7 +196,7 @@ async function checkSignIn(origin) {
         .setSubject("offline-check")
         .setAudience(client)
         .setIssuedAt()
-        .setExpirationTime("2m")
+        .setExpirationTime(expired ? Math.floor(Date.now() / 1000) - 60 : "2m")
         .sign(privateKey)
       return Response.json({
         id_token,
@@ -199,7 +222,10 @@ async function checkSignIn(origin) {
     )
   }
   try {
-    const chat = connection(db, provider, publicKey)
+    const chat = connection(db, provider, async () => {
+      if (keyUnavailable) throw Error("Private diagnostic detail")
+      return publicKey
+    })
     async function call(url, body = {}) {
       let result
       const req = {
@@ -246,6 +272,14 @@ async function checkSignIn(origin) {
     }
     stage = "checking rejection of a mismatched signed return offline"
     assert.equal(await signIn(true), "/?discovery=invalid")
+    assert.deepEqual(await call("/api/chat/status"), { connected: false })
+    stage = "checking unavailable signing keys and expired returns offline"
+    keyUnavailable = true
+    assert.equal(await signIn(), "/?discovery=signingkeys")
+    keyUnavailable = false
+    expired = true
+    assert.equal(await signIn(), "/?discovery=identityexpired")
+    expired = false
     assert.deepEqual(await call("/api/chat/status"), { connected: false })
     stage = "checking refusal of missing plan permission offline"
     assert.equal(await signIn(), "/?discovery=permission")

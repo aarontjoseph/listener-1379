@@ -6,6 +6,12 @@ const issuer = "https://auth.openai.com",
 const nonce = () => randomBytes(32).toString("base64url")
 const digest = (s) => createHash("sha256").update(s).digest("base64url")
 const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
+// Explicit connectivity check only. Use the same public endpoint and
+// transport as sign-in without starting an authorization or loading a session.
+export async function checkIssuer() {
+  await keys.reload()
+  if (!keys.jwks()?.keys.length) throw Error("Missing public sign-in keys.")
+}
 // Return only fixed application codes. OAuth descriptions and provider
 // response bodies can contain account identifiers or authorization material.
 function signInFailure(error, saved, fallback) {
@@ -234,7 +240,16 @@ export function connection(db, request = fetch, jwks = keys) {
         }
         const tokens = await exchange.json()
         step = "identity"
-        const { payload } = await jwtVerify(tokens.id_token, jwks, {
+        const resolveKey =
+          typeof jwks === "function"
+            ? async (...args) => {
+                step = "signingkeys"
+                const key = await jwks(...args)
+                step = "identity"
+                return key
+              }
+            : jwks
+        const { payload } = await jwtVerify(tokens.id_token, resolveKey, {
           issuer,
           audience: client,
           algorithms: ["RS256"],
@@ -303,7 +318,9 @@ export function connection(db, request = fetch, jwks = keys) {
         })
         res.setHeader("Set-Cookie", [...cookies, stamp("discovery", id, ttl)])
         return back("connected")
-      } catch {
+      } catch (error) {
+        if (step === "identity" && error?.code === "ERR_JWT_EXPIRED")
+          return back("identityexpired")
         return back(step)
       } finally {
         pending.delete(state)
