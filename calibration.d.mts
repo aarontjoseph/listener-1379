@@ -1,3 +1,26 @@
+export const gridIds: number[]
+export type GridCheck = {
+  version: string
+  method: string
+  sourceSha256: string
+  window: number
+  inputHashes: string[]
+  channel: number
+  frequencyMHz: number
+  comparisons: {
+    offset: number
+    firstChannel: number
+    score: number
+    persistent: number
+    qualifies: boolean
+    neighbors: number[]
+  }[]
+}
+export function gridCheck(
+  id: number,
+  previous: ArrayBuffer,
+  current: ArrayBuffer,
+): Promise<GridCheck>
 export type Timing = {
   version: string
   method: string
@@ -7,9 +30,7 @@ export type Timing = {
   channels: number[]
   trials: { channel: number; percent: number; trace: string }[]
 }
-export function summarizeTiming(
-  reports: Timing[],
-): {
+export function summarizeTiming(reports: Timing[]): {
   percent: number
   positions: number
   always: number

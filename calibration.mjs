@@ -1,4 +1,13 @@
-import { width, rows, count, method, crossings, sha } from "./science.mjs"
+import {
+  width,
+  rows,
+  count,
+  method,
+  crossings,
+  sha,
+  channelProfile,
+  mhz,
+} from "./science.mjs"
 import { verifyBytes } from "./replay.mjs"
 import { intervals, intervalMethod, minimum, span } from "./interval.mjs"
 
@@ -6,6 +15,50 @@ export const version = "injection-1"
 export const levels = [10, 25, 50, 100]
 export const durations = [rows, Math.floor(rows / 2)]
 export const timingVersion = "onset-1"
+
+// Grid positions begin at zero-based windows 2, 6, ... 254.
+export const gridIds = Array.from({ length: count / 4 }, (_, i) => 2 + 4 * i)
+export async function gridCheck(id, previous, current) {
+  if (!gridIds.includes(id)) throw Error("Expected a grid window.")
+  const hashes = await Promise.all([
+    verifyBytes(id - 1, previous),
+    verifyBytes(id, current),
+  ])
+  const before = new Float32Array(previous)
+  const original = new Float32Array(current)
+  const band = new Float32Array(rows * width)
+  const channel = id * width
+  const comparisons = [0, 64, 128, 192].map((offset) => {
+    // Shift within each integration separately. Wrapping across time
+    // would change the baseline and the sample being measured.
+    for (let t = 0; t < rows; t++) {
+      const start = t * width
+      const end = start + width
+      band.set(before.subarray(end - offset, end), start)
+      band.set(original.subarray(start, end - offset), start + offset)
+    }
+    const profile = channelProfile(band)
+    const neighbors = []
+    for (let i = 1; i < 64; i++)
+      if (profile[offset + i].qualifies) neighbors.push(channel + i)
+    return {
+      offset,
+      firstChannel: channel - offset,
+      ...profile[offset],
+      neighbors,
+    }
+  })
+  return {
+    version: "grid-shift-1",
+    method,
+    sourceSha256: sha,
+    window: id + 1,
+    inputHashes: hashes,
+    channel,
+    frequencyMHz: mhz(channel),
+    comparisons,
+  }
+}
 
 function positions(id) {
   return Array.from(

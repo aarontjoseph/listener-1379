@@ -11,7 +11,7 @@ function add(file, name = file) {
 for (const file of `
 listener.mjs server.mjs local-schema.mjs backup.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs
 worker.mjs compute.mjs replay.mjs crosscheck.mjs verify-evidence.mjs registry.mjs verify-registry.mjs radio-audit.mjs radio-cluster.mjs radio-fingerprints.json benchmark-fleet.mjs
-timing-cluster.mjs cluster-hashes.json methods.ts data.mjs calibration.mjs interval.mjs
+timing-cluster.mjs cluster-hashes.json methods.ts data.mjs calibration.mjs calibrate-radio.mjs interval.mjs
 detector-check.mjs detector-trial.mjs channel-check.mjs CONTRIBUTING.md
 window-hashes.json cadences.json radio-stars.json cases.mjs radio-diagnostics.json audit-cadence.mjs interference.mjs LICENSE README.md METHODS.md
 dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html

@@ -6,6 +6,11 @@ export const source: string,
   count: number
 export function mhz(channel: number): number
 export function band(id: number): string
+export function channelProfile(samples: Float32Array): {
+  score: number
+  persistent: number
+  qualifies: boolean
+}[]
 export function analyze(
   samples: Float32Array,
   id: number,

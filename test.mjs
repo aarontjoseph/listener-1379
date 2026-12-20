@@ -556,7 +556,13 @@ test("CPU probes transfer inputs, reject corrupt observations and respect cancel
   await assert.rejects(pending, { name: "AbortError" })
 })
 import { analyze, rows, width, count } from "./science.mjs"
-import { calibrate, simulate, summarize } from "./calibration.mjs"
+import {
+  calibrate,
+  simulate,
+  summarize,
+  gridCheck,
+  gridIds,
+} from "./calibration.mjs"
 import { crossings } from "./science.mjs"
 import { intervals } from "./interval.mjs"
 import { timing, plantedBright } from "./calibration.mjs"
@@ -2262,6 +2268,52 @@ import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
 import { stability, peakTiming } from "./science.mjs"
 import { createHash } from "node:crypto"
+test("HIP grid persists across shifted boundaries with the same neighboring channels", async () => {
+  assert.equal(gridIds.length, 64)
+  await assert.rejects(
+    gridCheck(0, slice(0).buffer, slice(1).buffer),
+    /grid window/,
+  )
+  await assert.rejects(
+    gridCheck(2, slice(2).buffer, slice(1).buffer),
+    /checksum/,
+  )
+  const corrupted = slice(2)
+  corrupted[7] = 0
+  await assert.rejects(
+    gridCheck(2, slice(1).buffer, corrupted.buffer),
+    /checksum/,
+  )
+  for (const id of gridIds) {
+    const left = slice(id - 1),
+      right = slice(id)
+    const result = await gridCheck(id, left.buffer, right.buffer)
+    assert.equal(result.channel, id * width)
+    assert.deepEqual(
+      result.comparisons.map((c) => c.offset),
+      [0, 64, 128, 192],
+    )
+    for (const c of result.comparisons) {
+      assert.equal(c.qualifies, id !== 74)
+      assert.deepEqual(c.neighbors, [])
+      if (![2, 74, 110, 254].includes(id)) continue
+      // Reassemble by global channel index, independently of the worker.
+      const samples = Float32Array.from({ length: rows * width }, (_, i) => {
+        const channel = id * width - c.offset + (i % width)
+        const source = channel < id * width ? left : right
+        return source[Math.floor(i / width) * width + (channel % width)]
+      })
+      const original = crossings(samples, 0)
+      assert.deepEqual(original.result, byColumn(samples, 0))
+      assert.equal(original.channels.includes(c.offset), c.qualifies)
+      if (c.qualifies) {
+        const line = original.details.find((d) => d.channel === c.offset)
+        assert.equal(line.score, c.score)
+        assert.equal(line.persistent, c.persistent)
+      }
+    }
+  }
+})
 test("peak timing preserves row counts across blocks, ties and gaps", () => {
   const flat = new Float32Array(width * rows).fill(1)
   assert.equal(peakTiming(flat, 0).startRow, null)

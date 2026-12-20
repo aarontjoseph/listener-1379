@@ -18,6 +18,14 @@ In this recording all 63 flagged windows have a peak above threshold for all 273
 
 This grid was identified after inspecting this archive. Repeated spacing warrants checking the instrument and processing pipeline. These measurements cannot identify the source, and they do not alter detector thresholds, public results or scores. Run the full HIP archive test in `test.mjs` to reproduce the counts.
 
+### Changing the comparison band
+
+The 64 grid channels coincide with the first channel of windows 3, 7, …, 255. The `grid-shift-1` check tests whether changing the channels used for normalization changes the result. For each grid channel g, verify both adjacent source windows. For each integration, extract channels g − k through g − k + 255 inclusive, using offsets k of 0, 64, 128 and 192. Rerun the persistent-1 screen in each band and inspect g even if another channel has a higher score. The 63 neighbors g + 1 through g + 63 are present in every placement. Higher channel numbers correspond to lower frequencies.
+
+In the bundled recording, the same 63 of 64 grid channels pass in every placement. None of the 4,032 neighboring positions pass. Channel 18944 in displayed window 75 stays below the score threshold of 8 in all four placements, despite 273 bright rows. Channel 28160 in window 111 passes even though the original peak was at 28340. This explains the difference between 63 qualifying grid channels and 62 grid peaks.
+
+These comparisons reuse the same samples. The grid was selected after inspection, and the neighboring channels are neither independent trials nor off-source controls. The pattern survives these boundary changes, but the test cannot identify its cause. Run `node calibrate-radio.mjs --grid` for the complete JSON report with input hashes. Each pair lists the preceding window hash first.
+
 ## Radio follow-up · drift residuals
 
 Run `node build-diagnostics.mjs` to verify the compact summaries used by the star log and model prompts. The build checks each of the 144 window hashes, recomputes both detector implementations and pairs the retained lines by frequency, drift and signal-to-noise ratio before checking the output file. The control counts apply to the other 15 sequences. The original three controls in the source sequence have already been applied. To regenerate the file after a reviewed method change, use `node build-diagnostics.mjs --write`.

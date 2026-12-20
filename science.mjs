@@ -33,7 +33,15 @@ export function crossings(samples, id) {
   })
   return { channels, result, details }
 }
-function screen(samples, id, onHit) {
+// Retain subthreshold values for comparison across shifted bands.
+export function channelProfile(samples) {
+  const measurements = []
+  screen(samples, 0, undefined, (c, score, persistent, qualifies) => {
+    measurements[c] = { score: +score.toFixed(2), persistent, qualifies }
+  })
+  return measurements
+}
+function screen(samples, id, onHit, onChannel) {
   if (samples.length !== width * rows) throw Error("Incomplete observation")
   const powers = new Float64Array(width),
     above = new Uint16Array(width)
@@ -54,6 +62,7 @@ function screen(samples, id, onHit) {
     hits = 0
   for (let c = 0; c < width; c++) {
     const qualifies = above[c] >= rows * 0.6 && scores[c] >= 8
+    onChannel?.(c, scores[c], above[c], qualifies)
     if (qualifies) {
       hits++
       onHit?.(id * width + c, scores[c], above[c])

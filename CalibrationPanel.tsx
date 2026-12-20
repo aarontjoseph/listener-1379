@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react"
-import { band, count, rows } from "./science.mjs"
+import { band, count, rows, width } from "./science.mjs"
 import {
   summarize,
   summarizeTiming,
   type Calibration,
+  type GridCheck,
+  gridIds,
   type Timing,
 } from "./calibration.mjs"
 
-function download(report: Calibration) {
+function download(report: Calibration | GridCheck) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
     new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
   )
-  link.download = "injection-1-window-" + report.window + ".json"
+  link.download = report.version + "-window-" + report.window + ".json"
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
@@ -43,21 +45,49 @@ export function CalibrationPanel() {
       <button disabled={id === 73} onClick={() => select(73)}>
         Compare detectors · window 74
       </button>
+      <GridExperiment />
       <Experiment key={id} id={id} />
     </>
   )
 }
-function Experiment({ id }: { id: number }) {
-  const [busy, start] = useState(false)
-  const [report, finish] = useState<Calibration | null>(null)
+function GridExperiment() {
+  const [id, select] = useState(gridIds[0])
+  return (
+    <details className="evidenceCheck">
+      <summary>Check repeating channel spacing</summary>
+      <p>
+        In this HIP 35136 recording, 62 of 63 flagged windows peak at channels
+        spaced 1,024 apart. These channels sit on window boundaries. Does the
+        same channel still pass when the boundary moves?
+      </p>
+      <label>
+        Grid window
+        <select value={id} onChange={(e) => select(Number(e.target.value))}>
+          {gridIds.map((i) => (
+            <option key={i} value={i}>
+              {i + 1} · channel {i * width}
+            </option>
+          ))}
+        </select>
+      </label>
+      <GridRun key={id} id={id} />
+    </details>
+  )
+}
+function useExperiment<T extends GridCheck | Calibration>(
+  id: number,
+  grid: boolean,
+) {
+  const [running, run] = useState(false)
+  const [report, finish] = useState<T | null>(null)
   const [error, fail] = useState(false)
   useEffect(() => {
-    if (!busy) return
+    if (!running) return
     let worker: Worker | undefined
-    function receive(result: Calibration | null) {
+    function receive(result: T | null) {
       finish(result)
       fail(!result)
-      start(false)
+      run(false)
     }
     try {
       worker = new Worker(new URL("./calibration.worker.ts", import.meta.url), {
@@ -65,12 +95,85 @@ function Experiment({ id }: { id: number }) {
       })
       worker.onmessage = (e) => receive(e.data)
       worker.onerror = () => receive(null)
-      worker.postMessage(id)
+      worker.postMessage(grid ? { grid: id } : id)
     } catch {
       receive(null)
     }
     return () => worker?.terminate()
-  }, [busy, id])
+  }, [running, id, grid])
+  return {
+    running,
+    report,
+    error,
+    toggle: () => {
+      fail(false)
+      run(!running)
+    },
+  }
+}
+function GridRun({ id }: { id: number }) {
+  const { running, report, error, toggle } = useExperiment<GridCheck>(id, true)
+  return (
+    <>
+      <p>
+        Read windows {id} and {id + 1} to place the same frequency at four
+        offsets. No injections or public submissions.
+      </p>
+      {!report && (
+        <button onClick={toggle}>
+          {running ? "Stop grid check" : "Test window boundaries"}
+        </button>
+      )}
+      {error && <p role="alert">Could not verify both windows. Try again.</p>}
+      {report && (
+        <>
+          <p role="status">
+            Channel {report.channel} · {report.frequencyMHz.toFixed(6)} MHz ·
+            passed {report.comparisons.filter((c) => c.qualifies).length} of 4
+            placements
+          </p>
+          <table className="matchTable" aria-label="Grid placements">
+            <thead>
+              <tr>
+                <th>Offset</th>
+                <th>Score</th>
+                <th>Rows</th>
+                <th>Nearby</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.comparisons.map((c) => (
+                <tr key={c.offset}>
+                  <th>{c.offset}</th>
+                  <td>{c.score.toFixed(2)}</td>
+                  <td>{c.persistent}</td>
+                  <td>{c.neighbors.length}/63</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            Passing requires a score of at least 8 and 164 bright rows. Nearby
+            counts passing channels among the next 63 higher channel numbers,
+            shared across all four placements.
+          </p>
+          <p>
+            These placements reuse one observation. A persistent pattern can
+            come from the instrument or interference.
+          </p>
+          <button onClick={() => download(report)}>Download grid check</button>
+        </>
+      )}
+    </>
+  )
+}
+function Experiment({ id }: { id: number }) {
+  const {
+    running: busy,
+    report,
+    error,
+    toggle,
+  } = useExperiment<Calibration>(id, false)
   return (
     <>
       <p>
@@ -80,12 +183,7 @@ function Experiment({ id }: { id: number }) {
         for 73 bright samples in any 91 consecutive samples.
       </p>
       {!report && (
-        <button
-          onClick={() => {
-            fail(false)
-            start(!busy)
-          }}
-        >
+        <button onClick={toggle}>
           {busy ? "Cancel test" : "Test detector"}
         </button>
       )}

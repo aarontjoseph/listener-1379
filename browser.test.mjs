@@ -2550,6 +2550,36 @@ test(
         await p.goto(origin)
         await p.getByText(/Open research lab/).click()
         await p.getByText("Calibration", { exact: true }).click()
+        await p.getByText("Check repeating channel spacing").click()
+        const grid = p.getByLabel("Grid window")
+        const testGrid = p.getByText("Test window boundaries")
+        await testGrid.click()
+        await p.getByText(/Channel 512 .*passed 4 of 4 placements/).waitFor()
+        const save = p.waitForEvent("download")
+        await p.getByText("Download grid check").click()
+        const report = JSON.parse(
+          readFileSync(await (await save).path(), "utf8"),
+        )
+        assert.equal(report.version, "grid-shift-1")
+        assert.deepEqual(
+          report.comparisons.map((r) => r.score),
+          [230.27, 290.32, 430.06, 429.83],
+        )
+        assert.equal(report.inputHashes.length, 2)
+        await grid.selectOption("74")
+        assert.equal(await p.getByText("Download grid check").count(), 0)
+        await testGrid.click()
+        await p.getByText(/Channel 18944 .*passed 0 of 4 placements/).waitFor()
+        await grid.selectOption("110")
+        await p.route(
+          "**/api/data/109",
+          (r) => r.fulfill({ body: "bad data" }),
+          { times: 1 },
+        )
+        await testGrid.click()
+        await p.getByText(/Could not verify both windows/).waitFor()
+        assert.equal(await p.getByText("Download grid check").count(), 0)
+        await p.getByText("Check repeating channel spacing").click()
         await p.getByText("Test detector").click()
         await p.getByText(/32 synthetic trials/).waitFor()
         await p.getByText("Does the start time matter?").click()

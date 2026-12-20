@@ -120,6 +120,8 @@ Use Network → Account to create or join a public group with a shared code. Gro
 
 Open Research lab → Calibration to plant synthetic carriers in local copies of real observations. Compare the standard detector with an experimental 91-sample screen, inspect a channel’s time history or download the trials as JSON. Run `node calibrate-radio.mjs` for the [full recovery benchmark](METHODS.md#calibration--injection-1). No account, AI, points or network submissions are involved.
 
+Under **Check repeating channel spacing**, select a grid window and choose **Test window boundaries**. Listener checks two archived windows and measures the same channel in four comparison bands without injecting power. Try windows 3 and 75 to compare passing and failing scores. Download one result in the browser or run `node calibrate-radio.mjs --grid` for [all 64 positions](METHODS.md#changing-the-comparison-band). The CLI uses the verified HIP recording and downloads it if missing.
+
 ## Compare a proposed radio detector
 
 [Generate the five benchmark inputs](CONTRIBUTING.md#compare-radio-detectors) with Node 24 and compare your predictions against two reference detectors. Use **Research lab → Open research** to inspect a prediction file in your browser. The comparison separates synthetic injections and interference from a real observation of unknown origin. It uses no model tokens or pilot account.
