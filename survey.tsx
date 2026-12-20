@@ -4,6 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
+import { archiveMatch } from "./radio-review"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -65,13 +66,16 @@ const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
   all: "All eligible results",
   flags: "Radio flags only",
+  unmatched: "Flags without close matches",
   published: "Published matches",
   matches: "All planet matches",
 }
 type ReviewFilter = keyof typeof reviewFilters
 function reviewOptions(mode: AutoMode): ReviewFilter[] {
-  if (mode === "Radio" || mode === "Priority") return ["all", "flags"]
-  if (usesRadio(mode) || mode === "TESS") return ["all"]
+  if (mode === "Radio" || mode === "Priority")
+    return ["all", "flags", "unmatched"]
+  if (usesRadio(mode)) return ["all", "unmatched"]
+  if (mode === "TESS") return ["all"]
   return ["all", "published", "matches"]
 }
 const usesRadio = (mode: AutoMode) =>
@@ -829,6 +833,7 @@ export function useSurvey(
     tokenStop?: string
     filter: ReviewFilter
     skipped: number
+    excluded: Record<"quiet" | "matched" | "unknown", number>
     limit: number
     completed: number
     tokens: number
@@ -1452,7 +1457,17 @@ export function useSurvey(
       // Filter the measurement before it can enter the provider queue.
       // A skipped result still counts toward numerical survey coverage.
       const runStats = automatic && autoReviews.current
-      if (runStats && runStats.filter !== "all") {
+      if (runStats && runStats.filter === "unmatched") {
+        const match =
+          radioMeasurement && report.windowId !== undefined
+            ? archiveMatch(report.windowId, radioMeasurement.result)
+            : "unknown"
+        if (match !== "unmatched") {
+          runStats.excluded[match]++
+          runStats.skipped++
+          return
+        }
+      } else if (runStats && runStats.filter !== "all") {
         const eligible =
           runStats.filter === "flags"
             ? !!radioMeasurement && radioMeasurement.result.hits > 0
@@ -1911,6 +1926,7 @@ export function useSurvey(
         ? {
             filter,
             skipped: 0,
+            excluded: { quiet: 0, matched: 0, unknown: 0 },
             limit: reviewLimit,
             tokenLimit: runTokenLimit,
             completed: 0,
@@ -2378,6 +2394,13 @@ export function Survey({
           " · " +
           stats.skipped +
           " outside filter"}
+      {stats.filter === "unmatched" && stats.skipped > 0 && (
+        <>
+          {" "}
+          ({stats.excluded.quiet} unflagged, {stats.excluded.matched} matched,{" "}
+          {stats.excluded.unknown} without comparison)
+        </>
+      )}
       {stats.unmetered && " · Last review unmetered, reserve retained"}
       {stats.tokenLimit > 0 && (
         <>
@@ -2930,12 +2953,14 @@ export function Survey({
               )}
               {selectedFilter !== "all" && (
                 <p>
-                  {selectedFilter === "flags"
-                    ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
-                    : "Only systems matching the size and starlight screen go to the model. " +
-                      (selectedFilter === "published"
-                        ? "Requires a published radius."
-                        : "Includes estimated radii.")}{" "}
+                  {selectedFilter === "unmatched"
+                    ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
+                    : selectedFilter === "flags"
+                      ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
+                      : "Only systems matching the size and starlight screen go to the model. " +
+                        (selectedFilter === "published"
+                          ? "Requires a published radius."
+                          : "Includes estimated radii.")}{" "}
                   Other results stay out of the AI queue and use no tokens.
                 </p>
               )}

@@ -1017,6 +1017,7 @@ test(
         let claims = 0
         const runs = []
         const player = "FilterPilot"
+        const windows = [0, 1, 2, 66, 110, 3, 4, 6]
         await p.route(origin + "/api/state", (r) =>
           r.fulfill({
             json: { player, runs, active: [], reviews: [], leaderboard: [] },
@@ -1025,7 +1026,7 @@ test(
         await p.route(origin + "/api/claim", (r) =>
           r.fulfill({
             json: {
-              id: claims++,
+              id: windows[claims++],
               player,
               probe: r.request().postDataJSON().probe,
               expires: Date.now() + 60000,
@@ -1099,6 +1100,27 @@ test(
           ),
           148,
         )
+        assert.equal(await consent.isChecked(), false)
+        await consent.check()
+        await limit.selectOption("5")
+        await filter.selectOption("unmatched")
+        await p.getByText(/Skip missing comparisons/).waitFor()
+        await start.click()
+        await p.getByText(/Scan limit reached · 5 scanned/).waitFor()
+        await p
+          .getByText(
+            /Flags without close matches · 4 outside filter.*2 unflagged, 1 matched, 1 without comparison/,
+          )
+          .waitFor()
+        assert.equal(runs.length, 8)
+        assert.equal(reviews.length, before + 5)
+        assert.match(reviews.at(-1).input, /persistent-1\/6"/)
+        assert.match(reviews.at(-1).input, /HIP 28267 passed 0\/4/)
+        const ledger = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        )
+        assert.equal(ledger.used, 185)
+        assert.equal(ledger.held, 0)
         assert.equal(await consent.isChecked(), false)
         await p.close()
       },

@@ -2352,6 +2352,34 @@ test("three pointing comparison aligns the same 64 frequencies and reproduces th
     assert.equal(g.bright[0], ratios.filter((v) => v >= 1.25).length)
   }
 })
+test("radio review routing distinguishes missing comparisons from measured nonmatches", async () => {
+  const { archiveMatch } = await import("./radio-review.ts")
+  const totals = { quiet: 0, matched: 0, unmatched: 0, unknown: 0 }
+  for (let id = 0; id < count; id++) {
+    const result = analyze(slice(id), id)
+    totals[archiveMatch(id, result)]++
+  }
+  assert.deepEqual(totals, {
+    quiet: 193,
+    matched: 4,
+    unmatched: 58,
+    unknown: 1,
+  })
+  assert.equal(archiveMatch(110, analyze(slice(110), 110)), "unknown")
+  assert.equal(archiveMatch(2, { channel: 1536, hits: 1 }), "unknown")
+  const rows = JSON.parse(readFileSync("radio-diagnostics.json", "utf8"))
+  assert.deepEqual(
+    rows
+      .filter(
+        (r) => archiveMatch(r.id, { hits: r.hits.length }) === "unmatched",
+      )
+      .map((r) => r.id),
+    [262, 288, 297, 370, 387],
+  )
+  assert.equal(archiveMatch(262, { hits: 1 }), "unknown")
+  assert.equal(archiveMatch(276, { hits: 1 }), "matched")
+  assert.equal(archiveMatch(256, { hits: 0 }), "quiet")
+})
 test("peak timing preserves row counts across blocks, ties and gaps", () => {
   const flat = new Float32Array(width * rows).fill(1)
   assert.equal(peakTiming(flat, 0).startRow, null)

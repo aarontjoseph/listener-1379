@@ -1,24 +1,5 @@
-import diagnostics from "./radio-diagnostics.json"
-import comparison from "./grid-comparison.json"
-
-export function gridContext(channel: number) {
-  const i = comparison.recordings[0].grid.findIndex(
-    (g) => g.channel === channel,
-  )
-  if (i < 0) return undefined
-  const [target, control] = comparison.recordings
-    .slice(1)
-    .map((r) => r.grid[i].passed.filter(Boolean).length)
-  return (
-    "At this frequency, HIP 28267 passed " +
-    target +
-    "/4 band placements and its off-target pointing passed " +
-    control +
-    "/4 using the first 232 rows. Different epoch and sampling. These are not controls for HIP 35136. Check interference before interpreting recurrence."
-  )
-}
-
-const byId = new Map(diagnostics.map((row) => [row.id, row]))
+import { byId } from "./radio-review"
+export { gridContext } from "./radio-review"
 export function radioContext(id?: number) {
   const row = id === undefined ? undefined : byId.get(id)
   if (!row) return undefined

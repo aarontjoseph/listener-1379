@@ -1,0 +1,58 @@
+import diagnostics from "./radio-diagnostics.json" with { type: "json" }
+import comparison from "./grid-comparison.json" with { type: "json" }
+import { count, width } from "./science.mjs"
+
+export const byId = new Map(diagnostics.map((row) => [row.id, row]))
+
+function gridCounts(channel: number) {
+  const i = comparison.recordings[0].grid.findIndex(
+    (g) => g.channel === channel,
+  )
+  if (i < 0) return
+  const other = comparison.recordings.slice(1).map((r) => r.grid[i])
+  if (
+    other.length !== 2 ||
+    other.some(
+      (g) =>
+        g?.channel !== channel ||
+        g.passed.length !== comparison.offsets.length ||
+        !g.passed.every((v) => typeof v === "boolean"),
+    )
+  )
+    return
+  return other.map((g) => g.passed.filter(Boolean).length)
+}
+
+export function gridContext(channel: number) {
+  const counts = gridCounts(channel)
+  if (!counts) return
+  const [target, control] = counts
+  return (
+    "At this frequency, HIP 28267 passed " +
+    target +
+    "/4 band placements and its off-target pointing passed " +
+    control +
+    "/4 using the first 232 rows. Different epoch and sampling. These are not controls for HIP 35136. Check interference before interpreting recurrence."
+  )
+}
+
+// This choice only routes private AI reviews. It never changes the detector,
+// a pilot's score, a verification claim or the decision to flag a window.
+export function archiveMatch(
+  id: number,
+  result: { hits: number; channel?: number },
+) {
+  if (!result.hits) return "quiet"
+  if (id < count) {
+    const peak = result.channel
+    if (peak === undefined || Math.floor(peak / width) !== id) return "unknown"
+    const counts = gridCounts(peak)
+    if (!counts) return "unknown"
+    return counts.some((n) => n > 0) ? "matched" : "unmatched"
+  }
+  const row = byId.get(id)
+  if (!row || row.hits.length !== result.hits) return "unknown"
+  return row.hits.some((h) => h.controlMatchesWithin10Hz === 0)
+    ? "unmatched"
+    : "matched"
+}
