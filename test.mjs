@@ -1541,9 +1541,23 @@ test("leased window, validation, verification, session recovery and concurrency"
       slots: 3,
       limit: 3,
       team: "Cluster",
+      registryDir: replayDir,
       log: (r) => batch.push(r),
     }),
     3,
+  )
+  const summary = batch.pop()
+  assert.equal(summary.validatedWindows, 3)
+  assert.match(summary.registryFile, /^listener-run-[a-f0-9]{16}\.json$/)
+  const firstFile = readFileSync(join(replayDir, summary.registryFile), "utf8")
+  const { prepareRegistry } = await import("./registry.mjs")
+  assert.deepEqual(
+    prepareRegistry(JSON.parse(firstFile)).map((row) => row.id + 1),
+    batch.map((r) => r.window).sort((a, b) => a - b),
+  )
+  assert.doesNotMatch(
+    firstFile,
+    /CLUSTER|Listener CPU|"player"|"team"|"probe"|"cookie"/,
   )
   assert.equal(new Set(batch.map((r) => r.player)).size, 1)
   assert.equal(new Set(batch.map((r) => r.window)).size, 3)
@@ -1559,10 +1573,20 @@ test("leased window, validation, verification, session recovery and concurrency"
       host: "51 Peg",
       limit: 2,
       slots: 2,
+      registryDir: replayDir,
       log: (e) => priority.push(e),
     }),
     2,
   )
+  const secondFile = priority.pop().registryFile
+  assert.notEqual(secondFile, summary.registryFile)
+  assert.equal(
+    readFileSync(join(replayDir, summary.registryFile), "utf8"),
+    firstFile,
+  )
+  const snapshot = JSON.parse(readFileSync(join(replayDir, secondFile), "utf8"))
+  assert.equal(prepareRegistry(snapshot).length, 2)
+  assert.ok(snapshot.results.find((r) => r.id === 262).repeatChecks >= 1)
   assert.deepEqual(priority.map((e) => e.points).sort(), [10, 25])
   assert.ok(priority.every((e) => e.host === "51 Peg"))
   const exact = {
@@ -1894,6 +1918,10 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
     work({ ...config, replayDir: join(dir, "missing") }),
     /FLAG_REPLAY_DIR/,
   )
+  await assert.rejects(
+    work({ ...config, registryDir: join(dir, "missing") }),
+    /REGISTRY_DIR/,
+  )
   assert.equal(await work(config), 2)
   assert.equal(claims, 2)
   assert.equal(logs[0].stoppedOnFlag, true)
@@ -1907,6 +1935,48 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
   assert.equal(stops, 0)
   assert.equal(readdirSync(dir).length, 2)
   assert.equal(readFileSync(join(dir, logs[0].replayFile), "utf8"), packet)
+})
+test("CPU registries reject missing or misattributed receipts after credit without resubmitting", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-run-history-"))
+  t.after(() => rmdirSync(dir))
+  const player = "PrivatePilot"
+  let receipt,
+    submissions = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.split("/")[2]
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "a".repeat(48) } },
+      )
+    if (action === "claim")
+      return Response.json({
+        id: 2,
+        player,
+        probe: JSON.parse(options.body).probe,
+        expires: Date.now() + 120000,
+      })
+    if (action === "data") return new Response(slice(2).buffer)
+    if (action === "submit") {
+      submissions++
+      receipt = { ...JSON.parse(options.body), player, points: 10 }
+      return Response.json(receipt)
+    }
+    if (action === "state")
+      return Response.json({
+        player,
+        runs: submissions === 1 ? [] : [{ ...receipt, probe: "different" }],
+      })
+    throw Error("Unexpected action")
+  })
+  for (const expected of [1, 2]) {
+    await assert.rejects(
+      work({ registryDir: dir, log: () => {} }),
+      /1 validated.*REGISTRY_DIR/,
+    )
+    assert.equal(submissions, expected)
+    assert.deepEqual(readdirSync(dir), [])
+  }
 })
 test("selective CPU stops preserve matched and unknown flags and stop only on a validated unmatched first pass", async (t) => {
   const player = "Selective"

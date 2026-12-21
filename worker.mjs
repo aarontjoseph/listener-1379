@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch } from "./radio-review.ts"
+import { registry } from "./registry.mjs"
 
 class Rejection extends Error {
   constructor(action, status) {
@@ -38,6 +39,7 @@ export async function work({
   verifyWindow,
   stopOnFlag = false,
   replayDir,
+  registryDir,
   sessionFile,
   signal,
   log = console.log,
@@ -101,13 +103,17 @@ export async function work({
     throw Error(
       "Use STOP_ON_FLAG=1 or unmatched with first passes or priority, or 0 to disable.",
     )
-  if (replayDir !== undefined) {
+  for (const [setting, directory] of [
+    ["FLAG_REPLAY_DIR", replayDir],
+    ["REGISTRY_DIR", registryDir],
+  ]) {
+    if (directory === undefined) continue
     try {
-      if (typeof replayDir !== "string" || !statSync(replayDir).isDirectory())
+      if (typeof directory !== "string" || !statSync(directory).isDirectory())
         throw Error()
-      accessSync(replayDir, constants.W_OK)
+      accessSync(directory, constants.W_OK)
     } catch {
-      throw Error("Set FLAG_REPLAY_DIR to an existing writable folder.")
+      throw Error("Set " + setting + " to an existing writable folder.")
     }
   }
   if (continuous && !sessionFile)
@@ -240,6 +246,7 @@ export async function work({
   }
   if (team) await request("team", { team })
   let completed = 0
+  const accepted = new Map()
   async function windowTask() {
     signal?.throwIfAborted()
     const probe = "Listener CPU " + randomBytes(6).toString("hex")
@@ -351,6 +358,7 @@ export async function work({
       const points = checkedPoints(receipt, result)
       committed = true
       completed++
+      if (registryDir) accepted.set(id, { probe, result, points })
       const comparison =
         stopOnFlag === "unmatched" ? archiveMatch(id, result) : undefined
       const trigger =
@@ -436,6 +444,42 @@ export async function work({
       signal,
     })
   }
+  if (registryDir && completed) {
+    // Include all repeats for these windows so the normal registry verifier
+    // can check them. Require the exact credited probe for every local result.
+    const registryFile =
+      "listener-run-" + randomBytes(8).toString("hex") + ".json"
+    try {
+      const state = await request("state")
+      if (state.player !== pilot.player || accepted.size !== completed)
+        throw Error()
+      const history = state.runs.filter((row) => accepted.has(row.id))
+      for (const [id, local] of accepted) {
+        const row = history.find(
+          (item) =>
+            item.id === id &&
+            item.player === pilot.player &&
+            item.probe === local.probe,
+        )
+        if (checkedPoints(row, local.result) !== local.points) throw Error()
+      }
+      const packet = registry(history)
+      writeFileSync(
+        join(registryDir, registryFile),
+        JSON.stringify(packet, null, 2),
+        {
+          flag: "wx",
+          mode: 0o600,
+        },
+      )
+    } catch {
+      throw Error(
+        completed +
+          " validated. Could not confirm the full history or save the run registry. Check Network and REGISTRY_DIR.",
+      )
+    }
+    log({ registryFile, validatedWindows: completed })
+  }
   return completed
 }
 
@@ -463,6 +507,7 @@ if (
             ? false
             : process.env.STOP_ON_FLAG,
       replayDir: process.env.FLAG_REPLAY_DIR,
+      registryDir: process.env.REGISTRY_DIR,
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       campaign: process.env.CAMPAIGN,
