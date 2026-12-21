@@ -14,7 +14,7 @@ import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, type Star } from "./map"
 import planets from "./planets.json"
-import { flightDuration, launch, paths } from "./routes"
+import { flightDuration, rapidFlightDuration, launch, paths } from "./routes"
 import { api, chatSetup, useResearch } from "./expedition"
 
 import "./survey.css"
@@ -873,6 +873,7 @@ export function useSurvey(
   const [stopOnFlag, setStopOnFlag] = useState(false)
   const [requireUnmatched, setRequireUnmatched] = useState(false)
   const [stopOnPublished, setStopOnPublished] = useState(false)
+  const [rapid, setRapid] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
   const radioReceipts = useRef(new Set<number>())
@@ -1410,8 +1411,15 @@ export function useSurvey(
       factory
     const vessel = hulls[ship.id] + " / " + ship.name
     const started = performance.now()
+    // Only shorten the visual delay for local catalog work. Archive reads,
+    // network leases and measured transits retain their ordinary pacing.
+    const duration =
+      automatic && rapid && !radio(s) && !hasLightCurve(s.hostname)
+        ? rapidFlightDuration
+        : flightDuration
     const land = launch(s.hostname, {
       started,
+      duration,
       paint: ship.paint,
       engine: ship.light,
     })
@@ -1575,7 +1583,7 @@ export function useSurvey(
             (p.flux ? p.flux + "× Earth flux" : "flux unavailable"),
         }
       }
-      const remaining = flightDuration - (performance.now() - started)
+      const remaining = duration - (performance.now() - started)
       if (remaining > 0)
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)
@@ -2049,6 +2057,8 @@ export function useSurvey(
     requireUnmatched,
     setRequireUnmatched,
     stopOnPublished,
+    rapid,
+    setRapid,
     setStopOnPublished,
     runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
     publishedStop: publishedStop.current,
@@ -3413,15 +3423,35 @@ export function Survey({
             </>
           )}
           {!usesRadio(scanMode) && scanMode !== "TESS" && (
-            <label title="Already assigned probes finish their scans.">
-              <input
-                type="checkbox"
-                checked={a.stopOnPublished}
-                disabled={!!a.queue.length}
-                onChange={(e) => a.setStopOnPublished(e.target.checked)}
-              />
-              Stop on first match with a published radius
-            </label>
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={a.rapid}
+                  disabled={!!a.queue.length}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setRapid(e.target.checked)
+                  }}
+                />
+                Rapid catalog scans
+              </label>
+              {a.rapid && (
+                <p>
+                  Shorter probe flights, same catalog checks. If enabled, AI
+                  reviews may use your allocation sooner.
+                </p>
+              )}
+              <label title="Already assigned probes finish their scans.">
+                <input
+                  type="checkbox"
+                  checked={a.stopOnPublished}
+                  disabled={!!a.queue.length}
+                  onChange={(e) => a.setStopOnPublished(e.target.checked)}
+                />
+                Stop on first match with a published radius
+              </label>
+            </>
           )}
           {(scanMode === "Radio" || scanMode === "Priority") && (
             <label>
@@ -3704,6 +3734,7 @@ export function Survey({
               Auto · {a.auto === "Priority" ? "Verify + radio" : a.auto} ·{" "}
               {a.scanned}
               {a.scanLimit > 0 && " / " + a.scanLimit}
+              {a.rapid && !usesRadio(a.auto) && a.auto !== "TESS" && " · Rapid"}
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
               {usesRadio(a.auto) && a.radioFocus && " · " + name(a.radioFocus)}
             </strong>

@@ -1,6 +1,13 @@
 import type { Coverage } from "./standings"
 export const flightDuration = 1150
-type Flight = { started: number; paint: string; engine: string; lane: number }
+export const rapidFlightDuration = 280
+type Flight = {
+  started: number
+  paint: string
+  engine: string
+  lane: number
+  duration?: number
+}
 export function launch(host: string, ship: Omit<Flight, "lane">) {
   const group = paths.flights.get(host) ?? []
   let lane = 0
@@ -122,7 +129,10 @@ export function drawNetwork(
       {
         const t = Math.max(
           0,
-          Math.min(1, (time - flight.started) / flightDuration),
+          Math.min(
+            1,
+            (time - flight.started) / (flight.duration ?? flightDuration),
+          ),
         )
         if (t < 1) animating = true
         const progress = t * (0.55 + 0.45 * t)

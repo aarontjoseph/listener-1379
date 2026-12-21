@@ -68,6 +68,8 @@ Concurrent scans with Web Locks merge results and keep earlier radio windows. If
 
 Choose **Matches** in the star cloud to highlight and automatically screen only unvisited systems that pass the size and starlight criteria. Six planets in three systems have matching published radii in this snapshot. **Include estimated radii** adds 18 planets across 13 more systems. These estimates need confirmation. The counts describe the bundled catalog and provide no probability of life.
 
+Enable **Rapid catalog scans** before **Auto scan** to shorten the minimum flight time from 1.15 seconds to 0.28 seconds. Probes still arc from Sol and complete the same catalog checks. Manual launches, radio work and TESS measurements keep their usual timing. Changing speed clears the automatic AI checkbox. Opting in again can use your token allocation sooner.
+
 During automatic planet screening, **Stop on first match with a published radius** stops new launches when a qualifying system finishes. Already assigned probes finish their work. Estimated radii alone never trigger a stop. Use **Inspect a system** to focus the map on a match without launching another probe. The list ranks systems with published matches first and resets on the next run or reload.
 
 Choose **Download this run’s matches** after the probes finish, or **Log → Download planet matches** for your entire history. The JSON includes host names, radius sources, orbital periods, starlight, distances and screening thresholds. It reveals which matching systems you visited. AI reviews, notes and pilot details stay out of this export.

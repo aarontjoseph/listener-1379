@@ -1046,6 +1046,12 @@ test(
         const cap = p.getByLabel("AI review limit")
         assert.equal(await cap.count(), 0)
         await consent.check()
+        const rapid = p.getByLabel("Rapid catalog scans")
+        assert.equal(await rapid.isChecked(), false)
+        await rapid.check()
+        assert.equal(await consent.isChecked(), false)
+        await rapid.uncheck()
+        await consent.check()
         assert.equal(await cap.inputValue(), "0")
         await cap.selectOption("2")
         const count = p.getByLabel("Scan limit", { exact: true })
@@ -1503,6 +1509,44 @@ test(
         await q.getByText(/Saved 0 private reviews/).waitFor()
         assert.equal(reviews.length, before)
         await p.context().close()
+      },
+    )
+    await t.test(
+      "rapid catalog flights keep the requested limit, save each result and leave AI off",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.addInitScript(() => {
+          localStorage.setItem("probes", "1")
+          window.arrivals = []
+          const save = Storage.prototype.setItem
+          Storage.prototype.setItem = function (key, value) {
+            save.call(this, key, value)
+            if (key === "survey1") window.arrivals.push(performance.now())
+          }
+        })
+        await p.goto(origin)
+        const rapid = p.getByLabel("Rapid catalog scans")
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Radio")
+        assert.equal(await rapid.count(), 0)
+        await mode.selectOption("TESS")
+        assert.equal(await rapid.count(), 0)
+        await mode.selectOption("Planets")
+        await rapid.check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("5")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 5 scanned/).waitFor()
+        const { arrivals, log } = await p.evaluate(() => ({
+          arrivals: window.arrivals,
+          log: JSON.parse(localStorage.getItem("survey1")),
+        }))
+        assert.equal(arrivals.length, 5)
+        assert.ok(arrivals[4] - arrivals[0] < 4000, JSON.stringify(arrivals))
+        assert.equal(Object.keys(log).length, 5)
+        assert.ok(Object.values(log).every((row) => row.summary && !row.ai))
+        assert.equal(reviews.length, before)
+        await p.close()
       },
     )
     await t.test(
