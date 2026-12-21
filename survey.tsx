@@ -2156,6 +2156,50 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+function SignInCheck() {
+  const [message, show] = useState("")
+  const [checking, wait] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  async function check() {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    wait(true)
+    show("")
+    try {
+      const result = await chatSetup("chat/check-issuer", {}, controller.signal)
+      if (typeof result?.reachable !== "boolean") throw Error()
+      if (!controller.signal.aborted)
+        show(
+          result.reachable
+            ? "Public sign-in keys reached. This checks connectivity only. Account and model access still require sign-in."
+            : "Public sign-in keys unavailable. Check your computer’s clock and HTTPS access to auth.openai.com, then retry.",
+        )
+    } catch {
+      if (!controller.signal.aborted)
+        show(
+          "The local check did not finish. Confirm Listener is running, wait a minute and try again.",
+        )
+    } finally {
+      request.current = null
+      if (!controller.signal.aborted) wait(false)
+    }
+  }
+  return (
+    <details>
+      <summary>Trouble signing in?</summary>
+      <p>
+        Check whether this computer can load public keys from auth.openai.com.
+        This uses no model tokens and sends no account details to OpenAI.
+      </p>
+      <button type="button" disabled={checking} onClick={check}>
+        {checking ? "Checking sign-in keys…" : "Check sign-in keys"}
+      </button>
+      {message && <p role="status">{message}</p>}
+    </details>
+  )
+}
 export function Survey({
   actions: a,
   selected: s,
@@ -3797,6 +3841,9 @@ export function Survey({
                 </button>
               </>
             ))}
+          {c.provider === "ChatGPT" && loopback && !c.connectionId && (
+            <SignInCheck />
+          )}
           {c.provider === "ChatGPT" && loopback && registered && (
             <details>
               <summary>Saved ChatGPT registration</summary>

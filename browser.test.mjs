@@ -270,6 +270,11 @@ test(
       async () => {
         const p = await page(390, 844)
         const before = reviews.length
+        const checks = []
+        await p.route("**/api/chat/check-issuer", (r) => {
+          checks.push(r.request().postDataJSON())
+          return r.fulfill({ json: { reachable: checks.length === 2 } })
+        })
         await p.route("**/api/chat/status", (r) =>
           r.fulfill({ json: { connected: false } }),
         )
@@ -280,6 +285,22 @@ test(
           await p.goto(origin + "/?discovery=" + code)
           await p.getByText(notice).waitFor()
           assert.equal(new URL(p.url()).search, "")
+          if (code === "signingkeys") {
+            await p.getByText("Trouble signing in?", { exact: true }).click()
+            assert.deepEqual(checks, [])
+            const check = p.getByText("Check sign-in keys", { exact: true })
+            await check.click()
+            await p.getByText(/Public sign-in keys unavailable/).waitFor()
+            await check.click()
+            await p.getByText(/Public sign-in keys reached/).waitFor()
+            assert.deepEqual(checks, [{}, {}])
+            assert.equal(
+              await p.evaluate(() =>
+                localStorage.getItem("allocation:ChatGPT"),
+              ),
+              null,
+            )
+          }
           assert.ok(
             await p
               .getByText("Continue with ChatGPT", { exact: true })

@@ -135,6 +135,8 @@ export const server = createServer(async (req, res) => {
         )
       if (path === "/api/chat/start")
         throttle("signin:" + req.socket.remoteAddress)
+      if (path === "/api/chat/check-issuer")
+        throttle("issuer:" + req.socket.remoteAddress, 6)
     }
     if (path === "/auth/callback") return await chat(req, res, path, null, send)
     if (path.startsWith("/community/")) return await community(req,res,send)

@@ -2484,6 +2484,30 @@ test("full HIP archive reproduces the peak grid and intermittent secondary chann
     [59, 10, 72],
   )
 })
+test("local sign-in diagnostics only refresh public keys and suppress upstream details", async (t) => {
+  const db = new DatabaseSync(":memory:")
+  t.after(() => db.close())
+  let attempts = 0, requests = 0
+  const chat = connection(db, () => requests++, {
+    async reload() {
+      if (++attempts === 1) throw Error("private transport details")
+    },
+    jwks: () => ({ keys: attempts === 2 ? [] : [{ kid: "test-only" }] }),
+  })
+  const host = "127.0.0.1:5190"
+  const local = "http://" + host
+  const check = origin => chat({
+    headers: { host, origin },
+    socket: {localAddress: "127.0.0.1", remoteAddress: "127.0.0.1", localPort: 5190},
+  }, {setHeader(name) { assert.notEqual(name,"Set-Cookie") }}, "/api/chat/check-issuer", {}, (result, status = 200) => ({result,status}))
+  assert.equal((await check("https://example.com")).status,403)
+  assert.equal(attempts,0)
+  for(const reachable of [false,false,true])
+    assert.deepEqual(await check(local), {status:200,result:{reachable}})
+  assert.equal(requests,0)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,0)
+})
+
 test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
   let auth,

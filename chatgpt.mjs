@@ -8,9 +8,9 @@ const digest = (s) => createHash("sha256").update(s).digest("base64url")
 const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
 // Explicit connectivity check only. Use the same public endpoint and
 // transport as sign-in without starting an authorization or loading a session.
-export async function checkIssuer() {
-  await keys.reload()
-  if (!keys.jwks()?.keys.length) throw Error("Missing public sign-in keys.")
+export async function checkIssuer(source = keys) {
+  await source.reload()
+  if (!source.jwks()?.keys.length) throw Error("Missing public sign-in keys.")
 }
 // Return only fixed application codes. OAuth descriptions and provider
 // response bodies can contain account identifiers or authorization material.
@@ -328,6 +328,15 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (req.headers.origin !== origin)
       return send({ error: "Open Listener on its local origin." }, 403)
+    if (path === "/api/chat/check-issuer") {
+      // No OAuth state, registration or model request is needed for this check.
+      try {
+        await checkIssuer(jwks)
+      } catch {
+        return send({ reachable: false })
+      }
+      return send({ reachable: true })
+    }
     if (path === "/api/chat/start") {
       cancelAuthorization()
       const registration = cookie("registration")
