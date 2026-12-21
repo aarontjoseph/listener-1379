@@ -1,4 +1,19 @@
 import type { Comparison } from "./cadence.mjs"
+export const traceBytes: number
+export function tracePacket(
+  id: number,
+  channel: number,
+  trace: ReturnType<typeof import("./science.mjs").channelTrace>,
+): object
+export function verifyTrace(
+  packet: unknown,
+  buffer: ArrayBuffer,
+): Promise<{
+  window: number
+  channel: number
+  verifiedRows: number
+  brightRows: number
+}>
 import type { analyze } from "./science.mjs"
 export function prepareRegistry(input: unknown): {
   id: number

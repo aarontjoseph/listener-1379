@@ -1,6 +1,60 @@
-import { manifest } from "./campaigns.mjs"
-import { count } from "./science.mjs"
-import { same } from "./replay.mjs"
+import { manifest, identity } from "./campaigns.mjs"
+import { count, width, rows, mhz, source } from "./science.mjs"
+import { same, verifyBytes } from "./replay.mjs"
+
+export function tracePacket(id, channel, trace) {
+  if (
+    !Number.isInteger(id) ||
+    id < 0 ||
+    id >= count ||
+    !Number.isInteger(channel) ||
+    Math.floor(channel / width) !== id
+  )
+    throw Error("Invalid trace channel")
+  return {
+    schema: "listener-channel-trace-1",
+    ...identity(id),
+    source,
+    window: id + 1,
+    channel,
+    frequencyMHz: mhz(channel),
+    description:
+      "Zero-based rows. Baseline is the upper median of 256 powers. Bright means power / baseline >= 1.25. No source identification.",
+    trace,
+  }
+}
+
+export const traceBytes = width * rows * 4
+export async function verifyTrace(packet, buffer) {
+  const { channel, window, trace, ...meta } = packet
+  const id = window - 1
+  if (
+    !(buffer instanceof ArrayBuffer) ||
+    buffer.byteLength !== traceBytes ||
+    !Array.isArray(trace) ||
+    trace.length !== rows ||
+    !same({ ...meta, channel, window, trace: [] }, tracePacket(id, channel, []))
+  )
+    throw Error("Invalid trace metadata")
+  await verifyBytes(id, buffer)
+  // Independent of the plot's typed-array calculation. Decode each
+  // little-endian integration explicitly and sort ordinary numbers.
+  const data = new DataView(buffer)
+  let brightRows = 0
+  for (let row = 0; row < rows; row++) {
+    const values = Array.from({ length: width }, (_, i) =>
+      data.getFloat32(4 * (row * width + i), true),
+    )
+    const power = values[channel % width]
+    const baseline = values.sort((a, b) => a - b)[width / 2]
+    const ratio = power / baseline
+    const bright = ratio >= 1.25
+    if (!same(trace[row], { row, power, baseline, ratio, bright }))
+      throw Error("Trace mismatch")
+    if (bright) brightRows++
+  }
+  return { window, channel, verifiedRows: rows, brightRows }
+}
 
 // Check the entire file before permitting even the first observation request.
 export function prepareRegistry({ results, ...header }) {

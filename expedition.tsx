@@ -6,7 +6,7 @@ import {
   submitMeasurement,
 } from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
-import { registry } from "./registry.mjs"
+import { registry, tracePacket } from "./registry.mjs"
 import { archiveMatch } from "./radio-review"
 import { Interference } from "./InterferencePanel"
 import { caseIndex } from "./cases.mjs"
@@ -296,12 +296,10 @@ function ChannelProfile({
   data,
   id,
   channel,
-  frequency,
 }: {
   data: Float32Array
   id: number
   channel: number
-  frequency: number
 }) {
   const trace = useMemo(
     () => channelTrace(data, id, channel),
@@ -312,17 +310,7 @@ function ChannelProfile({
   const top = Math.max(1.5, ...trace.map((r) => r.ratio))
   const y = (ratio: number) => 96 - (92 * ratio) / top
   function download() {
-    const packet = {
-      schema: "listener-channel-trace-1",
-      ...identity(id),
-      source,
-      window: id + 1,
-      channel,
-      frequencyMHz: frequency,
-      description:
-        "Zero-based rows. Baseline is the upper median of 256 powers. Bright means power / baseline >= 1.25. No source identification.",
-      trace,
-    }
+    const packet = tracePacket(id, channel, trace)
     const link = document.createElement("a")
     link.href = URL.createObjectURL(
       new Blob([JSON.stringify(packet, null, 2)], { type: "application/json" }),
@@ -469,12 +457,7 @@ function Waterfall({
         />
         Show channel guide
       </label>
-      <ChannelProfile
-        data={data}
-        id={id}
-        channel={selected.channel}
-        frequency={selected.frequency}
-      />
+      <ChannelProfile data={data} id={id} channel={selected.channel} />
       <div aria-live="polite">
         <p>
           Channel {selected.channel} · {selected.frequency.toFixed(6)} MHz ·

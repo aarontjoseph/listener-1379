@@ -6,7 +6,7 @@ import {
   loadBand,
 } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
-import { prepareRegistry } from "./registry.mjs"
+import { prepareRegistry, traceBytes, verifyTrace } from "./registry.mjs"
 import { replayWorksheet, reviewBatch } from "./cases.mjs"
 import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
@@ -1374,6 +1374,72 @@ function LocalReplay() {
     </>
   )
 }
+function TraceCheck() {
+  const [packet, setPacket] = useState<File>()
+  const [samples, setSamples] = useState<File>()
+  const [busy, setBusy] = useState(false)
+  const [status, report] = useState("")
+  async function run() {
+    if (!packet || !samples || busy) return
+    setBusy(true)
+    report("")
+    try {
+      if (packet.size > packetLimit || samples.size !== traceBytes)
+        throw Error()
+      const result = await verifyTrace(
+        JSON.parse(await packet.text()),
+        await samples.arrayBuffer(),
+      )
+      report(
+        `Window #${result.window} · Channel ${result.channel} · ${result.verifiedRows} rows verified · ${result.brightRows} at or above threshold.`,
+      )
+    } catch {
+      report(
+        "Could not verify the channel trace. Use the original JSON and samples from the same HIP window.",
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <details>
+      <summary>Verify a channel trace</summary>
+      <p>
+        Choose the channel JSON and the matching .f32 samples from HIP 35136
+        evidence. This checks the window checksum and recalculates every row
+        locally. It cannot identify the signal source.
+      </p>
+      <label>
+        Channel trace JSON
+        <input
+          type="file"
+          accept=".json"
+          disabled={busy}
+          onChange={(e) => {
+            report("")
+            setPacket(e.target.files?.[0])
+          }}
+        />
+      </label>
+      <label>
+        HIP samples
+        <input
+          type="file"
+          accept=".f32"
+          disabled={busy}
+          onChange={(e) => {
+            report("")
+            setSamples(e.target.files?.[0])
+          }}
+        />
+      </label>
+      <button disabled={!packet || !samples || busy} onClick={run}>
+        Verify channel rows
+      </button>
+      <p role="status">{status}</p>
+    </details>
+  )
+}
 function RegistryCheck() {
   const [rows, setRows] = useState<ReturnType<typeof prepareRegistry>>([])
   const [busy, setBusy] = useState(false)
@@ -1431,6 +1497,7 @@ function RegistryCheck() {
   return (
     <>
       <h1>Verify a radio registry</h1>
+      <TraceCheck />
       <p>
         Choose a JSON export from Network → History. Your file stays here.
         Starting the check requests each listed observation from Listener and

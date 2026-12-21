@@ -2459,6 +2459,26 @@ test("peak timing preserves row counts across blocks, ties and gaps", () => {
     peak = analyze(data, 2)
   assert.deepEqual(stability(data, peak.channel), [91, 91, 91])
 })
+test("trace replay binds every row to the exact HIP window and channel", async () => {
+  const { tracePacket, verifyTrace } = await import("./registry.mjs")
+  const samples = slice(110)
+  const packet = tracePacket(110, 28327, channelTrace(samples, 110, 28327))
+  assert.equal((await verifyTrace(packet, samples.buffer)).brightRows, 194)
+  await assert.rejects(verifyTrace(packet, slice(111).buffer), /checksum/)
+  await assert.rejects(verifyTrace(packet, samples.buffer.slice(4)), /metadata/)
+  for (const edit of [
+    (p) => (p.source = "https://invalid.example"),
+    (p) => p.trace.reverse(),
+    (p) => (p.frequencyMHz += 1),
+    (p) => (p.trace[272].baseline += 1),
+    (p) => (p.trace[72].bright = false),
+    (p) => (p.trace[0].note = "private"),
+  ]) {
+    const changed = structuredClone(packet)
+    edit(changed)
+    await assert.rejects(verifyTrace(changed, samples.buffer))
+  }
+})
 test("full HIP archive reproduces the peak grid and intermittent secondary channels", () => {
   let flagged = 0,
     aligned = 0

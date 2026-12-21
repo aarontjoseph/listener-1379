@@ -3020,9 +3020,53 @@ test(
         await p.getByText(/Row 72 · .*At or above threshold/).waitFor()
         const traceDownload = p.waitForEvent("download")
         await p.getByText("Download channel trace").click()
-        const tracePacket = JSON.parse(
-          readFileSync(await (await traceDownload).path(), "utf8"),
+        const tracePath = await (await traceDownload).path()
+        const tracePacket = JSON.parse(readFileSync(tracePath, "utf8"))
+        const sampleDownload = p.waitForEvent("download")
+        await p.getByText("Download samples", { exact: true }).click()
+        const samplePath = await (await sampleDownload).path()
+        const verified = JSON.parse(
+          execFileSync(
+            process.execPath,
+            ["verify-registry.mjs", tracePath, samplePath],
+            { encoding: "utf8" },
+          ),
         )
+        assert.deepEqual(verified, {
+          window: 111,
+          channel: 28327,
+          verifiedRows: 273,
+          brightRows: 194,
+        })
+        const lab = await page(390, 844)
+        await lab.goto(origin)
+        await lab.getByText(/Open research lab/).click()
+        await lab.getByText("Radio registry", { exact: true }).click()
+        await lab.getByText("Verify a channel trace", { exact: true }).click()
+        const requests = []
+        lab.on("request", (r) => {
+          if (!r.url().endsWith("/api/state")) requests.push(r.url())
+        })
+        const upload = lab.getByLabel("Channel trace JSON")
+        await upload.setInputFiles(tracePath)
+        await lab.getByLabel("HIP samples").setInputFiles(samplePath)
+        const verify = lab.getByText("Verify channel rows", { exact: true })
+        await verify.click()
+        await lab
+          .getByText(/273 rows verified · 194 at or above threshold/)
+          .waitFor()
+        const changed = structuredClone(tracePacket)
+        changed.trace[272].ratio += 1
+        await upload.setInputFiles({
+          name: "changed.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(changed)),
+        })
+        assert.equal(await lab.getByText(/273 rows verified/).count(), 0)
+        await verify.click()
+        await lab.getByText(/Could not verify the channel trace/).waitFor()
+        assert.deepEqual(requests, [])
+        await lab.close()
         assert.equal(tracePacket.channel, 28327)
         assert.equal(tracePacket.window, 111)
         assert.equal(tracePacket.trace.length, 273)

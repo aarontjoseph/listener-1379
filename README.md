@@ -138,6 +138,8 @@ Explore the resulting waterfall and download a row-major float32 little-endian s
 
 Expand **Inspect power over time** under the waterfall to move through all 273 rows. Changing channels preserves the row so you can compare the same moment. **Download channel trace** saves raw power, the upper median of each 256-channel row, relative power and threshold status along with the campaign key and window checksum. Rows and channels start at zero. Window numbers start at one.
 
+To verify a trace, also choose **Download samples** in the same window. Open **Research lab → Radio registry → Verify a channel trace** and select both files. The browser checks the archived window checksum and independently recalculates every row without uploading either file. You can also run `node verify-registry.mjs listener-channel-28327.json hip-110.f32` offline for displayed window 111. The samples filename uses the zero-based window ID. Agreement confirms the measurements only.
+
 Network shows the public leaderboard, investigations, history and active probes. A pilot can hold up to three leases. The star cloud runs parallel radio analysis in Web Workers. Available slots are capped at three and reduced for devices with fewer logical cores. Set a lower count on the home map. Auto scan spreads probes across available stars first within each priority level. When fewer stars are available, probes can scan separate windows at the same star. Each probe follows its own dotted arc from Sol, which disappears when that task ends. Model reviews stay sequential. The server reprocesses each new result, caches reference values in memory and rejects mismatches. Scores are for validated matches. They cannot prove a person spent compute or prevent multiple identities.
 
 ## Shared work
