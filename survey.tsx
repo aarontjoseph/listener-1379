@@ -1328,22 +1328,44 @@ export function useSurvey(
     list(waiting.current.map((t) => t.target))
     paths.queued = waiting.current.map((t) => t.target.hostname)
   }
+  function needsManualWork(target: Star, saved?: Report) {
+    return (
+      !saved ||
+      (hasLightCurve(target.hostname) && !saved.transit) ||
+      (!!budget.current && !saved.ai)
+    )
+  }
   async function run(task: ScanTask) {
     const { target, automatic } = task
     try {
-      if (!automatic || radio(target) || !navigator.locks)
-        return await scan(task)
+      if (radio(target) || !navigator.locks) return await scan(task)
       // Planet work is private to the browser. Don't queue behind a
       // sibling tab when a different system could be screened instead.
       await navigator.locks.request(
         logKey + ":planet:" + target.hostname,
         { ifAvailable: true },
         async (lock) => {
-          if (!activeAuto.current || checkTime()) return
-          if (!lock || readLog()[target.hostname]) {
-            claimedElsewhere.current.add(target)
-            remainingScans.current++
-            return
+          if (automatic) {
+            if (!activeAuto.current || checkTime()) return
+            if (!lock || readLog()[target.hostname]) {
+              claimedElsewhere.current.add(target)
+              remainingScans.current++
+              return
+            }
+          } else {
+            if (!lock) {
+              warn(
+                target.hostname + " is already being scanned in another tab.",
+              )
+              return
+            }
+            // A manual launch can wait behind other probes. Recheck the log
+            // after acquiring the claim, before sending a probe or using AI.
+            const latest = readLog()
+            if (!needsManualWork(target, latest[target.hostname])) {
+              if (!unsaved.current.length) displayLog(latest)
+              return
+            }
           }
           await scan(task)
         },
@@ -1688,12 +1710,7 @@ export function useSurvey(
           if (!coverage.get(t.hostname)?.eligible) continue
         } else if (!openHosts.has(t.hostname)) continue
       }
-      if (
-        !radio(t) &&
-        current.current[t.hostname] &&
-        (!hasLightCurve(t.hostname) || current.current[t.hostname].transit) &&
-        (!budget.current || current.current[t.hostname].ai)
-      )
+      if (!radio(t) && !needsManualWork(t, current.current[t.hostname]))
         continue
       waiting.current.push({ target: t, verify })
     }

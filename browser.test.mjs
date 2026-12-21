@@ -1303,6 +1303,72 @@ test(
       },
     )
     await t.test(
+      "manual planet claims prevent duplicate selections and redirect autonomous probes",
+      async () => {
+        const p = await page(1440, 900, true)
+        const q = await p.context().newPage()
+        const before = reviews.length
+        await p.goto(origin)
+        await p.evaluate(() =>
+          localStorage.setItem(
+            "saved",
+            JSON.stringify(["TRAPPIST-1", "55 Cnc"]),
+          ),
+        )
+        await p.reload()
+        await q.goto(origin)
+        for (const tab of [p, q]) {
+          await tab.getByLabel("Autonomous scan targets").selectOption("Saved")
+          await tab.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        }
+        // Delay the write so neither tab has a completed result to skip.
+        await p.evaluate(
+          () =>
+            new Promise((ready) => {
+              navigator.locks.request(
+                "survey1",
+                () =>
+                  new Promise((release) => {
+                    window.releaseLog = release
+                    ready()
+                  }),
+              )
+            }),
+        )
+        const select = (tab) =>
+          tab
+            .locator(".survey button.target")
+            .filter({ hasText: "TRAPPIST-1" })
+            .click()
+        await select(p)
+        await p.waitForFunction(async () =>
+          (await navigator.locks.query()).held.some(
+            (lock) => lock.name === "survey1:planet:TRAPPIST-1",
+          ),
+        )
+        await select(q)
+        await q.getByText(/already being scanned in another tab/).waitFor()
+        await q.getByText("Auto scan", { exact: true }).click()
+        await q.waitForFunction(async () =>
+          (await navigator.locks.query()).held.some(
+            (lock) => lock.name === "survey1:planet:55 Cnc",
+          ),
+        )
+        await p.evaluate(() => window.releaseLog())
+        await q.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        for (const tab of [p, q])
+          await tab.getByText(/^2 \/ \d+ SYSTEMS$/).waitFor()
+        assert.deepEqual(
+          await q.evaluate(() =>
+            Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
+          ),
+          ["55 Cnc", "TRAPPIST-1"],
+        )
+        assert.equal(reviews.length, before)
+        await p.context().close()
+      },
+    )
+    await t.test(
       "overlapping tabs dispatch different planet probes and retain both results",
       async () => {
         const p = await page(1440, 900, true)
