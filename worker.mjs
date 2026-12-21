@@ -44,6 +44,7 @@ export async function work({
   registryDir,
   sessionFile,
   signal,
+  finishSignal,
   log = console.log,
 } = {}) {
   const target = new URL(origin)
@@ -78,11 +79,29 @@ export async function work({
   const duration = minutes === undefined ? Infinity : minutes * 60000
   const deadline = performance.now() + duration
   const wallDeadline = Date.now() + duration
+  // A graceful stop closes the launch window without cancelling claims
+  // already sent, receipt recovery, or the final evidence export.
   const remainingMs = () =>
-    Math.max(
-      0,
-      Math.min(deadline - performance.now(), wallDeadline - Date.now()),
-    )
+    finishSignal?.aborted
+      ? 0
+      : Math.max(
+          0,
+          Math.min(deadline - performance.now(), wallDeadline - Date.now()),
+        )
+  const wake =
+    signal && finishSignal
+      ? AbortSignal.any([signal, finishSignal])
+      : (finishSignal ?? signal)
+  async function waitForLaunch(ms) {
+    try {
+      await delay(Math.min(ms, Math.ceil(remainingMs())), undefined, {
+        signal: wake,
+      })
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!finishSignal?.aborted) throw error
+    }
+  }
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
@@ -227,6 +246,8 @@ export async function work({
   }
   // A guest-creating POST would silently replace an expired identity and
   // could make this pilot's previous flags eligible for self-verification.
+  signal?.throwIfAborted()
+  if (finishSignal?.aborted) return 0
   const resumed = cookie ? await request("state") : null
   if (
     cookie &&
@@ -240,6 +261,7 @@ export async function work({
   const pilot = resumed
     ? { player: resumed.player }
     : await request("pilot", {})
+  if (finishSignal?.aborted) return 0
   if (exact) {
     // Check older servers too. Never silently turn a targeted repeat into
     // a first pass, a different investigation or a poll for future work.
@@ -256,6 +278,7 @@ export async function work({
     )
       return 0
   }
+  if (finishSignal?.aborted) return 0
   if (team) await request("team", { team })
   let completed = 0
   const accepted = new Map()
@@ -472,9 +495,7 @@ export async function work({
           return
         }
         if (halted || reserved >= limit || !remainingMs()) return
-        await delay(Math.min(1000, Math.ceil(remainingMs())), undefined, {
-          signal,
-        })
+        await waitForLaunch(1000)
       }
     } catch (error) {
       halted = true
@@ -490,9 +511,7 @@ export async function work({
     if (error) throw error.reason
     if (halted || !continuous || completed >= limit || !remainingMs()) break
     // All slots are now idle. Share one wake-up across the fleet.
-    await delay(Math.min(60000, Math.ceil(remainingMs())), undefined, {
-      signal,
-    })
+    await waitForLaunch(60000)
   }
   if (registryDir && completed) {
     // Include all repeats for these windows so the normal registry verifier
@@ -538,9 +557,26 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const controller = new AbortController()
-  for (const event of ["SIGINT", "SIGTERM"])
-    process.once(event, () => controller.abort())
+  const finish = new AbortController()
+  const graceful = process.env.FINISH_ON_STOP ?? "0"
+  function stop() {
+    if (graceful === "1" && !finish.signal.aborted) {
+      finish.abort()
+      console.error(
+        "Stopping new claims. Finishing assigned windows and exports. Press Ctrl+C again to cancel.",
+      )
+    } else {
+      // A further interrupt can still terminate a stuck cleanup operation.
+      process.off("SIGINT", stop)
+      process.off("SIGTERM", stop)
+      controller.abort()
+    }
+  }
+  process.on("SIGINT", stop)
+  process.on("SIGTERM", stop)
   try {
+    if (!["0", "1"].includes(graceful))
+      throw Error("Set FINISH_ON_STOP to 0 or 1.")
     const completed = await work({
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
@@ -574,10 +610,14 @@ if (
             : process.env.VERIFY,
       sessionFile: process.env.WORKER_SESSION || "listener-worker.session",
       signal: controller.signal,
+      finishSignal: finish.signal,
     })
     console.log("Validated windows", completed)
   } catch (error) {
     console.error(controller.signal.aborted ? "Worker stopped." : error.message)
     process.exitCode = 1
+  } finally {
+    process.off("SIGINT", stop)
+    process.off("SIGTERM", stop)
   }
 }

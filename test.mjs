@@ -2226,6 +2226,120 @@ test("CPU refill stops during slow cleanup while an already claimed sibling can 
   assert.deepEqual(logs, [2])
   assert.deepEqual([claims, stops], [2, 1])
 })
+test("graceful CPU stop drains concurrent claims and writes a checked registry without refilling", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-finish-"))
+  t.after(() => {
+    for (const file of readdirSync(dir)) unlinkSync(join(dir, file))
+    rmdirSync(dir)
+  })
+  const finish = new AbortController()
+  const player = "PrivatePilot",
+    runs = [],
+    logs = []
+  let claims = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    options.signal.throwIfAborted()
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        {
+          headers: { "set-cookie": "listener=" + "a".repeat(48) },
+        },
+      )
+    if (action === "claim") {
+      const id = claims++
+      if (claims === 2) finish.abort()
+      return Response.json({
+        id,
+        player,
+        probe: JSON.parse(options.body).probe,
+        expires: Date.now() + 120000,
+      })
+    }
+    if (action === "data") return new Response(slice(Number(index)).buffer)
+    if (action === "submit") {
+      const receipt = { ...JSON.parse(options.body), player, points: 10 }
+      runs.push(receipt)
+      return Response.json(receipt)
+    }
+    if (action === "state") return Response.json({ player, runs })
+    throw Error("Unexpected action " + action)
+  })
+  const config = {
+    limit: 8,
+    slots: 3,
+    continuous: true,
+    sessionFile: join(dir, "private.session"),
+    registryDir: dir,
+    finishSignal: finish.signal,
+    signal: AbortSignal.timeout(5000),
+    log: (row) => logs.push(row),
+  }
+  assert.equal(await work(config), 2)
+  assert.equal(claims, 2)
+  assert.equal(runs.length, 2)
+  assert.equal(logs.at(-1).validatedWindows, 2)
+  const raw = readFileSync(join(dir, logs.at(-1).registryFile), "utf8")
+  assert.doesNotMatch(raw, /PrivatePilot|listener=|Listener CPU/)
+  assert.deepEqual(
+    JSON.parse(raw).results.map((row) => row.id),
+    [0, 1],
+  )
+  assert.equal(await work(config), 0)
+  assert.equal(claims, 2)
+})
+test("CPU CLI graceful signal wakes idle polling and a second signal cancels", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-idle-"))
+  t.after(() => {
+    for (const file of readdirSync(dir)) unlinkSync(join(dir, file))
+    rmdirSync(dir)
+  })
+  const invoke = (events, mode) => {
+    const mock = `
+      globalThis.fetch = async (url, options) => {
+        if (url.endsWith('/pilot')) return Response.json({player:'Idle'},
+          { headers: { 'set-cookie':'listener='+'b'.repeat(48) } })
+        if (!url.endsWith('/claim')) throw Error('Unexpected request')
+        setTimeout(() => {
+          for (const event of ${JSON.stringify(events)}) process.emit(event)
+        }, 50)
+        return Response.json({id:null})
+      }`
+    return promisify(execFile)(
+      process.execPath,
+      [
+        "--import",
+        "data:text/javascript," + encodeURIComponent(mock),
+        "worker.mjs",
+      ],
+      {
+        env: {
+          WORKER_SESSION: join(dir, events.join("-") + mode + ".session"),
+          WAIT_FOR_WORK: "1",
+          FINISH_ON_STOP: mode,
+        },
+        timeout: 5000,
+        windowsHide: true,
+      },
+    )
+  }
+  const { stdout, stderr } = await invoke(["SIGINT"], "1")
+  assert.match(stdout, /Validated windows 0/)
+  assert.match(stderr, /Stopping new claims/)
+  await assert.rejects(invoke(["SIGTERM", "SIGINT"], "1"), {
+    code: 1,
+    stderr: /Worker stopped/,
+  })
+  await assert.rejects(invoke(["SIGINT"], "0"), {
+    code: 1,
+    stderr: /Worker stopped/,
+  })
+  await assert.rejects(invoke([], "invalid"), {
+    code: 1,
+    stderr: /FINISH_ON_STOP/,
+  })
+})
 test("CPU cancellation recovers an unacknowledged lease without stopping another probe", async (t) => {
   const ctl = new AbortController()
   const player = "Pilot"
