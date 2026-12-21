@@ -286,7 +286,7 @@ Recovery copies only checked parts and lists the remaining part numbers under `p
 
 ## Volunteer CPU worker
 
-To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. The workers restart with their temporary sessions to repeat other pilots’ flags without close archive matches, then restart again to cover the remaining flags. The benchmark checks for incorrect filter selections, missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.
+To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. With the same temporary sessions, the workers repeat two flags selected by registry, then other flags without close archive matches, then all remaining eligible flags. The benchmark checks for incorrect filter selections, missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.
 
 Radio probes now compute each measurement twice using separate implementations before submission. If the calculations disagree, the probe stops. See [radio measurement checks](METHODS.md#radio-measurement-checks). The portable app also includes the offline evidence verifier.
 
@@ -312,6 +312,22 @@ When a worker restarts, it checks the saved session with a read-only request bef
 With `VERIFY=1`, set `VERIFY_FILTER=unmatched` to automatically repeat only flags without close archive matches. Set `VERIFY_FILTER=matched` to investigate recurrence or `VERIFY_FILTER=unknown` to check flags without a usable comparison. The default is `all`. Campaign and star filters still apply. With `VERIFY=priority`, a probe can start a first pass when no eligible repeat fits. Use `VERIFY=1` to avoid first passes.
 
 Each filtered selection reads network history. Concurrent probes share an in-flight read and choose different windows. The worker checks the classification again from the downloaded observation before submitting. A mismatch stops new work and releases the assignment. Missing comparisons stay separate from unmatched results. Neither classification rules out interference. For one specific window, unset `VERIFY_FILTER` and use the exact selection below.
+
+### Repeat only the flags in a shared registry
+
+Choose **Download filtered registry** in an investigation, or use a registry from a team member. Save it as `selected.json` in the worker folder. In a fresh PowerShell terminal configured for the same network and your existing worker session, run the following to repeat up to ten eligible flagged windows with two probes.
+
+```powershell
+$env:VERIFY = "1"
+$env:VERIFY_REGISTRY = ".\selected.json"
+$env:WINDOWS = "10"
+$env:PROBES = "2"
+node worker.mjs
+```
+
+The worker checks the file structure and release metadata before contacting the server. The file must be at most 2 MiB. Only flagged windows in the file can be claimed. Live network history determines eligibility and scheduling. The worker skips your own results, busy or completed verification slots and windows absent from the network. It checks selected measurements against network history and recalculates each claimed result before submitting. A disagreement stops new work. The worker never follows URLs from the file or uploads the registry.
+
+`CAMPAIGN`, `TARGET_STAR` and `VERIFY_FILTER` can narrow the list. Leave `VERIFY_WINDOW` unset and `WAIT_FOR_WORK` off. An empty selection ends the run without a fallback. Unset `VERIFY_REGISTRY` before returning to unrestricted work. To reproduce measurements privately without claiming work, use `node verify-registry.mjs selected.json` instead.
 
 ### Repeat one flagged window
 

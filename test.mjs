@@ -1980,6 +1980,95 @@ test("CPU registries reject missing or misattributed receipts after credit witho
     assert.deepEqual(readdirSync(dir), [])
   }
 })
+test("registry CPU selection checks file, live history and recomputation without widening a shortlist", async (t) => {
+  const { registry } = await import("./registry.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-selection-"))
+  const file = join(dir, "private.json")
+  t.after(() => {
+    unlinkSync(file)
+    rmdirSync(dir)
+  })
+  const player = "Volunteer"
+  const runs = [256, 262, 276, 288, 297].map((id) => ({
+    id,
+    player: id === 288 ? player : "Other",
+    at: id,
+    points: 10,
+    result: compare(section(cadences, id), id),
+  }))
+  const snapshot = registry(runs.slice(0, 4))
+  const save = (data) => writeFileSync(file, JSON.stringify(data))
+  let requests = 0
+  const claimed = [],
+    submitted = [],
+    stopped = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests++
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "c".repeat(48) } },
+      )
+    if (action === "state") return Response.json({ player, runs, active: [] })
+    if (action === "cadence")
+      return Response.json(section(cadences, Number(index)))
+    const body = JSON.parse(options.body)
+    if (action === "claim") {
+      assert.ok(body.verify && !body.next)
+      claimed.push(body.id)
+      return Response.json({ ...body, player, expires: Date.now() + 60000 })
+    }
+    if (action === "submit") {
+      submitted.push(body.id)
+      return Response.json({ points: 25, result: body.result })
+    }
+    if (action === "stop") {
+      stopped.push(body.id)
+      return Response.json({})
+    }
+    throw Error("Unexpected action")
+  })
+  const config = {
+    verify: true,
+    verifyRegistry: file,
+    limit: 3,
+    slots: 3,
+    log: () => {},
+  }
+  save(snapshot)
+  for (const invalid of [
+    { verify: false },
+    { verify: "priority" },
+    { verifyWindow: 263 },
+    { continuous: true },
+  ])
+    await assert.rejects(work({ ...config, ...invalid }), /VERIFY_REGISTRY/)
+  save({ ...snapshot, private: "Private" })
+  await assert.rejects(work(config), /Invalid VERIFY_REGISTRY/)
+  save(registry([runs[0]]))
+  assert.equal(await work(config), 0)
+  assert.equal(requests, 0)
+  save(snapshot)
+  assert.equal(await work({ ...config, verifyFilter: "unmatched" }), 1)
+  assert.deepEqual(claimed, [262])
+  assert.deepEqual(submitted, [262])
+  const beforeEmpty = requests
+  assert.equal(await work({ ...config, campaign: "hip35136-v1" }), 0)
+  assert.equal(requests, beforeEmpty)
+  const changed = snapshot.results.find((r) => r.id === 262)
+  changed.measurement.snr += 1
+  save(snapshot)
+  await assert.rejects(work(config), /differs from network history/)
+  assert.deepEqual(claimed, [262])
+  runs[1].result.snr = changed.measurement.snr
+  await assert.rejects(
+    work({ ...config, slots: 1 }),
+    /Recomputed measurement differs/,
+  )
+  assert.deepEqual(stopped, [262])
+  assert.deepEqual(submitted, [262])
+})
 test("filtered CPU probes share a snapshot and repeat only eligible archive classifications", async (t) => {
   const player = "Filtered"
   const runs = [262, 288, 297, 370, 387, 276, 256].map((id) => ({

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -26,7 +26,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function phase(verify, filter = "all") {
+  async function phase(verify, filter = "all", selection) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
         run(process.execPath, ["worker.mjs"], {
@@ -41,6 +41,7 @@ try {
             WINDOWS: String(windows / processes),
             VERIFY: verify ? "1" : "0",
             VERIFY_FILTER: filter,
+            ...(selection ? { VERIFY_REGISTRY: selection } : {}),
             CAMPAIGN: "cadence-v1",
           },
         }),
@@ -76,7 +77,20 @@ try {
   const unmatched = first.filter(
     (r) => archiveMatch(r.id, r.result) === "unmatched",
   )
-  assert.ok(unmatched.length > 0)
+  assert.ok(unmatched.length > 2)
+  const shortlist = unmatched.slice(0, 2)
+  const selection = join(directory, "selected.json")
+  writeFileSync(selection, JSON.stringify(registry(shortlist)), {
+    flag: "wx",
+    mode: 0o600,
+  })
+  const selected = await phase(true, "all", selection)
+  assert.equal(selected.length, windows + 3 * shortlist.length)
+  for (const row of registry(selected).results)
+    assert.equal(
+      row.repeatChecks,
+      shortlist.some((r) => r.id === row.id) ? 3 : 0,
+    )
   const selective = await phase(true, "unmatched")
   assert.equal(selective.length, windows + 3 * unmatched.length)
   for (const row of registry(selective).results)
@@ -100,7 +114,8 @@ try {
       firstPasses: windows,
       flaggedWindows: flags,
       unmatchedWindows: unmatched.length,
-      filteredChecks: selective.length - windows,
+      registryChecks: selected.length - windows,
+      filteredChecks: selective.length - selected.length,
       repeatChecks: final.length - windows,
       remainingLeases: 0,
       elapsedMs: Math.round(performance.now() - started),

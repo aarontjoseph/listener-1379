@@ -18,7 +18,32 @@ import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch } from "./radio-review.ts"
 import { verificationWindows } from "./standings.ts"
-import { registry } from "./registry.mjs"
+import { prepareRegistry, registry } from "./registry.mjs"
+
+// Only use the validated window IDs and measurement predicates. The report
+// cannot direct a download, name a pilot, or authorize a repeat.
+function readSelection(file, range, host) {
+  try {
+    const stat = statSync(file)
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error()
+    const packet = JSON.parse(readFileSync(file, "utf8"))
+    const rows = prepareRegistry(packet)
+    return new Map(
+      rows
+        .filter(
+          ({ id }, i) =>
+            packet.results[i].measurement.hits > 0 &&
+            contains(range, id) &&
+            (!host || hostFor(id) === host),
+        )
+        .map(({ id, matches }) => [id, matches]),
+    )
+  } catch {
+    throw Error(
+      "Invalid VERIFY_REGISTRY. Use a compatible radio registry up to 2 MiB.",
+    )
+  }
+}
 
 class Rejection extends Error {
   constructor(action, status) {
@@ -38,6 +63,7 @@ export async function work({
   campaign,
   verify = false,
   verifyWindow,
+  verifyRegistry,
   verifyFilter = "all",
   stopOnFlag = false,
   replayDir,
@@ -106,6 +132,15 @@ export async function work({
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
   const filtered = verifyFilter !== "all"
+  if (verifyRegistry !== undefined && (verify !== true || exact || continuous))
+    throw Error(
+      "VERIFY_REGISTRY requires VERIFY=1, no VERIFY_WINDOW and WAIT_FOR_WORK off.",
+    )
+  const selection =
+    verifyRegistry === undefined
+      ? null
+      : readSelection(verifyRegistry, range, host)
+  const scoped = filtered || selection !== null
   if (
     filtered &&
     (!verify ||
@@ -247,7 +282,7 @@ export async function work({
   // A guest-creating POST would silently replace an expired identity and
   // could make this pilot's previous flags eligible for self-verification.
   signal?.throwIfAborted()
-  if (finishSignal?.aborted) return 0
+  if (finishSignal?.aborted || selection?.size === 0) return 0
   const resumed = cookie ? await request("state") : null
   if (
     cookie &&
@@ -293,13 +328,23 @@ export async function work({
     const state = await reading
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
+    if (selection) {
+      for (const row of state.runs) {
+        const matches = selection.get(row.id)
+        if (matches && !matches(row.result))
+          throw Error(
+            "VERIFY_REGISTRY differs from network history. Check the release and measurements.",
+          )
+      }
+    }
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
     const id = verificationWindows(state).find(
       (id) =>
         !picked.has(id) &&
+        (!selection || selection.has(id)) &&
         contains(range, id) &&
         (!host || hostFor(id) === host) &&
-        archiveMatch(id, results.get(id)) === verifyFilter,
+        (!filtered || archiveMatch(id, results.get(id)) === verifyFilter),
     )
     if (id !== undefined) picked.add(id)
     return id
@@ -308,7 +353,7 @@ export async function work({
     signal?.throwIfAborted()
     const repeatId = exact
       ? verifyWindow - 1
-      : filtered
+      : scoped
         ? await selectRepeat()
         : undefined
     const probe = "Listener CPU " + randomBytes(6).toString("hex")
@@ -373,7 +418,7 @@ export async function work({
       }
     }
     let lease =
-      filtered && repeatId === undefined
+      scoped && repeatId === undefined
         ? { id: null }
         : await claim(verify !== false)
     if (lease.id === null && verify === "priority" && repeatId === undefined)
@@ -402,8 +447,12 @@ export async function work({
         signal,
       )
       signal?.throwIfAborted()
+      if (selection && !selection.get(id)?.(result))
+        throw Error(
+          "Recomputed measurement differs from VERIFY_REGISTRY. Check the observation.",
+        )
       const comparison =
-        stopOnFlag === "unmatched" || filtered
+        stopOnFlag === "unmatched" || scoped
           ? archiveMatch(id, result)
           : undefined
       if (filtered && repeatId !== undefined && comparison !== verifyFilter)
@@ -597,6 +646,7 @@ if (
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       campaign: process.env.CAMPAIGN,
+      verifyRegistry: process.env.VERIFY_REGISTRY,
       verifyFilter: process.env.VERIFY_FILTER,
       verifyWindow:
         process.env.VERIFY_WINDOW === undefined
