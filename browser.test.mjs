@@ -1512,6 +1512,95 @@ test(
       },
     )
     await t.test(
+      "scan preset restores a local plan across reloads without restoring AI or starting probes",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await enable.click()
+        const mode = p.getByLabel("Autonomous scan targets")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const timer = p.getByLabel("Time limit")
+        const preset = p.getByText("Scan preset", { exact: true })
+        const save = p.getByText("Save scan settings", { exact: true })
+        const load = p.getByText("Load scan settings", { exact: true })
+        await mode.selectOption("Nearby")
+        await p.getByLabel("Search center").selectOption("Proxima Cen")
+        await p.getByLabel("Search radius").selectOption("30")
+        await p.getByLabel("Nearby targets").selectOption("published")
+        await p.getByLabel("Rapid catalog scans").check()
+        await limit.selectOption("2")
+        await timer.selectOption("5")
+        const consent = p.getByLabel("Include enabled AI reviews")
+        await consent.check()
+        await preset.click()
+        await save.click()
+        const data = await p.evaluate(() =>
+          localStorage.getItem("scan-preset-1"),
+        )
+        assert.doesNotMatch(
+          data,
+          /ChatGPT|50000|session|token|review|model|key|player/i,
+        )
+        await load.click()
+        await p.getByText(/Settings loaded. AI is off/).waitFor()
+        assert.equal(await consent.count(), 0)
+        await p.goto(origin)
+        assert.equal(await mode.inputValue(), "Planets")
+        await preset.click()
+        await load.click()
+        assert.equal(await mode.inputValue(), "Nearby")
+        assert.equal(
+          await p.getByLabel("Search center").inputValue(),
+          "Proxima Cen",
+        )
+        assert.equal(await p.getByLabel("Search radius").inputValue(), "30")
+        assert.equal(
+          await p.getByLabel("Nearby targets").inputValue(),
+          "published",
+        )
+        assert.ok(await p.getByLabel("Rapid catalog scans").isChecked())
+        assert.equal(await limit.inputValue(), "2")
+        assert.equal(await timer.inputValue(), "5")
+        await mode.selectOption("Watch")
+        await timer.selectOption("60")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        const radio = p.getByLabel("Radio system", { exact: true })
+        await radio.selectOption("51 Peg")
+        await save.click()
+        await p.reload()
+        await preset.click()
+        await load.click()
+        assert.equal(await mode.inputValue(), "Watch")
+        assert.equal(await timer.inputValue(), "60")
+        assert.equal(await radio.inputValue(), "51 Peg")
+        await p.evaluate(() => {
+          const key = "scan-preset-1"
+          const saved = JSON.parse(localStorage.getItem(key))
+          localStorage.setItem(key, JSON.stringify({ ...saved, minutes: 0 }))
+        })
+        await mode.selectOption("Team")
+        assert.ok(await save.isDisabled())
+        await load.click()
+        await p.getByText(/Could not load these settings/).waitFor()
+        assert.equal(await mode.inputValue(), "Team")
+        await p.getByText("Forget scan settings").click()
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("scan-preset-1")),
+          null,
+        )
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          null,
+        )
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "rapid catalog flights keep the requested limit, save each result and leave AI off",
       async () => {
         const p = await page(390, 844)

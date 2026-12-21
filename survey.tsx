@@ -32,17 +32,18 @@ import {
   combineReports,
   reportLimit,
 } from "./planet-plan"
-type AutoMode =
-  | "Planets"
-  | "Saved"
-  | "Team"
-  | "Nearby"
-  | "Matches"
-  | "TESS"
-  | "Radio"
-  | "Verify"
-  | "Priority"
-  | "Watch"
+const presetModes = [
+  "Planets",
+  "Saved",
+  "Nearby",
+  "Matches",
+  "TESS",
+  "Radio",
+  "Verify",
+  "Priority",
+  "Watch",
+] as const
+type AutoMode = (typeof presetModes)[number] | "Team"
 const radii = [5, 10, 15, 20, 30, 50, 80]
 const nearbyFilters = {
   all: "All planet systems",
@@ -82,6 +83,7 @@ const repeatFilters = {
 }
 type RepeatFilter = keyof typeof repeatFilters
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
+const scanLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100, 200, 400]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
@@ -2117,6 +2119,8 @@ export function useSurvey(
     autoAIEnabled: autoConsent.current,
     minutes,
     setMinutes: scanMode === "Watch" ? setWatchMinutes : setRunMinutes,
+    setPresetTime: (mode: AutoMode, minutes: number) =>
+      mode === "Watch" ? setWatchMinutes(minutes) : setRunMinutes(minutes),
     endTime,
     scanned,
     outcome,
@@ -2248,6 +2252,146 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+const presetKey = workspaceKey("scan-preset-1")
+// Only save visible scan options. A plan, log, pilot, key or AI grant must
+// never enter the preset, even when a new field is added to Controls.
+function scanPreset(a: Controls) {
+  const mode = a.scanMode
+  const radioMode = usesRadio(mode)
+  const catalog = !radioMode && mode !== "TESS"
+  const flag = (mode === "Radio" || mode === "Priority") && a.stopOnFlag
+  return {
+    mode,
+    minutes: a.minutes,
+    limit: a.scanLimit,
+    hidden: a.stopWhenHidden,
+    rapid: catalog && a.rapid,
+    published: catalog && a.stopOnPublished,
+    estimates: mode === "Matches" && a.includeEstimates,
+    center: mode === "Nearby" ? (a.center?.hostname ?? "") : "",
+    radius: mode === "Nearby" ? a.radius : 10,
+    nearby: mode === "Nearby" ? a.nearbyFilter : "all",
+    campaign: radioMode ? a.campaign : "",
+    focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
+    repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
+    flag,
+    unmatched: flag && a.requireUnmatched,
+  } as const
+}
+function ScanPreset({
+  a,
+  onLoad,
+}: {
+  a: Controls
+  onLoad: (target: Star | null) => void
+}) {
+  const [notice, report] = useState("")
+  function save() {
+    try {
+      localStorage.setItem(presetKey, JSON.stringify(scanPreset(a)))
+      report("Saved scan settings on this browser.")
+    } catch {
+      report("Could not save scan settings. Check browser storage.")
+    }
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(presetKey)
+      if (!raw) return report("No saved scan settings on this network.")
+      const p: ReturnType<typeof scanPreset> = JSON.parse(raw)
+      const center = centers.find((s) => s.hostname === p.center)
+      const focus = centers.find((s) => s.hostname === p.focus)
+      const range = scope(p.campaign === "" ? undefined : p.campaign)
+      if (
+        p.mode === "Team" ||
+        !presetModes.includes(p.mode) ||
+        !scanLimits.includes(p.limit) ||
+        !scanMinutes.includes(p.minutes) ||
+        (p.mode === "Watch" && !p.minutes) ||
+        !radii.includes(p.radius) ||
+        !Object.hasOwn(nearbyFilters, p.nearby) ||
+        !Object.hasOwn(repeatFilters, p.repeat) ||
+        typeof p.nearby !== "string" ||
+        typeof p.repeat !== "string" ||
+        [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
+          (v) => typeof v !== "boolean",
+        ) ||
+        (p.center !== "" && !center) ||
+        typeof p.campaign !== "string" ||
+        !range ||
+        (p.focus !== "" &&
+          (!focus ||
+            !Array.from({ length: range.end - range.start }, (_, i) =>
+              hostFor(range.start + i),
+            ).includes(focus.hostname)))
+      )
+        throw Error()
+      if (a.credits) a.stopAI()
+      a.scanType(p.mode)
+      a.setPresetTime(p.mode, p.minutes)
+      a.setScanLimit(p.limit)
+      a.setStopWhenHidden(p.hidden)
+      if (usesRadio(p.mode)) {
+        a.setCampaign(p.campaign)
+        a.setRadioFocus(focus ?? null)
+        a.setRepeatFilter(p.repeat)
+        a.setStopOnFlag(p.flag)
+        a.setRequireUnmatched(p.unmatched)
+      } else if (p.mode !== "TESS") {
+        a.setRapid(p.rapid)
+        a.setStopOnPublished(p.published)
+        if (p.mode === "Matches") a.setIncludeEstimates(p.estimates)
+        if (p.mode === "Nearby") {
+          a.setCenter(center ?? null)
+          a.setRadius(p.radius)
+          a.setNearbyFilter(p.nearby)
+        }
+      }
+      onLoad(
+        usesRadio(p.mode)
+          ? (focus ?? null)
+          : p.mode === "Nearby"
+            ? (center ?? null)
+            : null,
+      )
+      report("Settings loaded. AI is off. Select Auto scan to start.")
+    } catch {
+      report("Could not load these settings. Save a new preset.")
+    }
+  }
+  return (
+    <details>
+      <summary>Scan preset</summary>
+      <p>
+        Save one setup per network in this browser. Loading turns off AI reviews
+        in this tab. The Saved planets option uses your current bookmarks.
+      </p>
+      {a.scanMode === "Team" && <p>Team assignments stay in your plan file.</p>}
+      <button
+        disabled={!!a.queue.length || a.scanMode === "Team"}
+        onClick={save}
+      >
+        Save scan settings
+      </button>
+      <button disabled={!!a.queue.length || a.reviewing} onClick={load}>
+        Load scan settings
+      </button>
+      <button
+        onClick={() => {
+          try {
+            localStorage.removeItem(presetKey)
+            report("Saved scan settings removed.")
+          } catch {
+            report("Could not remove settings. Check browser storage.")
+          }
+        }}
+      >
+        Forget scan settings
+      </button>
+      {notice && <p role="status">{notice}</p>}
+    </details>
+  )
+}
 function RadioResults({
   actions: a,
   show,
@@ -3585,7 +3729,7 @@ export function Survey({
               onChange={(e) => a.setScanLimit(Number(e.target.value))}
             >
               <option value={0}>All available</option>
-              {[1, 2, 3, 5, 10, 25, 50, 100, 200, 400].map((n) => (
+              {scanLimits.slice(1).map((n) => (
                 <option value={n} key={n}>
                   {n}{" "}
                   {usesRadio(scanMode)
@@ -3625,6 +3769,13 @@ export function Survey({
             />
             Stop auto and AI when tab is hidden
           </label>
+          <ScanPreset
+            a={a}
+            onLoad={(target) => {
+              setAutoAI(false)
+              choose(target)
+            }}
+          />
           {a.credits > 0 && (
             <label>
               <input
