@@ -1513,12 +1513,14 @@ test("leased window, validation, verification, session recovery and concurrency"
       ...recorder,
       host: "51 Peg",
       verify: true,
+      verifyFilter: "unmatched",
       replayDir,
       slots: 2,
     }),
     1,
   )
   assert.equal(logs[0].points, 25)
+  assert.equal(logs[0].archiveMatch, "unmatched")
   assert.equal(logs[0].window, 263)
   assert.match(logs[0].replayFile, /^listener-replay-263-[a-f0-9]{12}\.json$/)
   const savedPacket = readFileSync(join(replayDir, logs[0].replayFile), "utf8")
@@ -1977,6 +1979,100 @@ test("CPU registries reject missing or misattributed receipts after credit witho
     assert.equal(submissions, expected)
     assert.deepEqual(readdirSync(dir), [])
   }
+})
+test("filtered CPU probes share a snapshot and repeat only eligible archive classifications", async (t) => {
+  const player = "Filtered"
+  const runs = [262, 288, 297, 370, 387, 276, 256].map((id) => ({
+    id,
+    player: id === 288 ? player : "Original",
+    at: id,
+    result: compare(section(cadences, id), id),
+  }))
+  const active = [{ id: 370, player }]
+  const claims = [],
+    logs = [],
+    released = []
+  let reads = 0,
+    submissions = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        {
+          headers: { "set-cookie": "listener=" + "a".repeat(48) },
+        },
+      )
+    if (action === "state") {
+      reads++
+      return Response.json({ player, runs, active })
+    }
+    if (action === "cadence")
+      return Response.json(section(cadences, Number(index)))
+    const body = JSON.parse(options.body)
+    if (action === "claim") {
+      assert.equal(body.expectedPlayer, player)
+      claims.push(body)
+      return Response.json({
+        id: body.id ?? 256,
+        player,
+        probe: body.probe,
+        expires: Date.now() + 120000,
+      })
+    }
+    if (action === "stop") {
+      released.push(body.id)
+      return Response.json({})
+    }
+    if (action === "submit") {
+      submissions++
+      return Response.json({
+        points: body.id === 256 ? 10 : 25,
+        result: body.result,
+      })
+    }
+    throw Error("Unexpected task")
+  })
+  const config = {
+    campaign: "cadence-v1",
+    verify: true,
+    verifyFilter: "unmatched",
+    log: (row) => logs.push(row),
+  }
+  for (const invalid of [
+    { verify: false },
+    { verifyFilter: "quiet" },
+    { verifyWindow: 263 },
+  ])
+    await assert.rejects(work({ ...config, ...invalid }), /VERIFY_FILTER/)
+  assert.equal(await work({ ...config, slots: 3, limit: 3 }), 3)
+  assert.equal(reads, 1)
+  assert.deepEqual(
+    claims.map((c) => c.id),
+    [262, 297, 387],
+  )
+  assert.ok(claims.every((c) => c.verify && !c.next))
+  assert.ok(
+    logs.every((r) => r.archiveMatch === "unmatched" && r.points === 25),
+  )
+  assert.equal(await work({ ...config, verifyFilter: "unknown" }), 0)
+  assert.equal(claims.length, 3)
+  assert.equal(
+    await work({ ...config, verifyFilter: "unknown", verify: "priority" }),
+    1,
+  )
+  assert.equal(claims.at(-1).verify, false)
+  assert.equal(logs.at(-1).points, 10)
+  assert.equal(await work({ ...config, verifyFilter: "matched" }), 1)
+  assert.equal(claims.at(-1).id, 276)
+  // A stale reported hit count must not bypass the local evidence check.
+  runs[0].result.hits = 1
+  await assert.rejects(
+    work({ ...config, verifyFilter: "unknown" }),
+    /Recomputed flag/,
+  )
+  assert.deepEqual(released, [262])
+  assert.equal(submissions, 5)
 })
 test("selective CPU stops preserve matched and unknown flags and stop only on a validated unmatched first pass", async (t) => {
   const player = "Selective"

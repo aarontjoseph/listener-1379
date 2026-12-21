@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url"
 import { registry } from "./registry.mjs"
 import { total } from "./cadence.mjs"
 import { count } from "./science.mjs"
+import { archiveMatch } from "./radio-review.ts"
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)))
 process.env.LISTENER_DB = ":memory:"
@@ -25,7 +26,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function phase(verify) {
+  async function phase(verify, filter = "all") {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
         run(process.execPath, ["worker.mjs"], {
@@ -39,6 +40,7 @@ try {
             PROBES: "3",
             WINDOWS: String(windows / processes),
             VERIFY: verify ? "1" : "0",
+            VERIFY_FILTER: filter,
             CAMPAIGN: "cadence-v1",
           },
         }),
@@ -71,6 +73,17 @@ try {
     )
   const flags = first.filter((r) => r.result.hits).length
   assert.ok(flags > 0)
+  const unmatched = first.filter(
+    (r) => archiveMatch(r.id, r.result) === "unmatched",
+  )
+  assert.ok(unmatched.length > 0)
+  const selective = await phase(true, "unmatched")
+  assert.equal(selective.length, windows + 3 * unmatched.length)
+  for (const row of registry(selective).results)
+    assert.equal(
+      row.repeatChecks,
+      unmatched.some((r) => r.id === row.id) ? 3 : 0,
+    )
   const final = await phase(true)
   assert.ok(
     final.every((r) => teams.has(r.player) && teams.get(r.player) === r.team),
@@ -86,6 +99,8 @@ try {
       probesPerProcess: 3,
       firstPasses: windows,
       flaggedWindows: flags,
+      unmatchedWindows: unmatched.length,
+      filteredChecks: selective.length - windows,
       repeatChecks: final.length - windows,
       remainingLeases: 0,
       elapsedMs: Math.round(performance.now() - started),

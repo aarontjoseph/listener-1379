@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch } from "./radio-review.ts"
+import { verificationWindows } from "./standings.ts"
 import { registry } from "./registry.mjs"
 
 class Rejection extends Error {
@@ -37,6 +38,7 @@ export async function work({
   campaign,
   verify = false,
   verifyWindow,
+  verifyFilter = "all",
   stopOnFlag = false,
   replayDir,
   registryDir,
@@ -84,6 +86,16 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  const filtered = verifyFilter !== "all"
+  if (
+    filtered &&
+    (!verify ||
+      exact ||
+      !["matched", "unmatched", "unknown"].includes(verifyFilter))
+  )
+    throw Error(
+      "VERIFY_FILTER needs matched, unmatched or unknown with VERIFY=1 or priority and no VERIFY_WINDOW.",
+    )
   if (
     exact &&
     (verify !== true ||
@@ -247,8 +259,35 @@ export async function work({
   if (team) await request("team", { team })
   let completed = 0
   const accepted = new Map()
+  // Concurrent probes share an in-flight read, then reserve different IDs
+  // synchronously. Keep our picks excluded even if a later snapshot lags.
+  const picked = new Set()
+  let reading
+  async function selectRepeat() {
+    reading ??= request("state").finally(() => {
+      reading = undefined
+    })
+    const state = await reading
+    if (state.player !== pilot.player)
+      throw Error("Pilot changed before verification.")
+    const results = new Map(state.runs.map((r) => [r.id, r.result]))
+    const id = verificationWindows(state).find(
+      (id) =>
+        !picked.has(id) &&
+        contains(range, id) &&
+        (!host || hostFor(id) === host) &&
+        archiveMatch(id, results.get(id)) === verifyFilter,
+    )
+    if (id !== undefined) picked.add(id)
+    return id
+  }
   async function windowTask() {
     signal?.throwIfAborted()
+    const repeatId = exact
+      ? verifyWindow - 1
+      : filtered
+        ? await selectRepeat()
+        : undefined
     const probe = "Listener CPU " + randomBytes(6).toString("hex")
     const mine = (row) => row.player === pilot.player && row.probe === probe
     async function reconcile(error) {
@@ -265,9 +304,9 @@ export async function work({
     }
     const claim = async (repeat) => {
       try {
-        if (exact)
+        if (repeat && repeatId !== undefined)
           return await request("claim", {
-            id: verifyWindow - 1,
+            id: repeatId,
             expectedPlayer: pilot.player,
             verify: true,
             campaign,
@@ -310,8 +349,12 @@ export async function work({
         return matches[0]
       }
     }
-    let lease = await claim(verify !== false)
-    if (lease.id === null && verify === "priority") lease = await claim(false)
+    let lease =
+      filtered && repeatId === undefined
+        ? { id: null }
+        : await claim(verify !== false)
+    if (lease.id === null && verify === "priority" && repeatId === undefined)
+      lease = await claim(false)
     const { id } = lease
     const reservation = { id, probe, expires: lease.expires }
     if (id === null) return false
@@ -321,7 +364,7 @@ export async function work({
     try {
       if (
         !contains(range, id) ||
-        (exact && id !== verifyWindow - 1) ||
+        (repeatId !== undefined && id !== repeatId) ||
         lease.player !== pilot.player ||
         (host && hostFor(id) !== host)
       )
@@ -336,6 +379,14 @@ export async function work({
         signal,
       )
       signal?.throwIfAborted()
+      const comparison =
+        stopOnFlag === "unmatched" || filtered
+          ? archiveMatch(id, result)
+          : undefined
+      if (filtered && repeatId !== undefined && comparison !== verifyFilter)
+        throw Error(
+          "Recomputed flag does not match VERIFY_FILTER. Check the observation.",
+        )
       let receipt
       const matches = (row) => mine(row) && row.id === id
       for (let n = 0; n < 2; n++) {
@@ -359,13 +410,12 @@ export async function work({
       committed = true
       completed++
       if (registryDir) accepted.set(id, { probe, result, points })
-      const comparison =
-        stopOnFlag === "unmatched" ? archiveMatch(id, result) : undefined
       const trigger =
         !halted &&
         points === 10 &&
         result.hits > 0 &&
-        (stopOnFlag === true || comparison === "unmatched")
+        (stopOnFlag === true ||
+          (stopOnFlag === "unmatched" && comparison === "unmatched"))
       if (trigger) halted = true
       let replayFile
       if (replayDir && result.hits > 0) {
@@ -511,6 +561,7 @@ if (
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
       campaign: process.env.CAMPAIGN,
+      verifyFilter: process.env.VERIFY_FILTER,
       verifyWindow:
         process.env.VERIFY_WINDOW === undefined
           ? undefined

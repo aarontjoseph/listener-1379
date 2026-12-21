@@ -286,7 +286,7 @@ Recovery copies only checked parts and lists the remaining part numbers under `p
 
 ## Volunteer CPU worker
 
-To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. The workers then restart with their temporary sessions to repeat other pilots’ flagged windows. The benchmark checks for missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.
+To test a fleet privately, run `node benchmark-fleet.mjs` from the local app or source folder. This starts four worker processes with three probes each on one computer. They share a temporary in-memory server and divide all 144 cadence windows. The workers restart with their temporary sessions to repeat other pilots’ flags without close archive matches, then restart again to cover the remaining flags. The benchmark checks for incorrect filter selections, missing results, duplicate credits, identity changes and leftover reservations. It cleans up its temporary sessions on exit. No model, public submissions, external server or HIP recording are needed. This measures local coordination only.
 
 Radio probes now compute each measurement twice using separate implementations before submission. If the calculations disagree, the probe stops. See [radio measurement checks](METHODS.md#radio-measurement-checks). The portable app also includes the offline evidence verifier.
 
@@ -305,6 +305,12 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 - WORKER_SESSION names a private session file. The default is listener-worker.session in the working directory. Use a persistent private path such as /state/listener-worker.session for Docker and keep the file out of shared directories. The cookie is scoped to the configured server. Stop with Ctrl+C to release active work. Interrupted leases also expire automatically.
 
 When a worker restarts, it checks the saved session with a read-only request before joining a team or claiming work. An expired session or a different pilot in a newly saved session stops the worker and leaves the file intact. Older session files still work when the server recognizes the cookie. Check the server and session path before restarting. A new guest cannot recover an expired guest's identity and must never repeat that participant's own work.
+
+### Select which flags to repeat
+
+With `VERIFY=1`, set `VERIFY_FILTER=unmatched` to automatically repeat only flags without close archive matches. Set `VERIFY_FILTER=matched` to investigate recurrence or `VERIFY_FILTER=unknown` to check flags without a usable comparison. The default is `all`. Campaign and star filters still apply. With `VERIFY=priority`, a probe can start a first pass when no eligible repeat fits. Use `VERIFY=1` to avoid first passes.
+
+Each filtered selection reads network history. Concurrent probes share an in-flight read and choose different windows. The worker checks the classification again from the downloaded observation before submitting. A mismatch stops new work and releases the assignment. Missing comparisons stay separate from unmatched results. Neither classification rules out interference. For one specific window, unset `VERIFY_FILTER` and use the exact selection below.
 
 ### Repeat one flagged window
 
