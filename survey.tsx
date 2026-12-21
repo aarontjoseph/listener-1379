@@ -1113,6 +1113,7 @@ export function useSurvey(
     }
   }, [stopWhenHidden])
   const [radioScope, setRadioScope] = useState<RadioScope>("all")
+  const [runReview, setRunReview] = useState(false)
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1139,14 +1140,17 @@ export function useSurvey(
     if (radioScope === "runUnmatched" && !currentRun?.has(r.id)) return false
     return archiveMatch(r.id, r.result) === "unmatched"
   })
-  const reviewMatches = teamReview
-    ? pendingMatches.filter((s) => teamPool.includes(s))
-    : pendingMatches
+  const reviewMatches = pendingMatches.filter(
+    (s) =>
+      (!teamReview || teamPool.includes(s)) &&
+      (!runReview || runMatches.current.has(s)),
+  )
+  const catalogOnly = teamReview || runReview
   const savedQueues = {
-    radio: teamReview ? [] : scopedRadio,
+    radio: catalogOnly ? [] : scopedRadio,
     tess: useMemo(
       () =>
-        teamReview
+        catalogOnly
           ? []
           : ranked.filter((s) => {
               const saved = records[s.hostname]
@@ -1157,7 +1161,7 @@ export function useSurvey(
                 saved.windowId === undefined
               )
             }),
-      [records, teamReview],
+      [records, catalogOnly],
     ),
     published: reviewMatches.filter((s) => published.has(s)),
     estimated: reviewMatches.filter((s) => !published.has(s)),
@@ -2130,6 +2134,7 @@ export function useSurvey(
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
+      setRunReview(false)
       radioReceipts.current.clear()
       publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
@@ -2177,6 +2182,9 @@ export function useSurvey(
     },
     reviewing,
     savedQueues,
+    runReview,
+    setRunReview,
+    reviewMatches,
     teamReview,
     pendingMatches,
     reviewSaved,
@@ -2387,7 +2395,7 @@ export function Survey({
     ["radio", "published", "estimated", "tess"] as const
   ).filter((key) => a.savedQueues[key].length)
   const savedMode =
-    !a.teamReview && a.radioScope !== "all"
+    !a.teamReview && !a.runReview && a.radioScope !== "all"
       ? "radio"
       : savedModes.includes(savedChoice)
         ? savedChoice
@@ -2875,17 +2883,18 @@ export function Survey({
     }
   }, [s])
   const completedMatches = matchingSystems.filter((s) => a.records[s.hostname])
-  const followUp = a.pendingMatches.length > 0 && (
+  const followUpTargets = mode === "AI" ? a.reviewMatches : a.pendingMatches
+  const followUp = followUpTargets.length > 0 && (
     <>
       <p>
-        Take {a.pendingMatches.filter((s) => published.has(s)).length}{" "}
+        Take {followUpTargets.filter((s) => published.has(s)).length}{" "}
         published-radius and{" "}
-        {a.pendingMatches.filter((s) => !published.has(s)).length}{" "}
+        {followUpTargets.filter((s) => !published.has(s)).length}{" "}
         estimated-radius systems awaiting AI review to another device. The file
         reveals only system names and the plan version.
       </p>
       <button
-        onClick={() => downloadPlan(a.pendingMatches.map((s) => s.hostname))}
+        onClick={() => downloadPlan(followUpTargets.map((s) => s.hostname))}
       >
         Download follow-up plan
       </button>
@@ -3835,6 +3844,29 @@ export function Survey({
       {mode === "AI" ? (
         <>
           <h2>AI discovery</h2>
+          {!a.auto && !a.credits && !a.reviewing && a.runMatches.length > 0 && (
+            <>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={a.runReview}
+                  onChange={(e) => {
+                    a.setRunReview(e.target.checked)
+                    chooseHost("")
+                    chooseSaved("published")
+                    changeBatch(1)
+                  }}
+                />
+                Only planet matches from this run
+              </label>
+              {a.runReview && (
+                <p role="status">
+                  {a.reviewMatches.length} unreviewed catalog matches in this
+                  run. This selection resets on reload, sign-in or a new run.
+                </p>
+              )}
+            </>
+          )}
           {a.batchStatus && <p role="status">{a.batchStatus}</p>}
           {c.provider === "ChatGPT" && authError && (
             <>
@@ -4125,6 +4157,7 @@ export function Survey({
                   )}
                   {!a.auto &&
                     !a.teamReview &&
+                    !a.runReview &&
                     (a.hasPendingRadio || a.radioScope !== "all") && (
                       <>
                         <label>
@@ -4172,7 +4205,9 @@ export function Survey({
                     <div className="autoScan">
                       <strong>Review completed scans</strong>
                       {savedModes.length > 1 &&
-                        (a.teamReview || a.radioScope === "all") && (
+                        (a.teamReview ||
+                          a.runReview ||
+                          a.radioScope === "all") && (
                           <label>
                             Review targets
                             <select
@@ -4441,7 +4476,7 @@ export function Survey({
                   )}
                   <button
                     className="primary"
-                    disabled={unavailable || remaining < minimum}
+                    disabled={a.runReview || unavailable || remaining < minimum}
                     onClick={() => {
                       if (a.enable()) open("")
                     }}

@@ -3861,6 +3861,34 @@ test(
           5,
         )
         assert.deepEqual(writes, [])
+        const initial = reviews.length
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const scope = p.getByLabel("Only planet matches from this run")
+        const limit = p.getByLabel("Maximum reviews")
+        assert.equal(await limit.getAttribute("max"), "3")
+        await limit.fill("3")
+        await scope.check()
+        await p.getByText(/3 unreviewed catalog matches in this run/).waitFor()
+        assert.equal(await limit.inputValue(), "1")
+        assert.equal(await limit.getAttribute("max"), "1")
+        assert.equal(reviews.length, initial)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.ok(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isDisabled(),
+        )
+        await p.getByText("Review planet matches", { exact: true }).click()
+        await p.getByText(/2 unreviewed catalog matches in this run/).waitFor()
+        assert.equal(reviews.length, initial + 1)
+        assert.ok(reviews[initial].input.includes(second[0]))
+        const log = await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("survey1")),
+        )
+        assert.ok(first.every((host) => !log[host].ai))
+        await scope.uncheck()
+        assert.equal(await limit.getAttribute("max"), "2")
         await p.close()
       },
     )
