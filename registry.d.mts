@@ -1,5 +1,8 @@
 import type { Comparison } from "./cadence.mjs"
 export const traceBytes: number
+export function registryFlags(
+  input: unknown,
+): Map<number, ReturnType<typeof prepareRegistry>[number]["matches"]>
 export function mergeRegistries(inputs: unknown[]): {
   packet: ReturnType<typeof registry>
   overlaps: number

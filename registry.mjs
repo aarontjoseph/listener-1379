@@ -93,6 +93,16 @@ export function prepareRegistry({ results, ...header }) {
   })
 }
 
+// Registry repeat plans carry measurements, never scheduling authority.
+// Live pilot history determines which of these windows can be claimed.
+export function registryFlags(packet) {
+  return new Map(
+    prepareRegistry(packet)
+      .filter((_, i) => packet.results[i].measurement.hits > 0)
+      .map(({ id, matches }) => [id, matches]),
+  )
+}
+
 // Each export is a snapshot, not a list of independent pilots. A repeat
 // appearing in two snapshots must never count as two independent checks.
 export function mergeRegistries(inputs) {

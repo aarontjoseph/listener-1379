@@ -5,7 +5,7 @@ const radio = (star: Star) =>
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch } from "./radio-review"
-import { registry } from "./registry.mjs"
+import { registry, registryFlags } from "./registry.mjs"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -43,7 +43,7 @@ const presetModes = [
   "Priority",
   "Watch",
 ] as const
-type AutoMode = (typeof presetModes)[number] | "Team"
+type AutoMode = (typeof presetModes)[number] | "Team" | "Registry"
 const radii = [5, 10, 15, 20, 30, 50, 80]
 const nearbyFilters = {
   all: "All planet systems",
@@ -104,6 +104,7 @@ function reviewOptions(mode: AutoMode): ReviewFilter[] {
 const usesRadio = (mode: AutoMode) =>
   mode === "Radio" ||
   mode === "Verify" ||
+  mode === "Registry" ||
   mode === "Priority" ||
   mode === "Watch"
 import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
@@ -892,6 +893,30 @@ export function useSurvey(
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
+  const [shortlist, setShortlist] = useState<ReturnType<typeof registryFlags>>()
+  const [registryStatus, reportRegistry] = useState("")
+  const readingRegistry = useRef(0)
+  async function loadRegistry(file?: File) {
+    const attempt = ++readingRegistry.current
+    setShortlist(undefined)
+    reportRegistry(file ? "Checking radio registry…" : "")
+    if (!file) return
+    try {
+      if (file.size > 2 * 1024 * 1024) throw Error()
+      const flags = registryFlags(JSON.parse(await file.text()))
+      if (attempt !== readingRegistry.current) return
+      setShortlist(flags)
+      reportRegistry("")
+    } catch {
+      if (attempt === readingRegistry.current)
+        reportRegistry(
+          "Invalid radio registry. Use an unchanged export from this release up to 2 MiB.",
+        )
+    }
+  }
+  useEffect(() => {
+    if (scanMode !== "Registry") void loadRegistry()
+  }, [scanMode])
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
     () =>
@@ -1545,6 +1570,13 @@ export function useSurvey(
         try {
           misses.current = 0
           const measurement = await measure(id)
+          if (
+            automatic === "Registry" &&
+            !shortlist?.get(id)?.(measurement.result)
+          )
+            throw Error(
+              "Measurement differs from the radio registry. No result submitted.",
+            )
           radioMeasurement = measurement
           const points = await submitMeasurement(
             api,
@@ -1837,10 +1869,27 @@ export function useSurvey(
         ].filter((id) => verificationIds.includes(id)),
       )
   }, [network.network, network.ready])
+  const registryConflict = useMemo(
+    () =>
+      scanMode === "Registry" &&
+      !!shortlist &&
+      network.network.runs.some((row) => {
+        const matches = shortlist.get(row.id)
+        return (
+          matches &&
+          contains(range, row.id) &&
+          (!radioFocus || hostFor(row.id) === radioFocus.hostname) &&
+          !matches(row.result)
+        )
+      }),
+    [network.network, scanMode, shortlist, range.start, range.end, radioFocus],
+  )
   const scopedChecks = useMemo(() => {
     const inCampaign = verificationIds.filter(
       (id) =>
         contains(range, id) &&
+        (scanMode !== "Registry" ||
+          (!registryConflict && shortlist?.has(id))) &&
         (!radioFocus || hostFor(id) === radioFocus.hostname),
     )
     if (repeatFilter === "all") return inCampaign
@@ -1853,6 +1902,9 @@ export function useSurvey(
     })
   }, [
     verificationIds,
+    scanMode,
+    shortlist,
+    registryConflict,
     network.network,
     range.start,
     range.end,
@@ -1866,6 +1918,17 @@ export function useSurvey(
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
     if (usesRadio(auto)) {
+      if (
+        auto === "Registry" &&
+        (registryConflict || !shortlist || scanMode !== "Registry")
+      ) {
+        stopAuto(
+          registryConflict
+            ? "Registry differs from network history"
+            : "Registry selection changed",
+        )
+        return
+      }
       // Only a new guest's first claim can precede a named network snapshot.
       const player = network.latestPlayer()
       const joiningGuest =
@@ -1931,7 +1994,7 @@ export function useSurvey(
             (q) => q.target === target && q.verify === verify,
           ).length
           if (reserved !== round || reserved >= (available ?? 0)) continue
-          if (verify && repeatFilter !== "all") {
+          if (verify && (repeatFilter !== "all" || auto === "Registry")) {
             // A host can have several flags in different categories. Reserve
             // the exact window so a new claim cannot silently change scope.
             const repeatId = scopedChecks.find(
@@ -1946,7 +2009,12 @@ export function useSurvey(
         if (!usesRadio(auto!)) break
       }
     }
-    if (auto === "Verify" || auto === "Priority" || auto === "Watch")
+    if (
+      auto === "Verify" ||
+      auto === "Registry" ||
+      auto === "Priority" ||
+      auto === "Watch"
+    )
       fill(verifyChoices, true)
     if (auto === "Radio" || auto === "Priority") fill(radioPool)
     if (auto === "Matches") fill(matchTargets)
@@ -1978,6 +2046,9 @@ export function useSurvey(
     network.offline,
     network.foreground,
     campaignHosts,
+    scanMode,
+    shortlist,
+    registryConflict,
     radioFocus,
     repeatFilter,
     includeEstimates,
@@ -1995,7 +2066,9 @@ export function useSurvey(
     const highlighted =
       usesRadio(scanMode) && radioFocus
         ? [radioFocus]
-        : scanMode === "Verify" || scanMode === "Watch"
+        : scanMode === "Verify" ||
+            scanMode === "Registry" ||
+            scanMode === "Watch"
           ? verifyChoices.slice(0, 5)
           : scanMode === "Team"
             ? teamTargets.slice(0, 5)
@@ -2127,6 +2200,10 @@ export function useSurvey(
     radioChoices,
     openHosts,
     checks: scopedChecks.length,
+    shortlist,
+    loadRegistry,
+    registryStatus,
+    registryConflict,
     repeatFilter,
     setRepeatFilter,
     campaign,
@@ -2165,6 +2242,8 @@ export function useSurvey(
         (stopWhenHidden && document.hidden) ||
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
+        (mode === "Registry" &&
+          (!scopedChecks.length || !network.ready || !!network.offline)) ||
         (mode === "Watch" &&
           (!minutes || !network.ready || !!network.offline)) ||
         !reviewLimits.includes(reviewLimit) ||
@@ -2304,6 +2383,7 @@ function ScanPreset({
       const range = scope(p.campaign === "" ? undefined : p.campaign)
       if (
         p.mode === "Team" ||
+        p.mode === "Registry" ||
         !presetModes.includes(p.mode) ||
         !scanLimits.includes(p.limit) ||
         !scanMinutes.includes(p.minutes) ||
@@ -2367,8 +2447,13 @@ function ScanPreset({
         in this tab. The Saved planets option uses your current bookmarks.
       </p>
       {a.scanMode === "Team" && <p>Team assignments stay in your plan file.</p>}
+      {a.scanMode === "Registry" && (
+        <p>Reopen the registry file for each selection.</p>
+      )}
       <button
-        disabled={!!a.queue.length || a.scanMode === "Team"}
+        disabled={
+          !!a.queue.length || a.scanMode === "Team" || a.scanMode === "Registry"
+        }
         onClick={save}
       >
         Save scan settings
@@ -3322,14 +3407,18 @@ export function Survey({
               <option value="Matches">Matches · {a.matchTargets.length}</option>
               <option value="TESS">TESS · {a.tessRemaining}</option>
               <option>Radio</option>
-              <option value="Verify">Verify · {a.checks}</option>
+              <option value="Verify">
+                Verify{scanMode !== "Registry" && " · " + a.checks}
+              </option>
+              <option value="Registry">Verify registry</option>
               <option value="Watch">Watch flags</option>
               <option value="Priority">Verify + radio</option>
             </select>
             <button
               disabled={
                 !!a.queue.length ||
-                (scanMode === "Verify" && !a.checks) ||
+                ((scanMode === "Verify" || scanMode === "Registry") &&
+                  !a.checks) ||
                 (!!a.radioFocus &&
                   !a.openHosts.has(a.radioFocus.hostname) &&
                   (scanMode === "Radio" ||
@@ -3611,6 +3700,48 @@ export function Survey({
               Include estimated radii
             </label>
           )}
+          {scanMode === "Registry" && (
+            <>
+              <label>
+                Radio registry
+                <input
+                  type="file"
+                  aria-label="Registry for automatic repeats"
+                  accept=".json,application/json"
+                  style={{ minWidth: 0, flex: 1 }}
+                  disabled={!!a.queue.length}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    void a.loadRegistry(e.target.files?.[0])
+                    e.target.value = ""
+                  }}
+                />
+              </label>
+              <p role="status">
+                {a.registryStatus ||
+                  (a.registryConflict
+                    ? "Registry differs from network history. Check the release and measurements."
+                    : a.shortlist
+                      ? a.shortlist.size +
+                        (a.shortlist.size === 1 ? " flag" : " flags") +
+                        " in file · " +
+                        a.checks +
+                        " eligible with current filters."
+                      : "Choose a radio registry from Network history or an investigation. The file stays in this tab.")}
+              </p>
+              {a.shortlist && (
+                <button
+                  disabled={!!a.queue.length}
+                  onClick={() => {
+                    setAutoAI(false)
+                    void a.loadRegistry()
+                  }}
+                >
+                  Clear registry selection
+                </button>
+              )}
+            </>
+          )}
           {usesRadio(scanMode) && (
             <label>
               Campaign
@@ -3672,6 +3803,7 @@ export function Survey({
             </>
           )}
           {(scanMode === "Verify" ||
+            scanMode === "Registry" ||
             scanMode === "Priority" ||
             scanMode === "Watch") && (
             <>
@@ -3998,11 +4130,13 @@ export function Survey({
                         ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
                         : scanMode === "Planets"
                           ? "Screens unvisited catalog targets in priority order."
-                          : scanMode === "Verify"
-                            ? "Repeats other pilots’ flagged windows. Checks the calculation only."
-                            : scanMode === "Priority"
-                              ? "Checks flagged windows first. Free probes scan new radio windows between checks."
-                              : "Claims unsearched radio windows."}{" "}
+                          : scanMode === "Registry"
+                            ? "Only repeats eligible flags in this file. Checks each measurement before submission. No first passes."
+                            : scanMode === "Verify"
+                              ? "Repeats other pilots’ flagged windows. Checks the calculation only."
+                              : scanMode === "Priority"
+                                ? "Checks flagged windows first. Free probes scan new radio windows between checks."
+                                : "Claims unsearched radio windows."}{" "}
             {usesRadio(scanMode) &&
               (a.offline
                 ? "Network unavailable. "
@@ -4032,6 +4166,7 @@ export function Survey({
           </div>
           {reviewSummary}
           {(a.auto === "Watch" ||
+            a.auto === "Registry" ||
             a.auto === "Verify" ||
             a.auto === "Priority") &&
             a.repeatFilter !== "all" && (

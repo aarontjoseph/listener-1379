@@ -2826,6 +2826,123 @@ test(
       },
     )
     await t.test(
+      "browser registry verification restricts autonomous claims to selected eligible flags",
+      async () => {
+        const { registry } = await import("./registry.mjs")
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "Volunteer"
+        const runs = [2, 3, 6, 10, 110].map((id) => ({
+          id,
+          player: id === 10 ? player : "Original",
+          points: 10,
+          probe: "First",
+          at: Date.now(),
+          result: analyze(slice(id), id),
+        }))
+        const packet = registry(runs.slice(0, 4))
+        const claims = [],
+          submitted = []
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          return r.fulfill({
+            json: {
+              id: body.id,
+              player,
+              probe: body.probe,
+              expires: Date.now() + 60000,
+            },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 25,
+            at: Date.now(),
+          }
+          runs.push(row)
+          submitted.push(row.id)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Registry")
+        const input = p.getByLabel("Registry for automatic repeats")
+        const start = p.getByText("Auto scan", { exact: true })
+        const upload = (data) =>
+          input.setInputFiles({
+            name: "flags.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(data)),
+          })
+        assert.ok(await start.isDisabled())
+        await upload(packet)
+        await p.getByText(/3 flags in file · 2 eligible/).waitFor()
+        await upload({ ...packet, extra: "unexpected" })
+        await p.getByText(/Invalid radio registry/).waitFor()
+        assert.ok(await start.isDisabled())
+        const altered = structuredClone(packet)
+        altered.results[0].measurement.score += 1
+        await upload(altered)
+        await p.getByText(/Registry differs from network history/).waitFor()
+        assert.ok(await start.isDisabled())
+        await upload(packet)
+        await p.getByText(/3 flags in file · 2 eligible/).waitFor()
+        await p
+          .getByLabel("Repeat checks", { exact: true })
+          .selectOption("unmatched")
+        await p.getByText(/3 flags in file · 1 eligible/).waitFor()
+        assert.deepEqual(claims, [])
+        await start.click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.ok(await start.isDisabled())
+        await p.getByLabel("Repeat checks", { exact: true }).selectOption("all")
+        await start.click()
+        await p.getByText(/3 flags in file · 0 eligible/).waitFor()
+        assert.deepEqual(submitted, [6, 2])
+        assert.deepEqual(
+          claims.map((c) => c.id),
+          [6, 2],
+        )
+        assert.ok(
+          claims.every(
+            (c) => c.verify && !c.next && c.expectedPlayer === player,
+          ),
+        )
+        await p.getByText("Clear registry selection").click()
+        await p.getByText(/Choose a radio registry/).waitFor()
+        assert.ok(await start.isDisabled())
+        // Even agreement between the file and history is insufficient if
+        // fresh measurements from the verified recording disagree.
+        const released = []
+        await p.route(origin + "/api/stop", (r) => {
+          released.push(r.request().postDataJSON().id)
+          return r.fulfill({json:{}})
+        })
+        runs[4].result.score += 1
+        await p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        await upload(registry([runs[4]]))
+        await p.getByText(/1 flag in file · 1 eligible/).waitFor()
+        await start.click()
+        await p.getByText(/Measurement differs from the radio registry/).waitFor()
+        assert.deepEqual(released, [110])
+        assert.deepEqual(submitted, [6,2])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered automatic repeats claim distinct eligible windows at one star and Watch waits for a match",
       async () => {
         const { slice } = await import("./data.mjs")

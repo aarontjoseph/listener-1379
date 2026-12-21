@@ -315,6 +315,8 @@ Each filtered selection reads network history. Concurrent probes share an in-fli
 
 ### Repeat only the flags in a shared registry
 
+In the star cloud, select **Verify registry** under autonomous scan targets. Choose a registry exported from Network history or an investigation. Listener shows how many flags the file contains and how many are eligible for your pilot with the selected campaign, star and repeat filters. Select **Auto scan** to claim only those windows. A replacement file clears the previous selection immediately. Changing modes or reloading clears it too. The file stays in the tab and is excluded from presets. Claims and validated results go to the selected network. No AI is needed.
+
 Choose **Download filtered registry** in an investigation, or use a registry from a team member. Save it as `selected.json` in the worker folder. In a fresh PowerShell terminal configured for the same network and your existing worker session, run the following to repeat up to ten eligible flagged windows with two probes.
 
 ```powershell

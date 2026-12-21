@@ -18,7 +18,7 @@ import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch } from "./radio-review.ts"
 import { verificationWindows } from "./standings.ts"
-import { prepareRegistry, registry } from "./registry.mjs"
+import { registryFlags, registry } from "./registry.mjs"
 
 // Only use the validated window IDs and measurement predicates. The report
 // cannot direct a download, name a pilot, or authorize a repeat.
@@ -27,16 +27,10 @@ function readSelection(file, range, host) {
     const stat = statSync(file)
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error()
     const packet = JSON.parse(readFileSync(file, "utf8"))
-    const rows = prepareRegistry(packet)
     return new Map(
-      rows
-        .filter(
-          ({ id }, i) =>
-            packet.results[i].measurement.hits > 0 &&
-            contains(range, id) &&
-            (!host || hostFor(id) === host),
-        )
-        .map(({ id, matches }) => [id, matches]),
+      [...registryFlags(packet)].filter(
+        ([id]) => contains(range, id) && (!host || hostFor(id) === host),
+      ),
     )
   } catch {
     throw Error(
