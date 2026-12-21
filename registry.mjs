@@ -93,6 +93,36 @@ export function prepareRegistry({ results, ...header }) {
   })
 }
 
+// Each export is a snapshot, not a list of independent pilots. A repeat
+// appearing in two snapshots must never count as two independent checks.
+export function mergeRegistries(inputs) {
+  if (!Array.isArray(inputs) || !inputs.length || inputs.length > 32)
+    throw Error("Invalid file count")
+  const { windows } = manifest()
+  const unique = new Map()
+  let overlaps = 0
+  for (const input of inputs) {
+    prepareRegistry(input)
+    for (const { id, measurement, repeatChecks } of input.results) {
+      const prior = unique.get(id)
+      if (prior) {
+        if (!same(prior.measurement, measurement))
+          throw Error("Conflicting measurements")
+        overlaps++
+        prior.repeatChecks = Math.max(prior.repeatChecks, repeatChecks)
+      } else
+        unique.set(id, {
+          ...windows[id],
+          measurement: project(windows[id], measurement),
+          repeatChecks,
+        })
+    }
+  }
+  const packet = registry([])
+  packet.results = [...unique.values()].sort((a, b) => a.id - b.id)
+  return { packet, overlaps, files: inputs.length }
+}
+
 // Rebuild labels from release metadata. Never copy arbitrary run properties.
 function project(window, result) {
   const power = window.id < count

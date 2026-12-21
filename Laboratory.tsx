@@ -6,7 +6,12 @@ import {
   loadBand,
 } from "./InterferencePanel"
 import { CalibrationPanel } from "./CalibrationPanel"
-import { prepareRegistry, traceBytes, verifyTrace } from "./registry.mjs"
+import {
+  mergeRegistries,
+  prepareRegistry,
+  traceBytes,
+  verifyTrace,
+} from "./registry.mjs"
 import { replayWorksheet, reviewBatch } from "./cases.mjs"
 import { measure } from "./probe"
 import type { Band } from "./interference.mjs"
@@ -1442,25 +1447,44 @@ function TraceCheck() {
 }
 function RegistryCheck() {
   const [rows, setRows] = useState<ReturnType<typeof prepareRegistry>>([])
+  const [merged, setMerged] = useState<ReturnType<typeof mergeRegistries>>()
+  const [verified, setVerified] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, report] = useState("")
   const active = useRef<AbortController | null>(null)
   useEffect(() => () => active.current?.abort(), [])
-  async function read(file: File) {
+  async function read(files: File[]) {
     setBusy(true)
     setRows([])
+    setVerified(false)
+    setMerged(undefined)
     report("")
     try {
-      if (file.size > packetLimit) return report("Registry exceeds 2 MiB.")
-      setRows(prepareRegistry(JSON.parse(await file.text())))
+      if (
+        files.length > 32 ||
+        files.reduce((sum, file) => sum + file.size, 0) > 16 * 1024 * 1024
+      )
+        return report("Select up to 32 files totaling at most 16 MiB.")
+      if (files.some((file) => file.size > packetLimit))
+        return report("Registry exceeds 2 MiB.")
+      const selection = mergeRegistries(
+        await Promise.all(
+          files.map(async (file) => JSON.parse(await file.text())),
+        ),
+      )
+      setRows(prepareRegistry(selection.packet))
+      setMerged(selection)
     } catch {
-      report("Invalid radio registry. Check the file and campaign version.")
+      report(
+        "Invalid radio registry or conflicting measurements. Check the files and campaign version.",
+      )
     } finally {
       setBusy(false)
     }
   }
   async function run() {
     if (active.current) return
+    setVerified(false)
     const controller = new AbortController()
     active.current = controller
     setBusy(true)
@@ -1477,6 +1501,7 @@ function RegistryCheck() {
         done++
       }
       report("All measurements match · flagged windows " + flags)
+      setVerified(true)
     } catch {
       report(
         controller.signal.aborted
@@ -1499,19 +1524,20 @@ function RegistryCheck() {
       <h1>Verify a radio registry</h1>
       <TraceCheck />
       <p>
-        Choose a JSON export from Network → History. Your file stays here.
-        Starting the check requests each listed observation from Listener and
-        runs two calculations on your device.
+        Choose one or more registry exports from Network, Auto scan or CPU
+        workers. Files stay here. Starting the check requests each distinct
+        observation from Listener and runs two calculations on your device.
       </p>
       <input
         type="file"
         aria-label="Local registry JSON"
         accept=".json"
+        multiple
         disabled={busy}
         onChange={(event) => {
-          const file = event.target.files?.[0]
+          const files = Array.from(event.target.files ?? [])
           event.target.value = ""
-          if (file) void read(file)
+          if (files.length) void read(files)
         }}
       />
       {rows.length > 0 && (
@@ -1519,6 +1545,31 @@ function RegistryCheck() {
           <p>
             {rows.length} total · {hip} HIP 35136 · {rows.length - hip} cadence
           </p>
+          {merged && merged.files > 1 && (
+            <>
+              <p>
+                {merged.files} files · {merged.overlaps} duplicate rows removed.
+                Each window keeps the highest reported repeat count.
+              </p>
+              {verified && (
+                <button
+                  onClick={() => {
+                    const link = document.createElement("a")
+                    link.href = URL.createObjectURL(
+                      new Blob([JSON.stringify(merged.packet, null, 2)], {
+                        type: "application/json",
+                      }),
+                    )
+                    link.download = "listener-merged-registry.json"
+                    link.click()
+                    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+                  }}
+                >
+                  Download combined registry
+                </button>
+              )}
+            </>
+          )}
           {hip > 0 && (
             <p>
               About {Math.ceil(hip * 0.28)} MB for HIP windows. A local server

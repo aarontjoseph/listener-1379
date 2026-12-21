@@ -292,6 +292,48 @@ test("offline radio workers share pending parts, respect reservations and never 
   assert.equal(readFileSync(path(2), "utf8"), "PRIVATE")
 })
 
+test("offline registry merge verifies before publishing, preserves inputs and never adds repeat counts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-merge-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const run = (id) => ({
+    id,
+    player: "Private",
+    points: 10,
+    result: references[id].measurement,
+  })
+  const a = join(dir, "a.json"),
+    b = join(dir, "b.json"),
+    out = join(dir, "combined.json")
+  const first = registry([
+    run(262),
+    { ...run(262), player: "Other", points: 25 },
+  ])
+  const second = registry([
+    run(256),
+    run(262),
+    { ...run(262), player: "Other", points: 25 },
+  ])
+  writeFileSync(a, JSON.stringify(first))
+  writeFileSync(b, JSON.stringify(second))
+  const merge = (output) =>
+    spawnSync(
+      process.execPath,
+      ["verify-registry.mjs", "--merge", output, b, a],
+      { encoding: "utf8", timeout: 15000 },
+    )
+  assert.equal(merge(out).status, 0)
+  assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), second)
+  assert.equal(merge(a).status, 1)
+  assert.deepEqual(JSON.parse(readFileSync(a, "utf8")), first)
+  for (const item of second.results) {
+    const changed = structuredClone(second)
+    changed.results.find((row) => row.id === item.id).measurement.hits++
+    writeFileSync(b, JSON.stringify(changed))
+    const path = join(dir, "bad.json")
+    assert.equal(merge(path).status, 1)
+    assert.equal(existsSync(path), false)
+  }
+})
 test("radio registry excludes private fields, groups repeats and replays both archives offline", (t) => {
   const run = (id) => ({
     id,

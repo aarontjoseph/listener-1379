@@ -1,5 +1,10 @@
 import type { Comparison } from "./cadence.mjs"
 export const traceBytes: number
+export function mergeRegistries(inputs: unknown[]): {
+  packet: ReturnType<typeof registry>
+  overlaps: number
+  files: number
+}
 export function tracePacket(
   id: number,
   channel: number,

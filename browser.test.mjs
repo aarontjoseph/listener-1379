@@ -2046,6 +2046,69 @@ test(
       },
     )
     await t.test(
+      "mobile team registries deduplicate overlapping windows before replay and refuse conflicts",
+      async () => {
+        const { registry } = await import("./registry.mjs")
+        async function run(id) {
+          const scans = await (
+            await fetch(origin + "/api/cadence/" + id)
+          ).json()
+          return {
+            player: "PrivatePilot",
+            id,
+            points: 10,
+            result: compare(scans, id),
+          }
+        }
+        const first = await run(262),
+          other = await run(256)
+        const a = registry([first])
+        const b = registry([
+          other,
+          first,
+          { ...first, player: "PrivateCheck", points: 25 },
+        ])
+        const p = await page(390, 844)
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Radio registry", { exact: true }).click()
+        const calls = []
+        p.on("request", (r) => {
+          if (r.url().includes("/api/cadence/")) calls.push(r.url())
+        })
+        const upload = () =>
+          p
+            .getByLabel("Local registry JSON")
+            .setInputFiles(
+              [a, b].map((file, i) => ({
+                name: i + ".json",
+                mimeType: "application/json",
+                buffer: Buffer.from(JSON.stringify(file)),
+              })),
+            )
+        await upload()
+        await p.getByText(/2 files · 1 duplicate/).waitFor()
+        const download = p.getByText("Download combined registry")
+        assert.equal(await download.count(), 0)
+        assert.deepEqual(calls, [])
+        await p.getByText("Verify measurements", { exact: true }).click()
+        await download.waitFor()
+        assert.equal(calls.length, 2)
+        const pending = p.waitForEvent("download")
+        await download.click()
+        assert.deepEqual(
+          JSON.parse(readFileSync(await (await pending).path(), "utf8")),
+          b,
+        )
+        a.results[0].measurement.hits++
+        await upload()
+        await p.getByText(/conflicting measurements/).waitFor()
+        assert.equal(await download.count(), 0)
+        assert.equal(calls.length, 2)
+        await p.close()
+      },
+    )
+    await t.test(
       "a second pilot verifies a real archived window and replays the evidence on mobile",
       async () => {
         const res = await fetch(origin + "/api/claim", {

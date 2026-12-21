@@ -42,6 +42,8 @@ In **Research lab → Radio registry**, select the file and review the window co
 
 For offline verification, copy the file into the extracted local app or source folder. Run `node verify-registry.mjs listener-registry.json` with Node 24. Cadence observations are bundled. HIP 35136 rows require an existing verified `hip.fil` in the working directory or a path set in `LISTENER_RECORDING`. Both verifiers hash each observation and compare two implementations against each reported measurement. They reject duplicated, reordered or inconsistent rows and never open supplied URLs. They cannot establish whether a snapshot is complete, authenticate the number of repeat checks or identify the origin of a signal. Use the network history for attribution.
 
+To combine team results, select several exports together in **Research lab → Radio registry**, then choose **Verify measurements** and **Download combined registry**. Offline, run `node verify-registry.mjs --merge combined.json first.json second.json` with an unused output filename. Both accept up to 32 files of 2 MiB each and 16 MiB total. Each distinct window is checked once. Overlaps must agree on measurements and keep the highest reported repeat count because snapshots can include the same checks. Combining files awards no credit.
+
 ## First expedition
 
 **Split a planet survey across devices.** From **Saved planets**, choose **Download planet plan**. The JSON lists all bookmarked planet systems in priority order, including completed systems. It reveals your selection. It excludes radio hosts, pilot details, reviews, credentials and budgets. You can also use the file to move a target list from the hosted beta to the local app for optional ChatGPT review.
