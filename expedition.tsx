@@ -41,7 +41,12 @@ import {
   type Comparison,
   type Scan,
 } from "./cadence.mjs"
-import { peakTiming, describeTiming, timingContext } from "./science.mjs"
+import {
+  crossings,
+  peakTiming,
+  describeTiming,
+  timingContext,
+} from "./science.mjs"
 import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { AllocationPanel } from "./AllocationPanel"
@@ -286,7 +291,30 @@ export function useResearch() {
     latestNetwork: () => snapshot.current,
   }
 }
-function Waterfall({ data }: { data: Float32Array }) {
+function Waterfall({
+  data,
+  id,
+  result,
+  peak,
+}: {
+  data: Float32Array
+  id: number
+  result: Result
+  peak: ReturnType<typeof peakTiming>
+}) {
+  const [channel, selectChannel] = useState(result.channel)
+  const [guide, setGuide] = useState(true)
+  const hits = useMemo(
+    () => (result.hits > 1 ? crossings(data, id).details : []),
+    [data, id, result.hits],
+  )
+  const selected = hits.find((hit) => hit.channel === channel) ?? result
+  const primary = selected.channel === result.channel
+  const timing = useMemo(
+    () => (primary ? peak : peakTiming(data, selected.channel)),
+    [primary, peak, data, selected.channel],
+  )
+  const left = (((selected.channel % width) + 0.5) * 100) / width + "%"
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const g = ref.current!.getContext("2d")!,
@@ -303,12 +331,77 @@ function Waterfall({ data }: { data: Float32Array }) {
     g.putImageData(img, 0, 0)
   }, [data])
   return (
-    <canvas
-      ref={ref}
-      width={width}
-      height={rows}
-      aria-label="Power by channel and time, bright amber indicates stronger power"
-    />
+    <>
+      {hits.length > 1 && (
+        <label>
+          Inspect channel
+          <select
+            aria-label="Inspect qualifying channel"
+            value={selected.channel}
+            onChange={(e) => selectChannel(Number(e.target.value))}
+          >
+            {hits.map((hit) => (
+              <option key={hit.channel} value={hit.channel}>
+                {hit.channel}
+                {hit.channel === result.channel ? " · Peak" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="powerTrace">
+        <canvas
+          ref={ref}
+          width={width}
+          height={rows}
+          aria-label="Power by channel and time, bright amber indicates stronger power"
+        />
+        {guide && <span aria-hidden="true" style={{ left }} />}
+        {guide && timing.startRow !== null && (
+          <i
+            aria-hidden="true"
+            style={{
+              left,
+              top: (timing.startRow * 100) / rows + "%",
+              height: (timing.longest * 100) / rows + "%",
+            }}
+          />
+        )}
+      </div>
+      <label>
+        <input
+          type="checkbox"
+          checked={guide}
+          onChange={(e) => setGuide(e.target.checked)}
+        />
+        Show channel guide
+      </label>
+      <div aria-live="polite">
+        <p>
+          Channel {selected.channel} · {selected.frequency.toFixed(6)} MHz ·
+          Score {selected.score} · {selected.persistent} of {rows} rows at or
+          above threshold.
+        </p>
+        <p>
+          {primary ? "Peak" : "Selected channel"} above threshold in successive
+          91-sample blocks · {timing.thirds.join(" / ")}
+        </p>
+        <p>{describeTiming(timing)}</p>
+        {timing.onGrid && <p>{gridContext(selected.channel)}</p>}
+        {!primary && (
+          <p>
+            Only the display changed. Scoring, verification and AI review still
+            use peak channel {result.channel}.
+          </p>
+        )}
+      </div>
+      {guide && (
+        <p>
+          The guide marks the selected channel. Its solid segment marks the
+          earliest of the longest stretches at or above threshold.
+        </p>
+      )}
+    </>
   )
 }
 export async function samples(id: number) {
@@ -1529,15 +1622,7 @@ export function Expedition({
                       ? "Follow-up needed"
                       : "No persistent peak"}
                   </h1>
-                  <Waterfall data={evidence.data} />
-                  <p>
-                    Peak above threshold in successive 91-sample blocks ·{" "}
-                    {timing.thirds.join(" / ")}
-                  </p>
-                  <p>{describeTiming(timing)}</p>
-                  {timing.onGrid && (
-                    <p>{gridContext(evidence.result.channel)}</p>
-                  )}
+                  <Waterfall key={evidence.id} {...evidence} peak={timing} />
                   <p>Green Bank Telescope · RA 108.9586° · Dec +47.2389°</p>
                   <p>
                     High to low frequency → &nbsp; Time ↓ &nbsp; Brightness

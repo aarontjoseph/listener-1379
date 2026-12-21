@@ -346,6 +346,27 @@ main:has(.welcome)
   height: 220px;
   image-rendering: pixelated;
 }
+.console .powerTrace {
+  position: relative;
+  overflow: hidden;
+}
+.console .powerTrace canvas {
+  display: block;
+}
+.console .powerTrace > span,
+.console .powerTrace > i {
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  height: 100%;
+  border-left: 1px dashed white;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 0 2px #000);
+}
+.console .powerTrace > i {
+  border-left: 3px solid #57ffe1;
+  min-height: 1px;
+}
 summary {
   cursor: pointer;
   color: var(--a);

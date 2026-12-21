@@ -2989,6 +2989,33 @@ test(
         )
         for (const row of rows)
           assert.ok(row.matches(runs.find((r) => r.id === row.id).result))
+        await flags.filter({ hasText: "#111 ·" }).click()
+        await p.getByText("HIP 35136 / WINDOW 111", { exact: true }).waitFor()
+        const channel = p.getByLabel("Inspect qualifying channel")
+        assert.equal(await channel.inputValue(), "28340")
+        await channel.selectOption("28327")
+        await p.getByText(/194 of 273 rows/).waitFor()
+        await p
+          .getByText(/59 intervals .*Longest stretch · 10 samples .*72–81/)
+          .waitFor()
+        const segment = await p
+          .locator(".powerTrace i")
+          .evaluate((el) =>
+            [el.style.left, el.style.top, el.style.height].map(parseFloat),
+          )
+        for (const [i, expected] of [
+          ((28327 % 256) + 0.5) / 256,
+          72 / 273,
+          10 / 273,
+        ].entries())
+          assert.ok(Math.abs(segment[i] - expected * 100) < 0.001)
+        await p.getByLabel("Show channel guide").uncheck()
+        assert.equal(
+          await p.locator(".powerTrace i, .powerTrace span").count(),
+          0,
+        )
+        assert.equal(await channel.inputValue(), "28327")
+        await p.locator('button[title="Close mission"]').click()
         await flags.first().click()
         await p.getByText("HIP 35136 / WINDOW 7", { exact: true }).waitFor()
         assert.equal(reviews.length, before)
