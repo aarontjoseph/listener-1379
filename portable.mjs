@@ -48,13 +48,36 @@ for (const name of readdirSync("node_modules/jose/dist/webapi", {
   const path = name.replaceAll("\\", "/")
   if (/^[\w/-]+\.js$/.test(path)) add("node_modules/jose/dist/webapi/" + path)
 }
+entries["Listener/Start-Listener.cmd"] = Buffer.from(
+  [
+    "@echo off",
+    "setlocal DisableDelayedExpansion",
+    "title Listener 1379",
+    'if not exist "%~dp0listener.mjs" (',
+    "  echo Extract the entire Listener ZIP before starting.",
+    "  pause",
+    "  exit /b 1",
+    ")",
+    "where.exe node.exe >nul 2>&1",
+    "if errorlevel 1 (",
+    "  echo Install Node.js 24 or newer from https://nodejs.org/ and try again.",
+    "  pause",
+    "  exit /b 1",
+    ")",
+    'node.exe "%~dp0listener.mjs" --open',
+    "if errorlevel 1 pause",
+    "",
+  ].join("\r\n"),
+)
 entries["Listener/START-HERE.txt"] = Buffer.from(`Listener 1379
 Extract the entire ZIP into a private writable folder. Use Node.js 24.
-In the Listener directory run
+On Windows, double-click Start-Listener.cmd to open AI setup.
+Keep the terminal open while using Listener. Press Ctrl+C to stop.
+On other systems or to start from a terminal in the Listener folder run
 
-  node listener.mjs
+  node listener.mjs --open
 
-Open http://127.0.0.1:5190/?setup=ai on this computer.
+If no page opens, visit http://127.0.0.1:5190/?setup=ai on this computer.
 To contribute radio results, use Network > Join public beta before enabling reviews.
 Only enable AI after checking your plan and daily token allowance.
 To check the installation without signing in, run node listener.mjs --check.

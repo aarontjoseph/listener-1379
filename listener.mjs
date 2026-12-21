@@ -1,14 +1,17 @@
 import { fileURLToPath } from "node:url"
 import { once } from "node:events"
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { join } from "node:path"
 
 const check = process.argv[2] === "--check"
 const checkAuth = process.argv[2] === "--check-auth"
+const openSetup = process.argv[2] === "--open"
 if (
   process.argv.length > 3 ||
-  (process.argv.length === 3 && !check && !checkAuth)
+  (process.argv.length === 3 && !check && !checkAuth && !openSetup)
 ) {
-  console.error("Usage: node listener.mjs [--check | --check-auth]")
+  console.error("Usage: node listener.mjs [--open | --check | --check-auth]")
   process.exit(2)
 }
 if (Number(process.versions.node.split(".")[0]) < 24) {
@@ -31,6 +34,33 @@ if (checkAuth) {
     process.exitCode = 1
   }
 } else await runLocal()
+
+// Only open our own loopback setup page after binding the port. Never send a
+// participant identity or authorization URL to a shell or browser launcher.
+function openBrowser(url) {
+  const fallback = () =>
+    console.error("Open the local link printed above manually.")
+  try {
+    const command =
+      process.platform === "win32"
+        ? join(process.env.SystemRoot, "explorer.exe")
+        : process.platform === "darwin"
+          ? "/usr/bin/open"
+          : "xdg-open"
+    const child = spawn(command, [url], {
+      shell: false,
+      stdio: "ignore",
+      windowsHide: true,
+    })
+    child.once("error", fallback)
+    child.once("exit", (code) => {
+      if (code) fallback()
+    })
+    child.unref()
+  } catch {
+    fallback()
+  }
+}
 
 async function runLocal() {
   process.env.HOST = "127.0.0.1"
@@ -156,6 +186,7 @@ async function runLocal() {
     } else {
       console.log("Open " + origin + "/?setup=ai in your browser.")
       console.log("Keep this terminal open. Press Ctrl+C to stop Listener.")
+      if (openSetup) openBrowser(origin + "/?setup=ai")
     }
   } catch (error) {
     server?.close()

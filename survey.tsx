@@ -3928,12 +3928,15 @@ export function Survey({
                     and extract it into a private folder.
                   </li>
                   <li>
-                    With Node.js 24 installed, open a terminal in the Listener
-                    folder and run <code>node listener.mjs</code>.
+                    Install Node.js 24 or newer. On Windows, double-click{" "}
+                    <code>Start-Listener.cmd</code>. On other systems, run{" "}
+                    <code>node listener.mjs --open</code> in the extracted
+                    Listener folder.
                   </li>
                   <li>
-                    Open the local app above and select Continue with ChatGPT.
-                    Approval and a daily budget are separate steps.
+                    Keep the terminal open. In the local app, select Continue
+                    with ChatGPT. Use the link above if no page opens. Approval
+                    and a daily budget are separate steps.
                   </li>
                 </ol>
                 {followUp}

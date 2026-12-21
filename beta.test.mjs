@@ -601,6 +601,83 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   assert.equal(existsSync(join(root, "hip.fil")), false)
   assert.equal(existsSync(join(root, "listener.sqlite")), false)
 })
+test("portable launcher opens only the listening loopback setup page and supports a manual fallback", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener launch-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const files = unzipSync(readFileSync("dist/listener-local.zip"))
+  const script = Buffer.from(files["Listener/Start-Listener.cmd"]).toString()
+  assert.ok(script.includes('node.exe "%~dp0listener.mjs" --open\r\n'))
+  assert.match(script, /Install Node.js 24/)
+  for (const [name, content] of Object.entries(files)) {
+    assert.match(name, /^Listener\/[\w@.\/-]+$/)
+    assert.ok(!name.includes(".."))
+    const file = join(dir, name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, content, { flag: "wx" })
+  }
+  const root = join(dir, "Listener")
+  // Use an ephemeral port and intercept the OS launcher. No browser, real
+  // installation, model connection or participant database is involved.
+  writeFileSync(
+    join(root, "launch-fixture.mjs"),
+    `
+    import {Server} from "node:net"
+    import child from "node:child_process"
+    import {syncBuiltinESMExports} from "node:module"
+    import {EventEmitter} from "node:events"
+    import assert from "node:assert/strict"
+    const listen=Server.prototype.listen
+    let server
+    Server.prototype.listen=function(port,host){
+      assert.equal(port,5190)
+      assert.equal(host,"127.0.0.1")
+      server=this
+      return listen.call(this,0,host)
+    }
+    child.spawn=(command,args,options)=>{
+      const fake=new EventEmitter()
+      fake.unref=()=>{}
+      setImmediate(async()=>{
+        assert.equal(server.listening,true)
+        const url="http://127.0.0.1:"+server.address().port+"/?setup=ai"
+        assert.deepEqual(args,[url])
+        assert.equal(options.shell,false)
+        assert.equal((await fetch(url)).status,200)
+        console.log("Verified local launch")
+        if(process.env.TEST_FALLBACK) fake.emit("error",new Error("PRIVATE details"))
+        server.close()
+      })
+      return fake
+    }
+    syncBuiltinESMExports()
+  `,
+  )
+  for (const fallback of ["", "1"]) {
+    const win = process.platform === "win32"
+    const result = spawnSync(
+      win ? process.env.ComSpec : process.execPath,
+      win ? ["/d", "/c", "Start-Listener.cmd"] : ["listener.mjs", "--open"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: "--import=./launch-fixture.mjs",
+          TEST_FALLBACK: fallback,
+        },
+      },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /Verified local launch/)
+    assert.equal(result.stderr.includes("manually"), Boolean(fallback))
+    assert.doesNotMatch(
+      result.stdout + result.stderr,
+      /PRIVATE|authorize\?|code_challenge|Bearer/,
+    )
+  }
+})
 import { manifest, verifyCampaigns, identity } from "./campaigns.mjs"
 
 test("release manifest binds every input to a stable campaign and frozen measurements", async () => {
