@@ -3187,6 +3187,43 @@ test(
         assert.equal(reviews[before].input, prompt)
         await scope.selectOption("run")
         assert.equal(await size.getAttribute("max"), "3")
+        await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({ json: { url: origin + "/?discovery=connected" } }),
+        )
+        const reconnect = async (empty = false) => {
+          await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+          await p.getByText("Continue with ChatGPT", { exact: true }).click()
+          await p
+            .getByText(/Only selected windows still awaiting review/)
+            .waitFor()
+          await p.getByText(/ChatGPT connected/).waitFor()
+          assert.equal(await scope.inputValue(), "returned")
+          if (!empty) assert.equal(await size.inputValue(), "1")
+          assert.ok(
+            await p
+              .getByText("Enable automatic reviews", { exact: true })
+              .isDisabled(),
+          )
+        }
+        await reconnect()
+        assert.equal(await size.getAttribute("max"), "3")
+        const saved = p.getByLabel("Saved radio window")
+        assert.equal(await saved.locator('option[value="262"]').count(), 0)
+        await saved.selectOption("110")
+        await reconnect()
+        assert.equal(await size.getAttribute("max"), "1")
+        await p.getByText(/Next is HIP 35136 #111/).waitFor()
+        await scope.selectOption("all")
+        assert.equal(await size.getAttribute("max"), "4")
+        await saved.selectOption("110")
+        runs.find((row) => row.id === 110).player = "Another pilot"
+        await reconnect(true)
+        await p.getByText(/No unreviewed windows in this selection/).waitFor()
+        assert.equal(await size.count(), 0)
+        await scope.selectOption("all")
+        assert.equal(await size.getAttribute("max"), "3")
+        assert.equal(reviews.length, before + 1)
         assert.equal(claims, 4)
         await p.close()
       },
@@ -4069,7 +4106,7 @@ test(
         assert.equal(reviews.length, initial + 1)
         assert.equal(
           await p.evaluate(() =>
-            sessionStorage.getItem("planet-review-return"),
+            sessionStorage.getItem("review-return"),
           ),
           null,
         )
@@ -4080,7 +4117,7 @@ test(
         for (const outcome of ["connected", "denied"]) {
           await p.evaluate((expired) => {
             sessionStorage.setItem(
-              "planet-review-return",
+              "review-return",
               JSON.stringify({ at: Date.now() - (expired ? 660000 : 0), plan: null }),
             )
           }, outcome === "connected")
@@ -4088,7 +4125,7 @@ test(
           await p.getByText(/ChatGPT connected/).waitFor()
           assert.equal(await restored.count(), 0)
           assert.equal(
-            await p.evaluate(() => sessionStorage.getItem("planet-review-return")),
+            await p.evaluate(() => sessionStorage.getItem("review-return")),
             null,
           )
         }

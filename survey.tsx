@@ -65,6 +65,7 @@ const radioScopes = {
   unmatched: "Flags without close matches",
   run: "This run only",
   runUnmatched: "This run · No close match",
+  returned: "Selected before sign-in",
 }
 type RadioScope = keyof typeof radioScopes
 type ScanTask = {
@@ -506,7 +507,7 @@ function ReviewInput({ review }: Pick<Report, "review">) {
 }
 type Records = Record<string, Report>
 const logKey = workspaceKey("survey1")
-const returnKey = workspaceKey("planet-review-return")
+const returnKey = workspaceKey("review-return")
 function takeReviewScope() {
   try {
     const raw = sessionStorage.getItem(returnKey)
@@ -516,12 +517,24 @@ function takeReviewScope() {
       new URLSearchParams(location.search).get("discovery") !== "connected"
     )
       return
-    const { at, plan } = JSON.parse(raw)
+    const { at, plan, windows } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
-    return new Set(
-      plan === null ? [] : parsePlan(JSON.stringify(plan), planetCatalog),
-    )
+    if (windows !== undefined) {
+      const range = scope(undefined)!
+      if (
+        !Array.isArray(windows) ||
+        windows.length > range.end ||
+        !windows.every((id) => contains(range, id))
+      )
+        return
+      return { windows: new Set<number>(windows) }
+    }
+    return {
+      hosts: new Set(
+        plan === null ? [] : parsePlan(JSON.stringify(plan), planetCatalog),
+      ),
+    }
   } catch {
     return
   }
@@ -1133,6 +1146,7 @@ export function useSurvey(
     }
   }, [stopWhenHidden])
   const [radioScope, setRadioScope] = useState<RadioScope>("all")
+  const [returnedWindows, setReturnedWindows] = useState<Set<number>>()
   const [runReview, setRunReview] = useState(false)
   const [returnedHosts, setReturnedHosts] = useState<Set<string>>()
   const pendingRadio = useMemo(() => {
@@ -1155,6 +1169,7 @@ export function useSurvey(
   const currentRun =
     runPilot.current === network.network.player ? radioReceipts.current : null
   const scopedRadio = pendingRadio.filter((r) => {
+    if (radioScope === "returned") return returnedWindows?.has(r.id)
     if (radioScope === "all") return true
     if (radioScope === "flags") return r.result.hits > 0
     if (radioScope === "run") return currentRun?.has(r.id)
@@ -2008,6 +2023,8 @@ export function useSurvey(
     records,
     radioReceipts: currentRun,
     radioScope,
+    returnedWindows,
+    setReturnedWindows,
     setRadioScope,
     hasPendingRadio: pendingRadio.length > 0,
     networkRuns: network.network.runs,
@@ -2158,6 +2175,8 @@ export function useSurvey(
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
+      setReturnedWindows(undefined)
+      if (radioScope === "returned") setRadioScope("all")
       setReturnedHosts(undefined)
       setRunReview(false)
       radioReceipts.current.clear()
@@ -2657,12 +2676,22 @@ export function Survey({
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
       try {
         sessionStorage.removeItem(returnKey)
-        if (a.runReview) {
-          const names = a.reviewMatches.map((t) => t.hostname)
+        if (a.runReview || a.teamReview) {
+          const names = selectedHost
+            ? [selectedHost]
+            : a.reviewMatches.map((t) => t.hostname)
           const plan = names.length ? planetPlan(planetCatalog, names) : null
           sessionStorage.setItem(
             returnKey,
             JSON.stringify({ at: Date.now(), plan }),
+          )
+        } else if (selectedRun || a.radioScope !== "all") {
+          const windows = selectedRun
+            ? [selectedRun.id]
+            : a.savedQueues.radio.map((r) => r.id)
+          sessionStorage.setItem(
+            returnKey,
+            JSON.stringify({ at: Date.now(), windows }),
           )
         }
       } catch {
@@ -2728,10 +2757,13 @@ export function Survey({
   }, [c.provider])
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
-    const hosts = loopback && takeReviewScope()
-    if (hosts) {
-      a.setReturnedHosts(hosts)
+    const restored = loopback ? takeReviewScope() : undefined
+    if (restored?.hosts) {
+      a.setReturnedHosts(restored.hosts)
       a.setRunReview(true)
+    } else if (restored?.windows) {
+      a.setReturnedWindows(restored.windows)
+      a.setRadioScope("returned")
     }
     if (callback) {
       setRecovery(
@@ -4202,6 +4234,17 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {loopback &&
+                    c.provider === "ChatGPT" &&
+                    !a.runReview &&
+                    !a.auto &&
+                    (a.teamReview || selectedRun || a.radioScope !== "all") && (
+                      <p>
+                        This tab keeps the selected{" "}
+                        {a.teamReview ? "planet names" : "radio window numbers"}{" "}
+                        for up to 10 minutes during sign-in. Reviews stay off.
+                      </p>
+                    )}
                   {a.teamReview && !a.auto && (
                     <p role="status">
                       {a.plan.length
@@ -4229,18 +4272,23 @@ export function Survey({
                               changeBatch(1)
                             }}
                           >
-                            {Object.entries(radioScopes).map(([key, label]) => (
-                              <option
-                                key={key}
-                                value={key}
-                                disabled={
-                                  key.startsWith("run") &&
-                                  !a.radioReceipts?.size
-                                }
-                              >
-                                {label}
-                              </option>
-                            ))}
+                            {Object.entries(radioScopes)
+                              .filter(
+                                ([key]) =>
+                                  key !== "returned" || a.returnedWindows,
+                              )
+                              .map(([key, label]) => (
+                                <option
+                                  key={key}
+                                  value={key}
+                                  disabled={
+                                    key.startsWith("run") &&
+                                    !a.radioReceipts?.size
+                                  }
+                                >
+                                  {label}
+                                </option>
+                              ))}
                           </select>
                         </label>
                         {a.radioScope !== "all" && (
@@ -4249,6 +4297,8 @@ export function Survey({
                               "No unreviewed windows in this selection. "}
                             {a.radioScope.startsWith("run") &&
                               "Only windows accepted in the latest automatic run in this tab. "}
+                            {a.radioScope === "returned" &&
+                              "Only selected windows still awaiting review for this pilot. A new run or reload clears this selection. "}
                             {(a.radioScope === "unmatched" ||
                               a.radioScope === "runUnmatched") &&
                               "Flags with missing comparisons are excluded. Interference remains possible. "}
@@ -4532,7 +4582,12 @@ export function Survey({
                   )}
                   <button
                     className="primary"
-                    disabled={a.runReview || unavailable || remaining < minimum}
+                    disabled={
+                      a.runReview ||
+                      a.radioScope === "returned" ||
+                      unavailable ||
+                      remaining < minimum
+                    }
                     onClick={() => {
                       if (a.enable()) open("")
                     }}
