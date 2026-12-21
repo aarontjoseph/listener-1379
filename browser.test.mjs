@@ -2866,10 +2866,27 @@ test(
         const player = "Listener"
         const runs = []
         const windows = [2, 110, 3, 6, 10]
+        const previous = {
+          player,
+          id: 262,
+          points: 10,
+          at: 1,
+          probe: "earlier",
+          result: compare(
+            await (await fetch(origin + "/api/cadence/262")).json(),
+            262,
+          ),
+        }
         let claims = 0
         await p.route(origin + "/api/state", (r) =>
           r.fulfill({
-            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+            json: {
+              player,
+              runs: [previous, ...runs],
+              active: [],
+              reviews: [],
+              leaderboard: [],
+            },
           }),
         )
         await p.route(origin + "/api/claim", (r) => {
@@ -2931,6 +2948,40 @@ test(
         await flags.first().click()
         await p.getByText("HIP 35136 / WINDOW 7", { exact: true }).waitFor()
         assert.equal(reviews.length, before)
+        await p.locator('button[title="Close mission"]').click()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const scope = p.getByLabel("Radio review scope")
+        assert.equal(await scope.inputValue(), "all")
+        const size = p.getByLabel("Maximum reviews")
+        assert.equal(await size.getAttribute("max"), "5")
+        await size.fill("4")
+        await scope.selectOption("flags")
+        assert.equal(await size.inputValue(), "1")
+        assert.equal(await size.getAttribute("max"), "4")
+        await scope.selectOption("run")
+        assert.equal(
+          await p
+            .getByLabel("Saved radio window")
+            .locator('option[value="262"]')
+            .count(),
+          0,
+        )
+        await scope.selectOption("runUnmatched")
+        assert.equal(await size.getAttribute("max"), "1")
+        await p.getByText(/Next is HIP 35136 #7/).waitFor()
+        await p.getByText("Replay and preview prompt", { exact: true }).click()
+        const prompt = await p.locator(".autoScan pre").textContent()
+        assert.equal(reviews.length, before)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Review saved windows", { exact: true }).click()
+        await p.getByText(/No unreviewed windows in this selection/).waitFor()
+        assert.equal(await size.count(), 0)
+        assert.equal(reviews.length, before + 1)
+        assert.equal(reviews[before].input, prompt)
+        await scope.selectOption("run")
+        assert.equal(await size.getAttribute("max"), "3")
+        assert.equal(claims, 4)
         await p.close()
       },
     )

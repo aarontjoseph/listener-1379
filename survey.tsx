@@ -59,6 +59,14 @@ function separation(target: Star, center: Star | null) {
   return Math.hypot(x - cx, y - cy, z - cz)
 }
 type SavedMode = "radio" | "published" | "estimated" | "tess"
+const radioScopes = {
+  all: "All windows",
+  flags: "Flags only",
+  unmatched: "Flags without close matches",
+  run: "This run only",
+  runUnmatched: "This run · No close match",
+}
+type RadioScope = keyof typeof radioScopes
 type ScanTask = {
   target: Star
   automatic?: AutoMode
@@ -1103,6 +1111,7 @@ export function useSurvey(
       document.removeEventListener("visibilitychange", hidden)
     }
   }, [stopWhenHidden])
+  const [radioScope, setRadioScope] = useState<RadioScope>("all")
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1120,11 +1129,20 @@ export function useSurvey(
   // Scope both the prompt preview and the actual batch, including when
   // the last match is reviewed or a replacement file is still being read.
   const teamReview = scanMode === "Team"
+  const currentRun =
+    runPilot.current === network.network.player ? radioReceipts.current : null
+  const scopedRadio = pendingRadio.filter((r) => {
+    if (radioScope === "all") return true
+    if (radioScope === "flags") return r.result.hits > 0
+    if (radioScope === "run") return currentRun?.has(r.id)
+    if (radioScope === "runUnmatched" && !currentRun?.has(r.id)) return false
+    return archiveMatch(r.id, r.result) === "unmatched"
+  })
   const reviewMatches = teamReview
     ? pendingMatches.filter((s) => teamPool.includes(s))
     : pendingMatches
   const savedQueues = {
-    radio: teamReview ? [] : pendingRadio,
+    radio: teamReview ? [] : scopedRadio,
     tess: useMemo(
       () =>
         teamReview
@@ -1952,10 +1970,10 @@ export function useSurvey(
   ])
   return {
     records,
-    radioReceipts:
-      runPilot.current === network.network.player
-        ? radioReceipts.current
-        : null,
+    radioReceipts: currentRun,
+    radioScope,
+    setRadioScope,
+    hasPendingRadio: pendingRadio.length > 0,
     networkRuns: network.network.runs,
     runPlayer: runPilot.current,
     savedTargets,
@@ -2358,9 +2376,12 @@ export function Survey({
   const savedModes = (
     ["radio", "published", "estimated", "tess"] as const
   ).filter((key) => a.savedQueues[key].length)
-  const savedMode = savedModes.includes(savedChoice)
-    ? savedChoice
-    : savedModes[0]
+  const savedMode =
+    !a.teamReview && a.radioScope !== "all"
+      ? "radio"
+      : savedModes.includes(savedChoice)
+        ? savedChoice
+        : savedModes[0]
   const [hostChoice, chooseHost] = useState("")
   const [radioChoice, chooseRadio] = useState<number>()
   const selectedRun =
@@ -4071,29 +4092,76 @@ export function Survey({
                       full Log.
                     </p>
                   )}
-                  {nextSaved && !a.auto && (
-                    <div className="autoScan">
-                      <strong>Review completed scans</strong>
-                      {savedModes.length > 1 && (
+                  {!a.auto &&
+                    !a.teamReview &&
+                    (a.hasPendingRadio || a.radioScope !== "all") && (
+                      <>
                         <label>
-                          Review targets
+                          Radio review scope
                           <select
-                            aria-label="Review targets"
-                            value={savedMode}
+                            aria-label="Radio review scope"
+                            value={a.radioScope}
+                            style={{ flex: 1, minWidth: 0 }}
                             onChange={(e) => {
-                              chooseSaved(e.target.value as SavedMode)
-                              chooseHost("")
+                              a.setRadioScope(e.target.value as RadioScope)
+                              chooseSaved("radio")
+                              chooseRadio(undefined)
                               changeBatch(1)
                             }}
                           >
-                            {savedModes.map((key) => (
-                              <option value={key} key={key}>
-                                {savedTitles[key]} · {a.savedQueues[key].length}
+                            {Object.entries(radioScopes).map(([key, label]) => (
+                              <option
+                                key={key}
+                                value={key}
+                                disabled={
+                                  key.startsWith("run") &&
+                                  !a.radioReceipts?.size
+                                }
+                              >
+                                {label}
                               </option>
                             ))}
                           </select>
                         </label>
-                      )}
+                        {a.radioScope !== "all" && (
+                          <p role="status">
+                            {a.savedQueues.radio.length === 0 &&
+                              "No unreviewed windows in this selection. "}
+                            {a.radioScope.startsWith("run") &&
+                              "Only windows accepted in the latest automatic run in this tab. "}
+                            {(a.radioScope === "unmatched" ||
+                              a.radioScope === "runUnmatched") &&
+                              "Flags with missing comparisons are excluded. Interference remains possible. "}
+                            Select All windows to restore other review targets.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  {nextSaved && !a.auto && (
+                    <div className="autoScan">
+                      <strong>Review completed scans</strong>
+                      {savedModes.length > 1 &&
+                        (a.teamReview || a.radioScope === "all") && (
+                          <label>
+                            Review targets
+                            <select
+                              aria-label="Review targets"
+                              value={savedMode}
+                              onChange={(e) => {
+                                chooseSaved(e.target.value as SavedMode)
+                                chooseHost("")
+                                changeBatch(1)
+                              }}
+                            >
+                              {savedModes.map((key) => (
+                                <option value={key} key={key}>
+                                  {savedTitles[key]} ·{" "}
+                                  {a.savedQueues[key].length}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                       {savedHosts.length > 1 && (
                         <label>
                           {savedMode === "tess"
