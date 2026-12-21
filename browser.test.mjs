@@ -3015,6 +3015,34 @@ test(
           0,
         )
         assert.equal(await channel.inputValue(), "28327")
+        await p.getByText("Inspect power over time").click()
+        await p.getByLabel("Observation row").fill("72")
+        await p.getByText(/Row 72 · .*At or above threshold/).waitFor()
+        const traceDownload = p.waitForEvent("download")
+        await p.getByText("Download channel trace").click()
+        const tracePacket = JSON.parse(
+          readFileSync(await (await traceDownload).path(), "utf8"),
+        )
+        assert.equal(tracePacket.channel, 28327)
+        assert.equal(tracePacket.window, 111)
+        assert.equal(tracePacket.trace.length, 273)
+        assert.equal(tracePacket.trace.filter((r) => r.bright).length, 194)
+        assert.equal(tracePacket.trace[82].bright, false)
+        assert.equal(
+          tracePacket.windowSha256,
+          JSON.parse(raw).results.find((r) => r.id === 110).windowSha256,
+        )
+        assert.doesNotMatch(
+          JSON.stringify(tracePacket),
+          /"player"|"probe"|"review"|"ai"/,
+        )
+        await channel.selectOption("28340")
+        const profile = p.getByRole("img", {
+          name: /Relative power for channel 28340/,
+        })
+        await profile.waitFor()
+        assert.ok((await profile.boundingBox()).height > 80)
+        assert.equal(await p.getByLabel("Observation row").inputValue(), "72")
         await p.locator('button[title="Close mission"]').click()
         await flags.first().click()
         await p.getByText("HIP 35136 / WINDOW 7", { exact: true }).waitFor()

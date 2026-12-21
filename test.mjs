@@ -2328,7 +2328,7 @@ test("ChatGPT uses only final assistant text and retains metered refusals withou
 })
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
-import { stability, peakTiming } from "./science.mjs"
+import { stability, peakTiming, channelTrace } from "./science.mjs"
 import { createHash } from "node:crypto"
 test("HIP grid persists across shifted boundaries with the same neighboring channels", async () => {
   assert.equal(gridIds.length, 64)
@@ -2479,6 +2479,19 @@ test("full HIP archive reproduces the peak grid and intermittent secondary chann
   assert.deepEqual([flagged, aligned], [63, 62])
   const data = slice(110)
   const fragmented = peakTiming(data, 28327)
+  const trace = channelTrace(data, 110, 28327)
+  assert.equal(trace.length, rows)
+  assert.equal(trace.filter((r) => r.bright).length, 194)
+  assert.ok(trace.slice(72, 82).every((r) => r.bright))
+  assert.equal(trace[71].bright || trace[82].bright, false)
+  assert.equal(trace[72].power, data[72 * width + (28327 % width)])
+  assert.equal(
+    trace[72].baseline,
+    Array.from(data.slice(72 * width, 73 * width)).sort((a, b) => a - b)[128],
+  )
+  assert.throws(() => channelTrace(data, 111, 28327))
+  assert.throws(() => channelTrace(data.slice(1), 110, 28327))
+  assert.throws(() => channelTrace(data.slice().fill(NaN, 0, 1), 110, 28327))
   assert.deepEqual(
     [fragmented.runs, fragmented.longest, fragmented.startRow],
     [59, 10, 72],
@@ -2487,7 +2500,8 @@ test("full HIP archive reproduces the peak grid and intermittent secondary chann
 test("local sign-in diagnostics only refresh public keys and suppress upstream details", async (t) => {
   const db = new DatabaseSync(":memory:")
   t.after(() => db.close())
-  let attempts = 0, requests = 0
+  let attempts = 0,
+    requests = 0
   const chat = connection(db, () => requests++, {
     async reload() {
       if (++attempts === 1) throw Error("private transport details")
@@ -2496,16 +2510,31 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
   })
   const host = "127.0.0.1:5190"
   const local = "http://" + host
-  const check = origin => chat({
-    headers: { host, origin },
-    socket: {localAddress: "127.0.0.1", remoteAddress: "127.0.0.1", localPort: 5190},
-  }, {setHeader(name) { assert.notEqual(name,"Set-Cookie") }}, "/api/chat/check-issuer", {}, (result, status = 200) => ({result,status}))
-  assert.equal((await check("https://example.com")).status,403)
-  assert.equal(attempts,0)
-  for(const reachable of [false,false,true])
-    assert.deepEqual(await check(local), {status:200,result:{reachable}})
-  assert.equal(requests,0)
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,0)
+  const check = (origin) =>
+    chat(
+      {
+        headers: { host, origin },
+        socket: {
+          localAddress: "127.0.0.1",
+          remoteAddress: "127.0.0.1",
+          localPort: 5190,
+        },
+      },
+      {
+        setHeader(name) {
+          assert.notEqual(name, "Set-Cookie")
+        },
+      },
+      "/api/chat/check-issuer",
+      {},
+      (result, status = 200) => ({ result, status }),
+    )
+  assert.equal((await check("https://example.com")).status, 403)
+  assert.equal(attempts, 0)
+  for (const reachable of [false, false, true])
+    assert.deepEqual(await check(local), { status: 200, result: { reachable } })
+  assert.equal(requests, 0)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n, 0)
 })
 
 test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
@@ -3557,14 +3586,14 @@ test("leaderboard filters periods and retains contribution-time team credit", as
 })
 test("batch sizing fits the ranked prefix within both allowances without substituting targets", async () => {
   const { fittingReviews } = await import("./allocation.ts")
-  const plan = [3000, 4000, 2000].map(reserve => ({ reserve }))
+  const plan = [3000, 4000, 2000].map((reserve) => ({ reserve }))
   assert.equal(fittingReviews(plan, 9000, 0), 3)
   assert.equal(fittingReviews(plan, 7000, 8000), 2)
   assert.equal(fittingReviews(plan, 9000, 5000), 1)
   assert.equal(fittingReviews(plan, 2999, 0), 0)
   assert.equal(fittingReviews(plan, 0, 9000), 0)
   assert.equal(fittingReviews(plan, 9000, NaN), 0)
-  assert.equal(fittingReviews([{reserve:0}], 9000, 0), 0)
+  assert.equal(fittingReviews([{ reserve: 0 }], 9000, 0), 0)
 })
 
 test("daily allocation is opt-in and accounts for interrupted, oversized and unmetered reviews", async (t) => {

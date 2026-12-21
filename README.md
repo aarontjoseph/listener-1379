@@ -136,6 +136,8 @@ In Missions choose a radio target and deploy. HIP 35136 offers 256 windows, each
 
 Explore the resulting waterfall and download a row-major float32 little-endian slice. In HIP 35136 windows with multiple qualifying channels, use **Inspect channel** to compare their timing. The guide marks the selected frequency and its first longest stretch at or above 1.25 times the row median. In window 111, compare peak channel 28340 with intermittent channel 28327. This local comparison leaves the submitted peak, points and AI input unchanged.
 
+Expand **Inspect power over time** under the waterfall to move through all 273 rows. Changing channels preserves the row so you can compare the same moment. **Download channel trace** saves raw power, the upper median of each 256-channel row, relative power and threshold status along with the campaign key and window checksum. Rows and channels start at zero. Window numbers start at one.
+
 Network shows the public leaderboard, investigations, history and active probes. A pilot can hold up to three leases. The star cloud runs parallel radio analysis in Web Workers. Available slots are capped at three and reduced for devices with fewer logical cores. Set a lower count on the home map. Auto scan spreads probes across available stars first within each priority level. When fewer stars are available, probes can scan separate windows at the same star. Each probe follows its own dotted arc from Sol, which disappears when that task ends. Model reviews stay sequential. The server reprocesses each new result, caches reference values in memory and rejects mismatches. Scores are for validated matches. They cannot prove a person spent compute or prevent multiple identities.
 
 ## Shared work

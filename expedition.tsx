@@ -42,6 +42,7 @@ import {
   type Scan,
 } from "./cadence.mjs"
 import {
+  channelTrace,
   crossings,
   peakTiming,
   describeTiming,
@@ -291,6 +292,98 @@ export function useResearch() {
     latestNetwork: () => snapshot.current,
   }
 }
+function ChannelProfile({
+  data,
+  id,
+  channel,
+  frequency,
+}: {
+  data: Float32Array
+  id: number
+  channel: number
+  frequency: number
+}) {
+  const trace = useMemo(
+    () => channelTrace(data, id, channel),
+    [data, id, channel],
+  )
+  const [row, setRow] = useState(0)
+  const sample = trace[row]
+  const top = Math.max(1.5, ...trace.map((r) => r.ratio))
+  const y = (ratio: number) => 96 - (92 * ratio) / top
+  function download() {
+    const packet = {
+      schema: "listener-channel-trace-1",
+      ...identity(id),
+      source,
+      window: id + 1,
+      channel,
+      frequencyMHz: frequency,
+      description:
+        "Zero-based rows. Baseline is the upper median of 256 powers. Bright means power / baseline >= 1.25. No source identification.",
+      trace,
+    }
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(packet, null, 2)], { type: "application/json" }),
+    )
+    link.download = "listener-channel-" + channel + ".json"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  return (
+    <details>
+      <summary>Inspect power over time</summary>
+      <p>
+        Channel {channel} · Power relative to each row’s median. The dashed line
+        marks 1.25×. Time runs left to right.
+      </p>
+      <svg
+        viewBox="-3 0 278 100"
+        role="img"
+        aria-label={
+          "Relative power for channel " + channel + " across 273 rows"
+        }
+        style={{
+          width: "100%",
+          height: "auto",
+          strokeWidth: 1,
+          background: "#070f18",
+        }}
+      >
+        <line
+          x2={rows - 1}
+          y1={y(1.25)}
+          y2={y(1.25)}
+          stroke="#ffc470"
+          strokeDasharray="3 2"
+        />
+        <polyline
+          points={trace.map((r) => r.row + "," + y(r.ratio)).join(" ")}
+          stroke="#57ffe1"
+          fill="none"
+        />
+        <line x1={row} x2={row} y2="100" stroke="white" opacity=".65" />
+        <circle cx={row} cy={y(sample.ratio)} r="2" fill="white" />
+      </svg>
+      <input
+        aria-label="Observation row"
+        style={{ width: "100%" }}
+        type="range"
+        min={0}
+        max={rows - 1}
+        step={1}
+        value={row}
+        onChange={(e) => setRow(Number(e.target.value))}
+      />
+      <p aria-live="polite">
+        Row {row} · {sample.ratio.toFixed(4)}× ·{" "}
+        {sample.bright ? "At or above threshold" : "Below threshold"}
+      </p>
+      <button onClick={download}>Download channel trace</button>
+    </details>
+  )
+}
 function Waterfall({
   data,
   id,
@@ -376,6 +469,12 @@ function Waterfall({
         />
         Show channel guide
       </label>
+      <ChannelProfile
+        data={data}
+        id={id}
+        channel={selected.channel}
+        frequency={selected.frequency}
+      />
       <div aria-live="polite">
         <p>
           Channel {selected.channel} · {selected.frequency.toFixed(6)} MHz ·

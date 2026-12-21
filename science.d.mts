@@ -23,6 +23,17 @@ export function analyze(
   hits: number
 }
 export function stability(data: Float32Array, channel: number): number[]
+export function channelTrace(
+  data: Float32Array,
+  id: number,
+  channel: number,
+): {
+  row: number
+  power: number
+  baseline: number
+  ratio: number
+  bright: boolean
+}[]
 export function peakTiming(
   data: Float32Array,
   channel: number,

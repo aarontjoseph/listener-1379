@@ -84,6 +84,27 @@ function screen(samples, id, onHit, onChannel) {
   }
 }
 // Diagnostic only. Keep the immutable persistent-1 score contract.
+export function channelTrace(samples, id, channel) {
+  if (
+    !Number.isInteger(id) ||
+    id < 0 ||
+    id >= count ||
+    !Number.isInteger(channel) ||
+    Math.floor(channel / width) !== id ||
+    !(samples instanceof Float32Array) ||
+    samples.length !== rows * width ||
+    !samples.every(Number.isFinite)
+  )
+    throw Error("Invalid channel trace")
+  return Array.from({ length: rows }, (_, row) => {
+    const values = samples.subarray(row * width, (row + 1) * width)
+    const baseline = median(values)
+    if (!(baseline > 0)) throw Error("Invalid baseline")
+    const power = values[channel % width]
+    const ratio = power / baseline
+    return { row, power, baseline, ratio, bright: ratio >= 1.25 }
+  })
+}
 export function stability(samples, channel) {
   return peakTiming(samples, channel).thirds
 }
