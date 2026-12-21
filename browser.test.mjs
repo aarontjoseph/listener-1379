@@ -4051,6 +4051,48 @@ test(
         assert.ok(first.every((host) => !log[host].ai))
         await scope.uncheck()
         assert.equal(await limit.getAttribute("max"), "2")
+        await scope.check()
+        await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({ json: { url: origin + "/?discovery=connected" } }),
+        )
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        const restored = p.getByLabel("Only planet matches from before sign-in")
+        await restored.waitFor()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.ok(await restored.isChecked())
+        await p
+          .getByText(/2 unreviewed catalog matches from before sign-in/)
+          .waitFor()
+        assert.equal(await limit.inputValue(), "1")
+        assert.equal(reviews.length, initial + 1)
+        assert.equal(
+          await p.evaluate(() =>
+            sessionStorage.getItem("planet-review-return"),
+          ),
+          null,
+        )
+        await p.reload()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(await restored.count(), 0)
+        for (const outcome of ["connected", "denied"]) {
+          await p.evaluate((expired) => {
+            sessionStorage.setItem(
+              "planet-review-return",
+              JSON.stringify({ at: Date.now() - (expired ? 660000 : 0), plan: null }),
+            )
+          }, outcome === "connected")
+          await p.goto(origin + "/?discovery=" + outcome)
+          await p.getByText(/ChatGPT connected/).waitFor()
+          assert.equal(await restored.count(), 0)
+          assert.equal(
+            await p.evaluate(() => sessionStorage.getItem("planet-review-return")),
+            null,
+          )
+        }
+        assert.equal(reviews.length, initial + 1)
         await p.close()
       },
     )

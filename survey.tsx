@@ -506,6 +506,26 @@ function ReviewInput({ review }: Pick<Report, "review">) {
 }
 type Records = Record<string, Report>
 const logKey = workspaceKey("survey1")
+const returnKey = workspaceKey("planet-review-return")
+function takeReviewScope() {
+  try {
+    const raw = sessionStorage.getItem(returnKey)
+    sessionStorage.removeItem(returnKey)
+    if (
+      !raw ||
+      new URLSearchParams(location.search).get("discovery") !== "connected"
+    )
+      return
+    const { at, plan } = JSON.parse(raw)
+    const age = Date.now() - at
+    if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
+    return new Set(
+      plan === null ? [] : parsePlan(JSON.stringify(plan), planetCatalog),
+    )
+  } catch {
+    return
+  }
+}
 function readLog(): Records {
   const data = JSON.parse(localStorage.getItem(logKey) ?? "{}")
   if (!data || typeof data !== "object" || Array.isArray(data))
@@ -1114,6 +1134,7 @@ export function useSurvey(
   }, [stopWhenHidden])
   const [radioScope, setRadioScope] = useState<RadioScope>("all")
   const [runReview, setRunReview] = useState(false)
+  const [returnedHosts, setReturnedHosts] = useState<Set<string>>()
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1143,7 +1164,10 @@ export function useSurvey(
   const reviewMatches = pendingMatches.filter(
     (s) =>
       (!teamReview || teamPool.includes(s)) &&
-      (!runReview || runMatches.current.has(s)),
+      (!runReview ||
+        (returnedHosts
+          ? returnedHosts.has(s.hostname)
+          : runMatches.current.has(s))),
   )
   const catalogOnly = teamReview || runReview
   const savedQueues = {
@@ -2134,6 +2158,7 @@ export function useSurvey(
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
+      setReturnedHosts(undefined)
       setRunReview(false)
       radioReceipts.current.clear()
       publishedStop.current = false
@@ -2183,6 +2208,8 @@ export function useSurvey(
     reviewing,
     savedQueues,
     runReview,
+    returnedHosts,
+    setReturnedHosts,
     setRunReview,
     reviewMatches,
     teamReview,
@@ -2628,6 +2655,19 @@ export function Survey({
       // Back from an unfinished sign-in should reopen setup even when the
       // browser reloads this history entry. Never persist the authorization URL.
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
+      try {
+        sessionStorage.removeItem(returnKey)
+        if (a.runReview) {
+          const names = a.reviewMatches.map((t) => t.hostname)
+          const plan = names.length ? planetPlan(planetCatalog, names) : null
+          sessionStorage.setItem(
+            returnKey,
+            JSON.stringify({ at: Date.now(), plan }),
+          )
+        }
+      } catch {
+        // A storage restriction must not interrupt sign-in.
+      }
       location.assign(url)
     } catch (e) {
       if (recovery !== "fresh" && !newAccount) setRecovery("status")
@@ -2688,6 +2728,11 @@ export function Survey({
   }, [c.provider])
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
+    const hosts = loopback && takeReviewScope()
+    if (hosts) {
+      a.setReturnedHosts(hosts)
+      a.setRunReview(true)
+    }
     if (callback) {
       setRecovery(
         callback === "registration"
@@ -3844,29 +3889,37 @@ export function Survey({
       {mode === "AI" ? (
         <>
           <h2>AI discovery</h2>
-          {!a.auto && !a.credits && !a.reviewing && a.runMatches.length > 0 && (
-            <>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={a.runReview}
-                  onChange={(e) => {
-                    a.setRunReview(e.target.checked)
-                    chooseHost("")
-                    chooseSaved("published")
-                    changeBatch(1)
-                  }}
-                />
-                Only planet matches from this run
-              </label>
-              {a.runReview && (
-                <p role="status">
-                  {a.reviewMatches.length} unreviewed catalog matches in this
-                  run. This selection resets on reload, sign-in or a new run.
-                </p>
-              )}
-            </>
-          )}
+          {!a.auto &&
+            !a.credits &&
+            !a.reviewing &&
+            (a.returnedHosts || a.runMatches.length > 0) && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={a.runReview}
+                    onChange={(e) => {
+                      a.setRunReview(e.target.checked)
+                      chooseHost("")
+                      chooseSaved("published")
+                      changeBatch(1)
+                    }}
+                  />
+                  {a.returnedHosts
+                    ? "Only planet matches from before sign-in"
+                    : "Only planet matches from this run"}
+                </label>
+                {a.runReview && (
+                  <p role="status">
+                    {a.reviewMatches.length} unreviewed catalog matches{" "}
+                    {a.returnedHosts ? "from before sign-in" : "in this run"}.
+                    {loopback &&
+                      " This tab keeps the target names for up to 10 minutes during ChatGPT sign-in."}{" "}
+                    Reloading or starting a new run clears this selection.
+                  </p>
+                )}
+              </>
+            )}
           {a.batchStatus && <p role="status">{a.batchStatus}</p>}
           {c.provider === "ChatGPT" && authError && (
             <>
