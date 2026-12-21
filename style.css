@@ -19,6 +19,25 @@ main,
   inset: 0;
   overflow: hidden;
 }
+.storageHelp {
+  max-width: 31rem;
+  margin: 10vh auto;
+  padding: 1.5rem;
+  line-height: 1.6;
+  background: #071321;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.storageHelp small {
+  color: var(--a);
+  letter-spacing: 0.16em;
+}
+.storageHelp button {
+  padding: 12px 18px;
+  color: #071321;
+  background: var(--a);
+  border-radius: 6px;
+}
 #field {
   cursor: grab;
   touch-action: none;

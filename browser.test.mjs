@@ -185,6 +185,35 @@ test(
         })
         await p.goto(local)
         await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Trouble signing in?", { exact: true }).click()
+        await p.getByText("Check this browser", { exact: true }).click()
+        await p
+          .getByText(/Local cookies, storage and Web Locks are available/)
+          .waitFor()
+        assert.deepEqual(clients, [])
+        assert.deepEqual(
+          (await p.context().cookies(local)).filter((c) =>
+            [
+              "listener_check",
+              "authorize",
+              "discovery",
+              "registration",
+            ].includes(c.name),
+          ),
+          [],
+        )
+        assert.deepEqual(
+          await p.evaluate(() =>
+            [
+              ...Object.keys(localStorage),
+              ...Object.keys(sessionStorage),
+            ].filter(
+              (key) =>
+                key.startsWith("listener-check-") || key.includes("ChatGPT"),
+            ),
+          ),
+          [],
+        )
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         await p.getByText("Return to test app").waitFor()
         await p.goBack()
@@ -266,6 +295,38 @@ test(
       },
     )
     await t.test(
+      "blocked site storage explains recovery before network or AI activity",
+      async () => {
+        const p = await page(390, 844)
+        const requests = []
+        p.on("request", (r) => {
+          if (r.url().includes("/api/")) requests.push(r.url())
+        })
+        await p.addInitScript(() => {
+          const key = new URLSearchParams(location.search).get("block")
+          if (key)
+            Object.defineProperty(window, key, {
+              get() {
+                throw new DOMException("Denied", "SecurityError")
+              },
+            })
+        })
+        for (const key of ["sessionStorage", "localStorage"]) {
+          await p.goto(origin + "/?setup=ai&block=" + key)
+          await p.getByText("Browser storage is blocked").waitFor()
+          assert.ok(await p.getByText("Retry Listener").isEnabled())
+          assert.equal(
+            await p.getByText("Auto scan", { exact: true }).count(),
+            0,
+          )
+        }
+        assert.deepEqual(requests, [])
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
       "sign-in distinguishes signing key access from clock errors without starting a review",
       async () => {
         const p = await page(390, 844)
@@ -287,6 +348,26 @@ test(
           assert.equal(new URL(p.url()).search, "")
           if (code === "signingkeys") {
             await p.getByText("Trouble signing in?", { exact: true }).click()
+            await p.route("**/api/chat/check-cookie", (r) =>
+              r.fulfill({
+                json: r.request().postDataJSON().challenge
+                  ? { accepted: false }
+                  : { challenge: "x".repeat(43) },
+              }),
+            )
+            await p.getByText("Check this browser", { exact: true }).click()
+            await p.getByText(/Test cookie missing/).waitFor()
+            await p.evaluate(() => {
+              const write = Storage.prototype.setItem
+              Storage.prototype.setItem = function (key, value) {
+                if (key.startsWith("listener-check-"))
+                  throw new DOMException("Full", "QuotaExceededError")
+                write.call(this, key, value)
+              }
+              Object.defineProperty(navigator, "locks", { value: undefined })
+            })
+            await p.getByText("Check this browser", { exact: true }).click()
+            await p.getByText(/Cannot save site data.*Web Locks unavailable/).waitFor()
             assert.deepEqual(checks, [])
             const check = p.getByText("Check sign-in keys", { exact: true })
             await check.click()

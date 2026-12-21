@@ -14,6 +14,8 @@ For ChatGPT plan sign-in, [download the local app](https://listener-1379.netlify
 
 If you leave sign-in unfinished, use the browser’s Back button to return to AI setup and retry. If the sign-in cookie does not match, allow cookies for 127.0.0.1 and restart in one browser profile using the newest sign-in tab. AI reviews require Web Locks to coordinate daily token usage across tabs. Numerical scans can run without them.
 
+If sign-in stalls, open **AI setup → Trouble signing in? → Check this browser** in the local app. It checks a temporary cookie, storage writes and Web Locks on this computer without contacting OpenAI or changing your registration. If the app reports blocked storage on startup, allow cookies and site data for the displayed host and retry. Keep your existing site data to preserve your Log and token history.
+
 If Listener cannot retrieve a signing key, open **AI setup → Trouble signing in? → Check sign-in keys** in the local app. You can also run `node listener.mjs --check-auth` in the local app folder. This optional online check loads the public signing keys from auth.openai.com using the same library as sign-in. It sends no account credentials to OpenAI and spends no model tokens. Success confirms connectivity only. If the signed identity expired, check your computer’s time and start a fresh sign-in.
 
 Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open.

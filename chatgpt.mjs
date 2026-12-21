@@ -328,6 +328,21 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (req.headers.origin !== origin)
       return send({ error: "Open Listener on its local origin." }, 403)
+    if (path === "/api/chat/check-cookie") {
+      // Exercise the same cookie policy without creating a pending grant,
+      // replacing an authorization cookie or ending an existing session.
+      if (body.challenge === undefined) {
+        const challenge = nonce()
+        res.setHeader("Set-Cookie", stamp("listener_check", challenge, 60))
+        return send({ challenge })
+      }
+      const accepted =
+        typeof body.challenge === "string" &&
+        body.challenge.length === 43 &&
+        cookie("listener_check") === body.challenge
+      res.setHeader("Set-Cookie", stamp("listener_check", "", 0))
+      return send({ accepted })
+    }
     if (path === "/api/chat/check-issuer") {
       // No OAuth state, registration or model request is needed for this check.
       try {

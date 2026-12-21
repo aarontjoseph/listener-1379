@@ -2474,16 +2474,58 @@ function RadioResults({
 }
 function SignInCheck() {
   const [message, show] = useState("")
-  const [checking, wait] = useState(false)
+  const [checking, wait] = useState<"browser" | "keys" | null>(null)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
-  async function check() {
+  async function check(kind: "browser" | "keys") {
     if (request.current) return
     const controller = new AbortController()
     request.current = controller
-    wait(true)
+    wait(kind)
     show("")
     try {
+      if (kind === "browser") {
+        const issues: string[] = []
+        try {
+          const key = "listener-check-" + crypto.randomUUID()
+          for (const store of [sessionStorage, localStorage]) {
+            try {
+              store.setItem(key, "ok")
+              if (store.getItem(key) !== "ok") throw Error()
+            } finally {
+              store.removeItem(key)
+            }
+          }
+        } catch {
+          issues.push(
+            "Cannot save site data. Check browser permissions and available storage before reviewing.",
+          )
+        }
+        if (!navigator.locks)
+          issues.push(
+            "Web Locks unavailable. Use a browser with Web Locks for AI reviews.",
+          )
+        const action = "chat/check-cookie"
+        const { challenge } = await chatSetup(action, {}, controller.signal)
+        if (typeof challenge !== "string" || challenge.length !== 43)
+          throw Error()
+        const { accepted } = await chatSetup(
+          action,
+          { challenge },
+          controller.signal,
+        )
+        if (typeof accepted !== "boolean") throw Error()
+        if (!accepted)
+          issues.push(
+            "Test cookie missing. Allow cookies for 127.0.0.1 and retry in one tab.",
+          )
+        if (!controller.signal.aborted)
+          show(
+            issues.join(" ") ||
+              "Local cookies, storage and Web Locks are available. Plan access still requires sign-in.",
+          )
+        return
+      }
       const result = await chatSetup("chat/check-issuer", {}, controller.signal)
       if (typeof result?.reachable !== "boolean") throw Error()
       if (!controller.signal.aborted)
@@ -2499,18 +2541,29 @@ function SignInCheck() {
         )
     } finally {
       request.current = null
-      if (!controller.signal.aborted) wait(false)
+      if (!controller.signal.aborted) wait(null)
     }
   }
   return (
     <details>
       <summary>Trouble signing in?</summary>
       <p>
+        Test a temporary cookie and storage on this computer without starting
+        sign-in or contacting OpenAI.
+      </p>
+      <button
+        type="button"
+        disabled={!!checking}
+        onClick={() => check("browser")}
+      >
+        {checking === "browser" ? "Checking browser…" : "Check this browser"}
+      </button>
+      <p>
         Check whether this computer can load public keys from auth.openai.com.
         This uses no model tokens and sends no account details to OpenAI.
       </p>
-      <button type="button" disabled={checking} onClick={check}>
-        {checking ? "Checking sign-in keys…" : "Check sign-in keys"}
+      <button type="button" disabled={!!checking} onClick={() => check("keys")}>
+        {checking === "keys" ? "Checking sign-in keys…" : "Check sign-in keys"}
       </button>
       {message && <p role="status">{message}</p>}
     </details>

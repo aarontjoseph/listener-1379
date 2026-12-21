@@ -1,6 +1,6 @@
 import "./style.css"
 import { Survey, useSurvey, profile } from "./survey"
-import { publicMode } from "./workspace"
+import { publicMode, storageBlocked } from "./workspace"
 import React, { useEffect, useState, useRef, useMemo } from "react"
 import { createRoot } from "react-dom/client"
 import {
@@ -619,4 +619,24 @@ function App() {
     </main>
   )
 }
-createRoot(document.getElementById("root")!).render(<App />)
+function StorageHelp() {
+  return (
+    <section className="storageHelp" role="alert">
+      <small>LISTENER 1379</small>
+      <h1>Browser storage is blocked</h1>
+      <p>
+        Listener needs site data to open your survey log and check your daily
+        token budget. Scans and AI reviews have not started.
+      </p>
+      <p>
+        Allow cookies and site data for <strong>{location.hostname}</strong> in
+        this browser, then retry. Keep existing site data to preserve your
+        scans and usage history.
+      </p>
+      <button onClick={() => location.reload()}>Retry Listener</button>
+    </section>
+  )
+}
+createRoot(document.getElementById("root")!).render(
+  storageBlocked ? <StorageHelp /> : <App />,
+)
