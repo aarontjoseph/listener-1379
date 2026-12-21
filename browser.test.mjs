@@ -2744,6 +2744,16 @@ test(
         await p.getByText(/Auto · Watch · 1/).waitFor()
         await idle.waitFor()
         await stop.click()
+        await p
+          .getByText(/This run · 0 first passes · 1 repeat check/)
+          .waitFor()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download this run’s radio registry").click()
+        const packet = JSON.parse(
+          readFileSync(await (await download).path(), "utf8"),
+        )
+        assert.equal(packet.results.length, 1)
+        assert.ok(packet.results[0].repeatChecks >= 1)
         await mode.selectOption("Verify")
         assert.equal(await duration.inputValue(), "0")
         assert.ok(await start.isDisabled())
@@ -2898,6 +2908,28 @@ test(
           runs.map((r) => r.id),
           windows.slice(0, 4),
         )
+        await p
+          .getByText(/This run · 4 first passes · 0 repeat checks/)
+          .waitFor()
+        await p.getByText(/Flagged windows · 3/).click()
+        const flags = p
+          .locator(".autoScan details button")
+          .filter({ hasText: "First pass" })
+        assert.match(await flags.first().textContent(), /#7 · No close match/)
+        const download = p.waitForEvent("download")
+        await p.getByText("Download this run’s radio registry").click()
+        const raw = readFileSync(await (await download).path(), "utf8")
+        assert.doesNotMatch(raw, /"Listener"|"player"|"probe"|"review"|"ai"/)
+        const { prepareRegistry } = await import("./registry.mjs")
+        const rows = prepareRegistry(JSON.parse(raw))
+        assert.deepEqual(
+          rows.map((r) => r.id),
+          [2, 3, 6, 110],
+        )
+        for (const row of rows)
+          assert.ok(row.matches(runs.find((r) => r.id === row.id).result))
+        await flags.first().click()
+        await p.getByText("HIP 35136 / WINDOW 7", { exact: true }).waitFor()
         assert.equal(reviews.length, before)
         await p.close()
       },

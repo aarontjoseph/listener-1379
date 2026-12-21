@@ -5,6 +5,7 @@ const radio = (star: Star) =>
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch } from "./radio-review"
+import { registry } from "./registry.mjs"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -866,6 +867,7 @@ export function useSurvey(
   const [stopOnPublished, setStopOnPublished] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
+  const radioReceipts = useRef(new Set<number>())
   const publishedStop = useRef(false)
   // A sibling can finish and request a refill before React renders a receipt.
   const flaggedWindow = useRef<number | null>(null)
@@ -1478,6 +1480,7 @@ export function useSurvey(
             reservation,
             measurement.result,
           )
+          if (automatic) radioReceipts.current.add(id)
           if (
             stopOnFlag &&
             activeAuto.current &&
@@ -1949,6 +1952,12 @@ export function useSurvey(
   ])
   return {
     records,
+    radioReceipts:
+      runPilot.current === network.network.player
+        ? radioReceipts.current
+        : null,
+    networkRuns: network.network.runs,
+    runPlayer: runPilot.current,
     savedTargets,
     savedPlanets,
     teamTargets,
@@ -2093,6 +2102,7 @@ export function useSurvey(
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
+      radioReceipts.current.clear()
       publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
       runPilot.current = network.network.player
@@ -2156,6 +2166,86 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+function RadioResults({
+  actions: a,
+  show,
+}: {
+  actions: Controls
+  show: (page: string) => void
+}) {
+  const ids = a.radioReceipts
+  if (!ids?.size) return null
+  const history = a.networkRuns.filter((r) => ids.has(r.id))
+  const mine = history.filter((r) => r.player === a.runPlayer)
+  const checks = mine.filter((r) => r.points === 25).length
+  const flags = mine
+    .filter((r) => r.result.hits > 0)
+    .map((r) => ({
+      id: r.id,
+      repeat: r.points === 25,
+      match: archiveMatch(r.id, r.result),
+    }))
+    .sort(
+      (x, y) =>
+        Number(y.match === "unmatched") - Number(x.match === "unmatched") ||
+        x.id - y.id,
+    )
+  const complete =
+    mine.length === ids.size &&
+    history.filter((r) => r.points === 10).length === ids.size
+  return (
+    <div className="autoScan">
+      <strong>
+        This run · {mine.length - checks} first{" "}
+        {mine.length - checks === 1 ? "pass" : "passes"} · {checks} repeat{" "}
+        {checks === 1 ? "check" : "checks"}
+      </strong>
+      {!complete && (
+        <p>
+          Waiting for the network history to include all {ids.size} accepted
+          windows.
+        </p>
+      )}
+      {flags.length > 0 && (
+        <details>
+          <summary>Flagged windows · {flags.length}</summary>
+          <p>
+            Windows without close archive matches appear first. Interference is
+            still possible. Repeat checks use the same data.
+          </p>
+          {flags.map((row) => (
+            <button
+              key={row.id}
+              disabled={!!a.queue.length || !!a.offline || !!a.auto}
+              onClick={() => show("Inspect/" + row.id)}
+            >
+              {hostFor(row.id)} · #{row.id + 1} ·{" "}
+              {row.match === "quiet"
+                ? "Below threshold"
+                : repeatFilters[row.match]}{" "}
+              · {row.repeat ? "Repeat" : "First pass"}
+            </button>
+          ))}
+        </details>
+      )}
+      {!a.auto && !a.queue.length && complete && (
+        <>
+          <button
+            onClick={() =>
+              downloadJSON(registry(history), "listener-run-registry.json")
+            }
+          >
+            Download this run’s radio registry
+          </button>
+          <p>
+            Includes quiet windows and the network’s repeat counts. No pilot
+            names or AI reviews.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
 function SignInCheck() {
   const [message, show] = useState("")
   const [checking, wait] = useState(false)
@@ -3643,6 +3733,7 @@ export function Survey({
           </p>
         </div>
       )}
+      {!mode && <RadioResults actions={a} show={show} />}
       {!mode && a.runMatches.length > 0 && (
         <div className="autoScan">
           <strong>
