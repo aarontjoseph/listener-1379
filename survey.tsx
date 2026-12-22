@@ -2797,6 +2797,7 @@ export function Survey({
     [loading, wait] = useState(false)
   const models = c.connectionId && c.model ? catalog : []
   const refreshFor = useRef<string | undefined>(undefined)
+  const pendingSignIn = useRef<AbortController | null>(null)
   const [, refreshSettings] = useState(0)
   useEffect(() => {
     const update = () => refreshSettings((n) => n + 1)
@@ -3039,19 +3040,32 @@ export function Survey({
     return () => window.removeEventListener("pageshow", resetReturn)
   }, [])
   async function connect(newAccount = false) {
+    if (pendingSignIn.current) return
+    const request = new AbortController()
+    pendingSignIn.current = request
+    const { signal } = request
     setRecovery(newAccount ? "fresh" : "signin")
     showForgotten(false)
     notify("")
     wait(true)
     try {
-      const { url, checkCookie } = await chatSetup("chat/start", { newAccount })
+      const { url, checkCookie } = await chatSetup(
+        "chat/start",
+        { newAccount },
+        signal,
+      )
+      if (signal.aborted) return
       setModels([])
       a.configure(defaults)
       chatChanges?.postMessage(null)
-      if (checkCookie)
-        await chatSetup("chat/ready", {
-          state: new URL(url).searchParams.get("state"),
-        })
+      if (checkCookie) {
+        await chatSetup(
+          "chat/ready",
+          { state: new URL(url).searchParams.get("state") },
+          signal,
+        )
+        if (signal.aborted) return
+      }
       // Back from an unfinished sign-in should reopen setup even when the
       // browser reloads this history entry. Never persist the authorization URL.
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
@@ -3080,9 +3094,12 @@ export function Survey({
       }
       location.assign(url)
     } catch (e) {
+      if (signal.aborted) return
       if (recovery !== "fresh" && !newAccount) setRecovery("status")
       notify(String(e))
       wait(false)
+    } finally {
+      if (pendingSignIn.current === request) pendingSignIn.current = null
     }
   }
   async function disconnect(forget = false) {
@@ -3267,6 +3284,9 @@ export function Survey({
       return () => {
         live = false
         lookup.abort()
+        pendingSignIn.current?.abort()
+        pendingSignIn.current = null
+        wait(false)
       }
     }
   }, [mode, c.provider, retry])

@@ -427,6 +427,47 @@ test(
       },
     )
     await t.test(
+      "closing AI setup cancels both stages of a pending ChatGPT redirect",
+      async () => {
+        const p = await page(1440, 900)
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        await p.goto(origin + "/?setup=ai")
+        const setup = p.getByRole("button", { name: "AI setup", exact: true })
+        const signIn = p.getByText("Continue with ChatGPT", { exact: true })
+        for (const stage of ["start", "ready"]) {
+          const path = "/api/chat/" + stage
+          const pattern = "**" + path
+          if (stage === "ready")
+            await p.route("**/api/chat/start", (r) =>
+              r.fulfill({
+                json: { url: origin + "/?state=test", checkCookie: true },
+              }),
+            )
+          await p.route(pattern, () => {})
+          const held = p.waitForRequest(pattern)
+          await signIn.click()
+          await held
+          const failed = p.waitForEvent("requestfailed", {
+            predicate: (r) => r.url().endsWith(path),
+            timeout: 5000,
+          })
+          await setup.click()
+          await failed
+          await p.unroute(pattern)
+          assert.equal(
+            await p.evaluate(() => !!history.state?.listenerSignIn),
+            false,
+          )
+          await setup.click()
+          await signIn.waitFor()
+          assert.equal(new URL(p.url()).origin, origin)
+        }
+        await p.close()
+      },
+    )
+    await t.test(
       "stalled ChatGPT setup releases the controls and retries only on request",
       async () => {
         const p = await page(390, 844)
