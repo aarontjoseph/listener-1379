@@ -1580,11 +1580,16 @@ export function useSurvey(
             runPilot.current = player
           if (pilotChanged(automatic, player)) return
         }
-        if (automatic === "Watch") {
-          if (document.hidden) {
-            remainingScans.current++
-            return
-          }
+        if (
+          automatic &&
+          (pauseRequested.current || (automatic === "Watch" && document.hidden))
+        ) {
+          // Registration can finish after Pause. No lease exists yet, so
+          // return this slot and verify the new guest before the queue drains.
+          remainingScans.current++
+          if (awaitingGuest.current && !(await network.refresh()))
+            stopOffline(automatic)
+          return
         }
         let refreshedConflict = false
         const reservation = await claimWindow(

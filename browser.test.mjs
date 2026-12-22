@@ -81,6 +81,26 @@ test(
       })
       return p
     }
+    async function seedCadenceFlag() {
+      const state = await (await fetch(origin + "/api/state")).json()
+      if (state.runs.some((row) => row.id === 262)) return
+      const res = await fetch(origin + "/api/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: 262, probe: "Test" }),
+      })
+      assert.equal((await res.json()).id, 262)
+      const scans = await (await fetch(origin + "/api/cadence/262")).json()
+      const submitted = await fetch(origin + "/api/submit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: res.headers.get("set-cookie").split(";")[0],
+        },
+        body: JSON.stringify({ id: 262, result: compare(scans, 262) }),
+      })
+      assert.equal((await submitted.json()).points, 10)
+    }
     await t.test(
       "browser returns from simulated authorization, reconnects, forgets the local registration and meters a newly approved scan",
       async (t) => {
@@ -2733,22 +2753,7 @@ test(
     await t.test(
       "a second pilot verifies a real archived window and replays the evidence on mobile",
       async () => {
-        const res = await fetch(origin + "/api/claim", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: 262, probe: "Test" }),
-        })
-        assert.equal((await res.json()).id, 262)
-        const scans = await (await fetch(origin + "/api/cadence/262")).json()
-        const submitted = await fetch(origin + "/api/submit", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            cookie: res.headers.get("set-cookie").split(";")[0],
-          },
-          body: JSON.stringify({ id: 262, result: compare(scans, 262) }),
-        })
-        assert.equal((await submitted.json()).points, 10)
+        await seedCadenceFlag()
         const p = await page(390, 844)
         await p.goto(origin)
         await p.locator(".markers .checkable").waitFor({ state: "attached" })
@@ -3559,6 +3564,7 @@ test(
     await t.test(
       "Watch waits without claims, repeats a new flag once and respects campaign, stop and expiry",
       async () => {
+        await seedCadenceFlag()
         const p = await page(390, 844)
         const now = Date.now()
         await p.clock.setFixedTime(new Date(now))
@@ -3746,6 +3752,60 @@ test(
         await p.close()
       })
     }
+    await t.test(
+      "pausing during guest registration defers the radio claim until resume",
+      async () => {
+        const p = await page(390, 844)
+        const registration = Promise.withResolvers()
+        let player = ""
+        const claims = []
+        const runs = []
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/pilot", (r) => registration.resolve(r))
+        await p.route(origin + "/api/claim", (r) => {
+          const { expectedPlayer, probe, host } = r.request().postDataJSON()
+          claims.push(expectedPlayer)
+          const id = Array.from({ length: total }, (_, i) => i).find(
+            (i) => hostFor(i) === host,
+          )
+          return r.fulfill({
+            json: { id, player, probe, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 10,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Auto scan", { exact: true }).click()
+        const pending = await registration.promise
+        await p.getByText("Pause auto", { exact: true }).click()
+        const poll = p.waitForResponse(origin + "/api/state")
+        player = "Guest"
+        await pending.fulfill({ json: { player } })
+        await (await poll).finished()
+        await p.waitForFunction(() => !document.querySelector(".sending"))
+        assert.deepEqual(claims, [])
+        await p.getByText("Resume auto", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims, ["Guest"])
+        assert.equal(runs.length, 1)
+        await p.close()
+      },
+    )
     await t.test(
       "mobile timer prevents new radio claims after slow guest registration",
       async () => {
