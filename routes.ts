@@ -32,12 +32,16 @@ export const paths = {
   queued: [] as string[],
 }
 // Local coordinates along the Sol-to-star axis. The marker tracks the Bézier tangent.
-export function arcPose(length: number, bend: number, t: number) {
+export function arcPose(length: number, bend: number, t: number, flare = 0) {
   const u = Math.max(0, Math.min(t, 1))
+  const v = u * (1 - u)
+  const dx = length - 3 * flare * (1 - 6 * v)
+  const dy = 2 * bend * (1 - 2 * u)
   return {
-    x: length * u,
-    y: 2 * bend * u * (1 - u),
-    heading: Math.atan2(2 * bend * (1 - 2 * u), length),
+    x: length * u - 3 * flare * v * (1 - 2 * u),
+    y: 2 * bend * v,
+    heading: Math.atan2(dy, dx),
+    speed: Math.hypot(dx, dy),
   }
 }
 export function drawNetwork(
@@ -109,12 +113,22 @@ export function drawNetwork(
     const dx = coords[3 * i] - x,
       dy = coords[3 * i + 1] - y,
       length = Math.hypot(dx, dy)
-    if (length < 0.5) continue
+    // In overview a star can project right onto Sol. Widen the departure
+    // and arrival into a loop that shrinks smoothly into the normal arc.
+    const span = Math.min(54, Math.min(w, h) * 0.18)
+    const near = span > 0 ? Math.max(0, 1 - length / span) ** 2 : 0
+    const flare = span * near
     for (const flight of group) {
       const bend =
-        [1, -1, 0.4][flight.lane] *
+        [1, -1, 0.4 + 0.2 * near][flight.lane] *
         (i % 2 === 0 ? -1 : 1) *
-        Math.min(length * (0.36 + 0.045 * (i % 4)), Math.min(w, h) * 0.32)
+        Math.min(
+          Math.max(
+            length * (0.36 + 0.045 * (i % 4)),
+            span * 1.7 - length * 0.65,
+          ),
+          Math.min(w, h) * 0.32,
+        )
       g.save()
       g.translate(x, y)
       g.rotate(Math.atan2(dy, dx))
@@ -124,7 +138,16 @@ export function drawNetwork(
       g.strokeStyle = "#ffc470"
       g.lineWidth = 2
       g.moveTo(0, 0)
-      g.quadraticCurveTo(length / 2, bend, length, 0)
+      if (flare)
+        g.bezierCurveTo(
+          length / 3 - flare,
+          (2 * bend) / 3,
+          (2 * length) / 3 + flare,
+          (2 * bend) / 3,
+          length,
+          0,
+        )
+      else g.quadraticCurveTo(length / 2, bend, length, 0)
       g.stroke()
       {
         const t = Math.max(
@@ -136,13 +159,16 @@ export function drawNetwork(
         )
         if (t < 1) animating = true
         const progress = t * (0.55 + 0.45 * t)
-        const pose = arcPose(length, bend, progress)
+        const pose = arcPose(length, bend, progress, flare)
         g.setLineDash([])
         g.fillStyle = flight.engine
+        let u = progress,
+          speed = pose.speed
         for (let j = 1; j <= 15; j++) {
-          const u = progress - (j * 3 + 6) / length
+          u -= (j === 1 ? 9 : 3) / Math.max(1, speed)
           if (u < 0) break
-          const dot = arcPose(length, bend, u)
+          const dot = arcPose(length, bend, u, flare)
+          speed = dot.speed
           g.globalAlpha = 0.65 * (1 - j / 16)
           g.beginPath()
           g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)

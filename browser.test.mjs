@@ -2047,7 +2047,8 @@ test(
           })
           const ctx = document.querySelector("canvas.paths").getContext("2d")
           const clear = ctx.clearRect.bind(ctx),
-            curve = ctx.quadraticCurveTo.bind(ctx)
+            curve = ctx.quadraticCurveTo.bind(ctx),
+            closeCurve = ctx.bezierCurveTo.bind(ctx)
           ctx.clearRect = (...args) => {
             probe.visible = false
             clear(...args)
@@ -2057,6 +2058,12 @@ test(
             probe.frames++
             if (!y || x !== end / 2 || h !== 0) probe.straight++
             curve(x, y, end, h)
+          }
+          ctx.bezierCurveTo = (x1, y1, x2, y2, end, h) => {
+            probe.visible = true
+            probe.frames++
+            if (!y1 || y1 !== y2 || h !== 0) probe.straight++
+            closeCurve(x1, y1, x2, y2, end, h)
           }
         })
         await p.getByText("Auto scan", { exact: true }).click()

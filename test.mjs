@@ -4070,6 +4070,7 @@ test("dotted paths appear only for the active target", async (t) => {
     paths.flights.clear()
   })
   const bends = []
+  const closeRoutes = []
   let dashes = 0,
     arcs = 0,
     clears = 0
@@ -4079,6 +4080,7 @@ test("dotted paths appear only for the active target", async (t) => {
       setLineDash: (pattern) => {
         if (pattern.length) dashes++
       },
+      bezierCurveTo: (...points) => closeRoutes.push(points),
       quadraticCurveTo: (x, y, end, h) => {
         assert.equal(x, end / 2)
         assert.notEqual(y, 0)
@@ -4091,7 +4093,7 @@ test("dotted paths appear only for the active target", async (t) => {
     { get: (obj, key) => obj[key] ?? (() => {}) },
   )
   const canvas = { width: 800, height: 600, getContext: () => context }
-  function draw(time = 500) {
+  function draw(time = 500, targetX = 200) {
     return drawNetwork(
       canvas,
       800,
@@ -4106,7 +4108,7 @@ test("dotted paths appear only for the active target", async (t) => {
         ["b", 1],
         ["c", 2],
       ]),
-      new Float32Array([100, 200, 0, 200, 300, 0, 300, 400, 0]),
+      new Float32Array([100, 200, 0, targetX, 300, 0, 300, 400, 0]),
       time,
     )
   }
@@ -4146,6 +4148,30 @@ test("dotted paths appear only for the active target", async (t) => {
   rapid()
   draw()
   assert.equal(arcs, 10)
+  // A destination can overlap Sol when viewed along the line of sight.
+  // The dotted path, heading and moving marker must still agree.
+  const land = launch("b", ship)
+  for (const length of [0, 0.25, 20, 53]) {
+    assert.equal(draw(500, 400 + length), true)
+    const [x1, y1, x2, y2, end, h] = closeRoutes.at(-1)
+    assert.equal(end, length)
+    assert.equal(h, 0)
+    assert.equal(y1, y2)
+    const bend = y1 * 1.5
+    const flare = length / 3 - x1
+    assert.ok(Math.abs(bend) > 50)
+    for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+      const pose = arcPose(length, bend, u, flare)
+      const v = 1 - u
+      const x = 3 * v * u * (v * x1 + u * x2) + u ** 3 * end
+      assert.ok(Math.abs(pose.x - x) < 1e-8)
+      assert.ok(Math.abs(pose.y - 3 * v * u * y1) < 1e-8)
+      assert.ok(pose.speed > 0 && Number.isFinite(pose.heading))
+    }
+  }
+  land()
+  assert.equal(draw(500, 400), false)
+  assert.equal(closeRoutes.length, 4)
 })
 test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
   const { pilotProgress } = await import("./standings.ts")
