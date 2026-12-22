@@ -2315,6 +2315,93 @@ test("CPU refill stops during slow cleanup while an already claimed sibling can 
   assert.deepEqual(logs, [2])
   assert.deepEqual([claims, stops], [2, 1])
 })
+test("CPU failures export only confirmed sibling results and still reject the run", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-partial-"))
+  t.after(() => {
+    for (const file of readdirSync(dir)) unlinkSync(join(dir, file))
+    rmdirSync(dir)
+  })
+  const player = "PrivatePilot"
+  let claims, runs, stops, reads, scenario, cancel
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    const body = options.body && JSON.parse(options.body)
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "b".repeat(48) } },
+      )
+    if (action === "claim")
+      return Response.json({
+        id: claims++,
+        player,
+        probe: body.probe,
+        expires: Date.now() + 120000,
+      })
+    if (action === "data")
+      return new Response(
+        index === "1" ? "corrupt" : slice(Number(index)).buffer,
+      )
+    if (action === "stop") {
+      stops.push(body.id)
+      return Response.json({})
+    }
+    if (action === "submit") {
+      const row = { ...body, player, points: 10 }
+      runs.push(row)
+      if (scenario === "cancel") cancel.abort()
+      return Response.json(row)
+    }
+    if (action === "state") {
+      reads++
+      return Response.json({ player, runs: scenario === "missing" ? [] : runs })
+    }
+    throw Error("Unexpected action")
+  })
+  for (scenario of ["complete", "missing", "cancel"]) {
+    claims = reads = 0
+    runs = []
+    stops = []
+    cancel = new AbortController()
+    const logs = []
+    const result = work({
+      slots: 2,
+      limit: 5,
+      registryDir: dir,
+      signal: cancel.signal,
+      log: (row) => logs.push(row),
+    })
+    if (scenario === "cancel") {
+      await assert.rejects(result, { name: "AbortError" })
+      assert.equal(reads, 0)
+    } else {
+      await assert.rejects(
+        result,
+        scenario === "missing"
+          ? /probe failed.*1 validated.*REGISTRY_DIR/
+          : /checksum/,
+      )
+      assert.equal(reads, 1)
+      assert.deepEqual(stops, [1])
+    }
+    assert.equal(claims, 2)
+    assert.equal(runs.length, 1)
+    if (scenario === "complete") {
+      const summary = logs.at(-1)
+      assert.equal(summary.partial, true)
+      assert.equal(summary.validatedWindows, 1)
+      assert.match(summary.registryFile, /^listener-partial-[a-f0-9]{16}\.json$/)
+      const raw = readFileSync(join(dir, summary.registryFile), "utf8")
+      assert.doesNotMatch(raw, /PrivatePilot|listener=|Listener CPU/)
+      const { prepareRegistry } = await import("./registry.mjs")
+      assert.deepEqual(
+        prepareRegistry(JSON.parse(raw)).map((row) => row.id),
+        [0],
+      )
+    } else assert.ok(logs.every((row) => !row.registryFile))
+    assert.equal(readdirSync(dir).length, 1)
+  }
+})
 test("graceful CPU stop drains concurrent claims and writes a checked registry without refilling", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "listener-finish-"))
   t.after(() => {

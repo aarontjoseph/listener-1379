@@ -545,22 +545,28 @@ export async function work({
       throw error
     }
   }
+  let failedProbe
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
       Array.from({ length: Math.min(slots, limit - completed) }, probeLoop),
     )
-    const error = outcomes.find((item) => item.status === "rejected")
-    if (error) throw error.reason
+    failedProbe = outcomes.find((item) => item.status === "rejected")
+    // All sibling probes have settled. Preserve their confirmed results
+    // before propagating the error, without retrying any assignments.
+    if (failedProbe) break
     if (halted || !continuous || completed >= limit || !remainingMs()) break
     // All slots are now idle. Share one wake-up across the fleet.
     await waitForLaunch(60000)
   }
+  signal?.throwIfAborted()
   if (registryDir && completed) {
     // Include all repeats for these windows so the normal registry verifier
     // can check them. Require the exact credited probe for every local result.
     const registryFile =
-      "listener-run-" + randomBytes(8).toString("hex") + ".json"
+      (failedProbe ? "listener-partial-" : "listener-run-") +
+      randomBytes(8).toString("hex") +
+      ".json"
     try {
       const state = await request("state")
       if (state.player !== pilot.player || accepted.size !== completed)
@@ -576,6 +582,7 @@ export async function work({
         if (checkedPoints(row, local.result) !== local.points) throw Error()
       }
       const packet = registry(history)
+      signal?.throwIfAborted()
       writeFileSync(
         join(registryDir, registryFile),
         JSON.stringify(packet, null, 2),
@@ -584,14 +591,25 @@ export async function work({
           mode: 0o600,
         },
       )
-    } catch {
-      throw Error(
+    } catch (exportError) {
+      signal?.throwIfAborted()
+      const message =
         completed +
-          " validated. Could not confirm the full history or save the run registry. Check Network and REGISTRY_DIR.",
-      )
+        " validated. Could not confirm the full history or save the run registry. Check Network and REGISTRY_DIR."
+      if (failedProbe)
+        throw new AggregateError(
+          [failedProbe.reason, exportError],
+          "A probe failed. " + message,
+        )
+      throw Error(message)
     }
-    log({ registryFile, validatedWindows: completed })
+    log({
+      registryFile,
+      validatedWindows: completed,
+      ...(failedProbe ? { partial: true } : {}),
+    })
   }
+  if (failedProbe) throw failedProbe.reason
   return completed
 }
 
