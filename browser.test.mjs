@@ -1887,6 +1887,50 @@ test(
       },
     )
     await t.test(
+      "pausing auto cancels pending AI and resumes the same numerical survey within its limit",
+      async () => {
+        const p = await page(390, 844)
+        const initial = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("Include enabled AI reviews").check()
+        const pending = Promise.withResolvers()
+        await p.route("**/api/chat/review", (r) => pending.resolve(r), {
+          times: 1,
+        })
+        await p.getByText("Auto scan", { exact: true }).click()
+        const route = await pending.promise
+        const failed = p.waitForEvent("requestfailed", (r) =>
+          r.url().endsWith("/api/chat/review"),
+        )
+        await p.getByText("Pause auto + stop AI", { exact: true }).click()
+        await failed
+        await route.abort().catch(() => {})
+        await p.getByText(/Auto paused/).waitFor()
+        await p
+          .locator(".markers button.scanning")
+          .waitFor({ state: "detached" })
+        await p.getByText(/Auto · Planets · 1 \/ 2/).waitFor()
+        const ledger = () =>
+          p.evaluate(() => JSON.parse(localStorage.getItem("ledger:ChatGPT")))
+        const held = await ledger()
+        assert.ok(held.held > 2048)
+        await p.getByText("Resume auto", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.deepEqual(await ledger(), held)
+        assert.equal(
+          await p.getByLabel("Include enabled AI reviews").count(),
+          0,
+        )
+        assert.equal(reviews.length, initial)
+        await p.close()
+      },
+    )
+    await t.test(
       "automatic planet flights animate from Sol without rebuilding stationary markers",
       async () => {
         const p = await page(1440, 900)
@@ -3244,10 +3288,16 @@ test(
         await start.click()
         await p.getByText(/Watching for eligible flags/).waitFor()
         assert.equal(claims.length, 2)
+        await p.getByText("Pause auto", { exact: true }).click()
         runs.push(original(14))
+        const poll = p.waitForResponse(origin + "/api/state")
         await p.evaluate(() =>
           document.dispatchEvent(new Event("visibilitychange")),
         )
+        await (await poll).finished()
+        await p.getByText(/Auto paused/).waitFor()
+        assert.equal(claims.length, 2)
+        await p.getByText("Resume auto", { exact: true }).click()
         await p.getByText(/Auto · Watch · 1/).waitFor()
         await p.getByText("Stop auto", { exact: true }).click()
         assert.deepEqual(
@@ -3312,6 +3362,8 @@ test(
         assert.deepEqual(requests, [])
         await start.click()
         await idle.waitFor()
+        await p.getByText("Pause auto", { exact: true }).click()
+        await p.getByText(/The timer keeps running/).waitFor()
         await p.clock.setFixedTime(new Date(now + 61000))
         await refresh()
         await p.getByText(/Time limit reached · 0 scanned/).waitFor()

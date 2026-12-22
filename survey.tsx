@@ -969,9 +969,16 @@ export function useSurvey(
     incompleteTokens?: number
   } | null>(null)
   const activeAuto = useRef(false)
+  const [paused, setPaused] = useState(false)
+  const pauseRequested = useRef(false)
+  function pauseLaunches(value: boolean) {
+    pauseRequested.current = value
+    setPaused(value)
+  }
   const misses = useRef(0)
   function stopAuto(note = "Stopped") {
     activeAuto.current = false
+    pauseLaunches(false)
     automate(null)
     finish(note)
     autoConsent.current = false
@@ -1967,6 +1974,9 @@ export function useSurvey(
         stopAuto("Scan limit reached")
       return
     }
+    // Keep the original deadline, pilot and stop conditions active. Assigned
+    // probes finish normally, but even a pending effect must not refill slots.
+    if (pauseRequested.current) return
     const room = Math.min(
       slots - waiting.current.length,
       remainingScans.current,
@@ -2038,6 +2048,7 @@ export function useSurvey(
     dispatch()
   }, [
     auto,
+    paused,
     slots,
     queue,
     records,
@@ -2189,6 +2200,13 @@ export function useSurvey(
     setRunTokenLimit,
     autoReviews: autoReviews.current,
     autoAIEnabled: autoConsent.current,
+    paused,
+    togglePause() {
+      if (!activeAuto.current || checkTime()) return
+      const pause = !pauseRequested.current
+      pauseLaunches(pause)
+      if (pause && budget.current) stopAI()
+    },
     minutes,
     setMinutes: scanMode === "Watch" ? setWatchMinutes : setRunMinutes,
     setPresetTime: (mode: AutoMode, minutes: number) =>
@@ -3261,7 +3279,10 @@ export function Survey({
             : stats.tokenStop && " · " + stats.tokenStop}
         </>
       )}
-      {a.auto && !a.autoAIEnabled && " · Continuing scans without AI"}
+      {a.auto &&
+        !a.paused &&
+        !a.autoAIEnabled &&
+        " · Continuing scans without AI"}
     </p>
   )
   useEffect(() => {
@@ -4213,8 +4234,23 @@ export function Survey({
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
               {usesRadio(a.auto) && a.radioFocus && " · " + name(a.radioFocus)}
             </strong>
+          </div>
+          <div className="bar">
+            <button onClick={a.togglePause}>
+              {a.paused
+                ? "Resume auto"
+                : a.credits
+                  ? "Pause auto + stop AI"
+                  : "Pause auto"}
+            </button>
             <button onClick={a.stopAuto}>Stop auto</button>
           </div>
+          {a.paused && (
+            <p role="status">
+              Auto paused. Assigned probes finish. Resume continues without AI.
+              {!!a.endTime && " The timer keeps running."}
+            </p>
+          )}
           {reviewSummary}
           {(a.auto === "Watch" ||
             a.auto === "Registry" ||
@@ -4255,9 +4291,11 @@ export function Survey({
                 return name(t) + (n > 1 ? " × " + n : "")
               })
               .join(" · ") ||
-              (a.auto === "Watch"
-                ? "Watching for eligible flags · checks about every 18 seconds while visible."
-                : "Finding targets…")}
+              (a.paused
+                ? ""
+                : a.auto === "Watch"
+                  ? "Watching for eligible flags · checks about every 18 seconds while visible."
+                  : "Finding targets…")}
           </p>
         </div>
       )}
