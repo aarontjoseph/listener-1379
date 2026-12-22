@@ -1,18 +1,84 @@
 import { useEffect, useRef, useState } from "react"
-import { bandWindows, interferenceReport, type Band } from "./interference.mjs"
+import {
+  bandWindows,
+  interferenceReport,
+  recoveryReport,
+  type Band,
+} from "./interference.mjs"
 import { checkedCadence, fetchWindow } from "./replay.mjs"
 import type { Scan } from "./cadence.mjs"
 
 type Report = ReturnType<typeof interferenceReport>
-function download(report: Report | Report[]) {
+type Recovery = ReturnType<typeof recoveryReport>
+function download(report: Report | Report[] | Recovery) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
     new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
   )
   link.download =
-    "interference-" + (Array.isArray(report) ? "all" : report.window) + ".json"
+    "windows" in report
+      ? "ideal-repeats-" + report.lowMHz + ".json"
+      : "interference-" +
+        (Array.isArray(report) ? "all" : report.window) +
+        ".json"
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+export function RecoveryCheck({ band }: { band: Band }) {
+  const [result, setResult] = useState<Recovery>()
+  const [failed, fail] = useState(false)
+  function check() {
+    try {
+      setResult(recoveryReport(band))
+    } catch {
+      fail(true)
+    }
+  }
+  if (failed)
+    return <p role="alert">The control check failed. Reload the band.</p>
+  if (!result)
+    return (
+      <section className="evidenceCheck">
+        <p>
+          Would the controls reject a hit even if it repeated perfectly?
+          Simulate both later target scans using the first scan’s drift rates.
+        </p>
+        <button onClick={check}>Test ideal repeats</button>
+      </section>
+    )
+  const sum = (
+    field:
+      | "input"
+      | "observedRepeats"
+      | "observedRetained"
+      | "idealVetoed"
+      | "idealRetained",
+  ) => result.windows.reduce((n, row) => n + row[field], 0)
+  return (
+    <section className="evidenceCheck" aria-label="Ideal repeat results">
+      <strong>
+        {result.lowMHz}–{result.highMHz} MHz · {sum("input")} eligible first
+        hits
+      </strong>
+      <p>
+        Archive · {sum("observedRepeats")} repeated in both later scans.{" "}
+        {sum("observedRetained")} passed the controls.
+      </p>
+      <p>
+        Simulation · With perfect repeats, the original controls rejected{" "}
+        {sum("idealVetoed")} hits and allowed {sum("idealRetained")}. Adding an
+        exact control match rejected every hit.
+      </p>
+      <p>
+        This tests the filter on archived hit lists. It cannot measure telescope
+        sensitivity or identify a transmitter.
+      </p>
+      <button onClick={() => download(result)}>
+        Download ideal repeat results
+      </button>
+    </section>
+  )
 }
 
 export async function auditBand(

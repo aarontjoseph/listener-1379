@@ -418,6 +418,8 @@ The cadence-1 filter starts from a first-pointing S/N of at least 10 and absolut
 
 The synthetic benchmark checks an injected drifting track, an off-target veto and missing recurrence. Running the local algorithm over the entire included subset yields 24 retained first-scan hits across 15 windows. These fixture expectations do not award public points. In window 263, both 51 Peg hits have a direction mismatch. Several systems show hits around 1307 MHz. These observations motivate interference review.
 
+Use **Research lab → Archive → Compare 16 targets → Test ideal repeats** to see how many first hits the recorded controls would reject even if every hit repeated perfectly. The [control check](METHODS.md#ideal-repeat-control-check) also runs offline with `node audit-cadence.mjs --recovery`.
+
 ### Reproduce the subset
 
 The app ships with cadences.json and radio-stars.json. To regenerate them from the checked-in NASA HEASARC Hipparcos VOTable and a 16 MiB prefix of the Zenodo file, run the following in the project directory.

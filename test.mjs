@@ -3552,8 +3552,37 @@ test("review history binds decisions to flagged inputs and preserves reopened ca
 import {
   bandWindows,
   interferenceReport,
+  recoveryReport,
   surroundings,
 } from "./interference.mjs"
+test("ideal repeats isolate control vetoes across all archived hit lists", () => {
+  const rows = []
+  for (let i = 0; i < 9; i++) {
+    const band = bandWindows(256 + i).map((id) => ({
+      id,
+      scans: section(cadences, id),
+    }))
+    const before = JSON.stringify(band)
+    const report = recoveryReport(band)
+    assert.equal(JSON.stringify(band), before)
+    assert.throws(() => recoveryReport(band.slice(1)))
+    assert.throws(() => recoveryReport(band.toReversed()))
+    for (const row of report.windows) {
+      assert.equal(row.sha256, hashes[row.window - 1])
+      assert.equal(row.input, row.idealRetained + row.idealVetoed)
+      assert.ok(row.observedRetained <= row.idealRetained)
+      assert.equal(row.contaminatedRetained, 0)
+      rows.push(row)
+    }
+  }
+  const sum = (key) => rows.reduce((n, row) => n + row[key], 0)
+  assert.equal(new Set(rows.map((r) => r.window)).size, 144)
+  assert.equal(sum("input"), 22784)
+  assert.equal(sum("observedRepeats"), 1855)
+  assert.equal(sum("observedRetained"), 24)
+  assert.equal(sum("idealVetoed"), 15471)
+  assert.equal(sum("idealRetained"), 7313)
+})
 test("cross-pointing matches count hosts once, include exact boundaries and keep sidebands separate", () => {
   const others = [
     {

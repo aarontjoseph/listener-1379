@@ -146,6 +146,14 @@ Optional WebGPU verification sums each integration in parallel, checks the mean 
 
 ## Archive
 
+### Ideal repeat control check
+
+In **Research lab → Archive**, compare a band and select **Test ideal repeats**. The offline command `node audit-cadence.mjs --recovery` checks all nine bands. Append a one-based window number from 257 to 400 to check its full band. Both paths verify the original input hashes. The JSON includes those hashes and per-window counts.
+
+The `cadence-ideal-repeat-1` diagnostic runs the unchanged cadence filter three times. First it counts the original eligible hits, repeats and survivors. Then it replaces both later target lists with exact linear predictions from the first list, using each scan’s elapsed time and copying drift and signal-to-noise. It keeps the three recorded control lists. Finally it replaces the first control list with the first target list, so every eligible hit must fail the control check. The original measurements stay unchanged.
+
+Across 144 windows, 1,855 of 22,784 eligible first hits repeated in both later target scans and 24 passed the original controls. With perfect repeats, those controls would still reject 15,471 hits and allow 7,313. The exact-match control allowed zero. These counts describe first-list entries, which can share a source. They do not measure receiver sensitivity, the false-positive rate or the probability of life. The simulation makes no new observation and earns no credit.
+
 ### Cross-pointing interference check
 
 In cadence evidence, **Compare other pointings** runs `listener-interference-1` on each retained first-pointing hit. It excludes the entire source sequence. For every other sequence in the same band, it examines the archived hit lists for three target and three control pointings, including hits that failed the cadence filter. This gives 90 comparison pointings. It counts each six-pointing sequence once per category, even when several rows match. Controls refer to the off-target pointings of those other observations. They are not simultaneous controls for the original observation.

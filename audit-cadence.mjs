@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs"
 import { section } from "./cadence.mjs"
 import { verifyBytes } from "./replay.mjs"
-import { bandWindows, interferenceReport } from "./interference.mjs"
+import {
+  bandWindows,
+  interferenceReport,
+  recoveryReport,
+} from "./interference.mjs"
 
 const input = JSON.parse(
   readFileSync(new URL("./cadences.json", import.meta.url)),
 )
-const selected =
-  process.argv[2] === undefined ? undefined : Number(process.argv[2]) - 1
+const recovery = process.argv[2] === "--recovery"
+const arg = process.argv[recovery ? 3 : 2]
+const selected = arg === undefined ? undefined : Number(arg) - 1
 const reports = []
 for (const start of selected === undefined
   ? Array.from({ length: 9 }, (_, i) => 256 + i)
@@ -18,6 +23,10 @@ for (const start of selected === undefined
     await verifyBytes(id, Buffer.from(JSON.stringify(scans)))
     band.push({ id, scans })
   }
+  if (recovery) {
+    reports.push(recoveryReport(band))
+    continue
+  }
   for (const { id } of band) {
     if (selected !== undefined && id !== selected) continue
     const report = interferenceReport(id, band)
@@ -26,7 +35,7 @@ for (const start of selected === undefined
 }
 console.log(
   JSON.stringify(
-    reports.sort((a, b) => a.window - b.window),
+    recovery ? reports : reports.sort((a, b) => a.window - b.window),
     null,
     2,
   ),

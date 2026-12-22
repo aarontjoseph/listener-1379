@@ -1,6 +1,24 @@
 import type { Scan } from "./cadence.mjs"
 export function bandWindows(id: number): number[]
 export type Band = Array<{ id: number; scans: Scan[] }>
+export function recoveryReport(band: Band): {
+  method: "cadence-ideal-repeat-1"
+  lowMHz: number
+  highMHz: number
+  source: string
+  limitations: string
+  windows: Array<{
+    window: number
+    sha256: string
+    host: string
+    input: number
+    observedRepeats: number
+    observedRetained: number
+    idealVetoed: number
+    idealRetained: number
+    contaminatedRetained: number
+  }>
+}
 export function interferenceReport(
   id: number,
   band: Band,

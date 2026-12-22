@@ -4015,11 +4015,29 @@ test(
         await p.getByLabel("Retained window").selectOption("262")
         await p.getByText("Compare other pointings", { exact: true }).click()
         await p.getByText(/Checked 90 pointings/).waitFor()
+        await p.getByText("Test ideal repeats").click()
+        const diagnostic = p.getByLabel("Ideal repeat results")
+        await diagnostic.getByText(/695 eligible first hits/).waitFor()
+        await diagnostic.getByText(/rejected 506 hits and allowed 189/).waitFor()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download ideal repeat results").click()
+        const report = JSON.parse(
+          readFileSync(await (await download).path(), "utf8"),
+        )
+        const [offline] = JSON.parse(
+          execFileSync(process.execPath, [
+            "audit-cadence.mjs",
+            "--recovery",
+            "263",
+          ]),
+        )
+        assert.deepEqual(report, offline)
         assert.equal(
           requests.filter((r) => r.url().includes("/api/cadence/")).length,
           16,
         )
         await p.getByLabel("Frequency band").selectOption("256")
+        assert.equal(await diagnostic.count(), 0)
         assert.equal(await p.locator(".matchTable").count(), 0)
         await p.getByText("Compare 16 targets", { exact: true }).click()
         await p.getByText(/0 retained hits/).waitFor()

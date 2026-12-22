@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ArchiveResults,
+  RecoveryCheck,
   auditBand,
   Interference,
   loadBand,
@@ -1021,6 +1022,7 @@ function Search({ mode }: { mode: string }) {
                   <span>{r.others.join(", ") || "None"}</span>
                 </div>
               ))}
+              <RecoveryCheck key={loaded[0]?.id} band={loaded} />
             </>
           )}
           <h2>Survey all nine bands</h2>
