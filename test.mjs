@@ -2069,6 +2069,97 @@ test("registry CPU selection checks file, live history and recomputation without
   assert.deepEqual(stopped, [262])
   assert.deepEqual(submitted, [262])
 })
+test("CPU repeat races redirect only after a competing fleet fills a selected flag", async (t) => {
+  const { registry } = await import("./registry.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-race-"))
+  const file = join(dir, "flags.json")
+  const player = "Checker"
+  const runs = [262, 276, 288, 297, 387].map((id) => ({
+    id,
+    at: id,
+    player: "Original",
+    points: 10,
+    result: compare(section(cadences, id), id),
+  }))
+  // Exclude 288 from the registry and 276 through the archive filter.
+  writeFileSync(file, JSON.stringify(registry(runs.filter((r) => r.id !== 288))))
+  t.after(() => {
+    unlinkSync(file)
+    rmdirSync(dir)
+  })
+  let scenario
+  const claims = [],
+    downloads = [],
+    submissions = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot")
+      return Response.json(
+        { player },
+        { headers: { "set-cookie": "listener=" + "b".repeat(48) } },
+      )
+    if (action === "state")
+      return Response.json({
+        player: scenario === "changed" && claims.length ? "Other" : player,
+        runs,
+        active: claims.flatMap((id) =>
+          (scenario === "still open" ? ["A"] : ["A", "B", "C"]).map(
+            (player) => ({ id, player }),
+          ),
+        ),
+      })
+    if (action === "cadence") {
+      downloads.push(Number(index))
+      return Response.json(section(cadences, Number(index)))
+    }
+    const body = JSON.parse(options.body)
+    if (action === "claim") {
+      assert.equal(body.expectedPlayer, player)
+      assert.ok(body.verify && !body.next)
+      claims.push(body.id)
+      if (scenario === "redirect" && body.id === 297)
+        return Response.json({ ...body, player, expires: Date.now() + 60000 })
+      return new Response("PRIVATE", { status: 400 })
+    }
+    if (action === "submit") {
+      submissions.push(body.id)
+      return Response.json({ points: 25, result: body.result })
+    }
+    throw Error("Unexpected action " + action)
+  })
+  const config = {
+    verify: true,
+    verifyRegistry: file,
+    verifyFilter: "unmatched",
+    log: () => {},
+  }
+  for (scenario of ["redirect", "filled", "still open", "changed", "exact"]) {
+    claims.length = 0
+    if (scenario === "redirect") {
+      assert.equal(await work(config), 1)
+      assert.deepEqual(claims, [262, 297])
+    } else if (scenario === "filled") {
+      assert.equal(await work({ ...config, host: "51 Peg" }), 0)
+      assert.deepEqual(claims, [262])
+    } else {
+      await assert.rejects(
+        work(scenario === "exact" ? { verify: true, verifyWindow: 263 } : config),
+        scenario === "changed" ? /Pilot changed/ : /rejected claim \(400\)/,
+      )
+      assert.deepEqual(claims, [262])
+    }
+  }
+  assert.deepEqual(downloads, [297])
+  assert.deepEqual(submissions, [297])
+  scenario = "contended"
+  claims.length = 0
+  await assert.rejects(
+    work({ ...config, verifyRegistry: undefined }),
+    /rejected claim \(400\)/,
+  )
+  assert.deepEqual(claims, [262, 288, 297])
+  assert.deepEqual(downloads, [297])
+})
 test("filtered CPU probes share a snapshot and repeat only eligible archive classifications", async (t) => {
   const player = "Filtered"
   const runs = [262, 288, 297, 370, 387, 276, 256].map((id) => ({

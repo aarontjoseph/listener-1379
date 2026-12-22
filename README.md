@@ -319,6 +319,8 @@ With `VERIFY=1`, set `VERIFY_FILTER=unmatched` to automatically repeat only flag
 
 Each filtered selection reads network history. Concurrent probes share an in-flight read and choose different windows. The worker checks the classification again from the downloaded observation before submitting. A mismatch stops new work and releases the assignment. Missing comparisons stay separate from unmatched results. Neither classification rules out interference. For one specific window, unset `VERIFY_FILTER` and use the exact selection below.
 
+If other pilots fill a flag between selection and reservation, a filtered or registry worker checks fresh network history before trying up to two alternate windows within the same selection. A rejected claim uses none of the scan limit. A pilot change or unexplained rejection stops the run. Exact `VERIFY_WINDOW` requests never switch targets. Continuous workers reconsider contested flags on the next idle poll in case another pilot’s lease expired.
+
 ### Repeat only the flags in a shared registry
 
 For a list already open in **Network → Investigations**, filter the results and choose **Plan repeats in star cloud**. Listener selects only the visible flags open to you at that moment. It clears prior campaign, system and repeat filters and unchecks AI for this run. Your scan and time limits stay in place. Expand **Eligible windows** to inspect the systems and window numbers, then select **Auto scan**. Later flags outside the selection stay out of the run. No download is needed.

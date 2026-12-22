@@ -314,12 +314,15 @@ export async function work({
   // Concurrent probes share an in-flight read, then reserve different IDs
   // synchronously. Keep our picks excluded even if a later snapshot lags.
   const picked = new Set()
+  const contested = new Set()
   let reading
-  async function selectRepeat() {
+  async function repeatSnapshot() {
     reading ??= request("state").finally(() => {
       reading = undefined
     })
-    const state = await reading
+    return reading
+  }
+  function selectRepeat(state, rejected) {
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
     if (selection) {
@@ -331,8 +334,25 @@ export async function work({
           )
       }
     }
+    const eligible = verificationWindows(state)
+    // A rejected claim can indicate bad input or pilot capacity. Only
+    // redirect when a fresh snapshot confirms that this flag filled up.
+    if (rejected) {
+      const id = rejected.id
+      const assigned = [...state.runs, ...state.active].filter(
+        (r) => r.id === id,
+      )
+      if (
+        eligible.includes(id) ||
+        !state.runs.some((r) => r.id === id && r.result.hits) ||
+        assigned.length < 4 ||
+        assigned.some((r) => r.player === pilot.player)
+      )
+        throw rejected.error
+      contested.add(id)
+    }
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
-    const id = verificationWindows(state).find(
+    const id = eligible.find(
       (id) =>
         !picked.has(id) &&
         (!selection || selection.has(id)) &&
@@ -345,10 +365,10 @@ export async function work({
   }
   async function windowTask() {
     signal?.throwIfAborted()
-    const repeatId = exact
+    let repeatId = exact
       ? verifyWindow - 1
       : scoped
-        ? await selectRepeat()
+        ? selectRepeat(await repeatSnapshot())
         : undefined
     const probe = "Listener CPU " + randomBytes(6).toString("hex")
     const mine = (row) => row.player === pilot.player && row.probe === probe
@@ -411,10 +431,24 @@ export async function work({
         return matches[0]
       }
     }
-    let lease =
-      scoped && repeatId === undefined
-        ? { id: null }
-        : await claim(verify !== false)
+    let lease = { id: null }
+    for (let retries = 0; !scoped || repeatId !== undefined; retries++) {
+      try {
+        lease = await claim(verify !== false)
+        break
+      } catch (error) {
+        if (
+          !scoped ||
+          !(error instanceof Rejection) ||
+          error.status !== 400 ||
+          retries >= 2 ||
+          halted ||
+          !remainingMs()
+        )
+          throw error
+        repeatId = selectRepeat(await request("state"), { id: repeatId, error })
+      }
+    }
     if (lease.id === null && verify === "priority" && repeatId === undefined)
       lease = await claim(false)
     const { id } = lease
@@ -558,6 +592,9 @@ export async function work({
     if (halted || !continuous || completed >= limit || !remainingMs()) break
     // All slots are now idle. Share one wake-up across the fleet.
     await waitForLaunch(60000)
+    // A competing lease can expire. Keep our own completed IDs excluded.
+    for (const id of contested) picked.delete(id)
+    contested.clear()
   }
   signal?.throwIfAborted()
   if (registryDir && completed) {
