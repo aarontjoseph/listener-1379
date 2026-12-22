@@ -1124,6 +1124,7 @@ function PilotRecord({
 export function Expedition({
   coverage,
   focusHost,
+  planRepeats,
   running,
   page,
   go,
@@ -1131,6 +1132,7 @@ export function Expedition({
 }: {
   coverage: ReadonlyMap<string, Coverage>
   focusHost: (host: string) => void
+  planRepeats: (packet: ReturnType<typeof registry>) => void
   running: boolean
   page: string
   go: (p: string) => void
@@ -1210,6 +1212,10 @@ export function Expedition({
     ),
   }
   const visibleInvestigations = queues[stage as keyof typeof queues]
+  const openJobs = new Set(queues["Open to me"])
+  const openInvestigations = visibleInvestigations.filter((job) =>
+    openJobs.has(job),
+  )
   const group = jobs.filter((j) => hostFor(j.id) === campaign)
   const free = group.filter((j) => !j.runs.length && !j.active.length)
   const job =
@@ -2053,6 +2059,34 @@ export function Expedition({
                         </button>
                       ))}
                     </div>
+                    {openInvestigations.length > 0 && (
+                      <>
+                        <button
+                          disabled={busy || running || !!offline || !!mine}
+                          onClick={() => {
+                            try {
+                              planRepeats(
+                                registry(
+                                  openInvestigations.flatMap((job) => job.runs),
+                                ),
+                              )
+                            } catch {
+                              say(
+                                "Could not prepare these checks. Refresh Network and try again.",
+                              )
+                            }
+                          }}
+                        >
+                          Plan repeats in star cloud ·{" "}
+                          {openInvestigations.length}
+                        </button>
+                        <p>
+                          {running || mine
+                            ? "Finish current work before planning repeats."
+                            : "Only flags open to you in this view. Review the list before launching probes."}
+                        </p>
+                      </>
+                    )}
                     {!visibleInvestigations.length ? (
                       <p>No windows in this view.</p>
                     ) : (

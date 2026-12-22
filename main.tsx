@@ -484,6 +484,7 @@ function App() {
         go={show}
         state={research}
         coverage={actions.coverage}
+        planRepeats={actions.planRepeats}
         focusHost={(host) => {
           const target = stars.find((t) => t.hostname === host)
           if (target) choose(target)

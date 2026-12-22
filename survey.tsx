@@ -894,10 +894,12 @@ export function useSurvey(
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const [shortlist, setShortlist] = useState<ReturnType<typeof registryFlags>>()
+  const [fromInvestigations, setFromInvestigations] = useState(false)
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
     const attempt = ++readingRegistry.current
+    setFromInvestigations(false)
     setShortlist(undefined)
     reportRegistry(file ? "Checking radio registry…" : "")
     if (!file) return
@@ -2202,6 +2204,24 @@ export function useSurvey(
     checks: scopedChecks.length,
     shortlist,
     loadRegistry,
+    fromInvestigations,
+    plannedChecks: scopedChecks,
+    planRepeats(packet: ReturnType<typeof registry>) {
+      if (waiting.current.length || activeAuto.current || reviewing) return
+      const flags = registryFlags(packet)
+      const first = verificationIds.find((id) => flags.has(id))
+      if (first === undefined) throw Error("No open flags")
+      // A file still being read must not replace this explicit selection.
+      readingRegistry.current++
+      setShortlist(flags)
+      setFromInvestigations(true)
+      reportRegistry("")
+      setCampaign("")
+      setRadioFocus(null)
+      setRepeatFilter("all")
+      scanType("Registry")
+      choose(stars.find((star) => star.hostname === hostFor(first)) ?? null)
+    },
     registryStatus,
     registryConflict,
     repeatFilter,
@@ -3184,6 +3204,12 @@ export function Survey({
   const focusedChecks = scanMode === "Radio" ? focusedRadio?.eligible : a.checks
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
+  useEffect(() => {
+    if (!a.fromInvestigations || !a.shortlist) return
+    setAutoAI(false)
+    open("")
+    document.querySelector(".survey")?.scrollTo(0, 0)
+  }, [a.shortlist, a.fromInvestigations])
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all")
   const options = reviewOptions(scanMode)
   const selectedFilter = options.includes(reviewFilter) ? reviewFilter : "all"
@@ -3724,11 +3750,23 @@ export function Survey({
                     : a.shortlist
                       ? a.shortlist.size +
                         (a.shortlist.size === 1 ? " flag" : " flags") +
-                        " in file · " +
+                        (a.fromInvestigations
+                          ? " from Investigations · "
+                          : " in file · ") +
                         a.checks +
                         " eligible with current filters."
                       : "Choose a radio registry from Network history or an investigation. The file stays in this tab.")}
               </p>
+              {a.shortlist && a.checks > 0 && (
+                <details>
+                  <summary>Eligible windows · {a.checks}</summary>
+                  {a.plannedChecks.map((id) => (
+                    <p key={id}>
+                      {hostFor(id)} · #{id + 1}
+                    </p>
+                  ))}
+                </details>
+              )}
               {a.shortlist && (
                 <button
                   disabled={!!a.queue.length}

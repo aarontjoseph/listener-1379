@@ -2211,7 +2211,66 @@ test(
         await filter.selectOption("unknown")
         await p.getByText("No windows in this view.").waitFor()
         assert.equal(await p.getByText(/Download filtered registry/).count(), 0)
+        assert.equal(await p.getByText(/Plan repeats in star cloud/).count(), 0)
         assert.deepEqual(posts, [])
+        await p.locator('button[title="Close mission"]').click()
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Verify")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await p
+          .getByLabel("Repeat checks", { exact: true })
+          .selectOption("matched")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const consent = p.getByLabel("Include enabled AI reviews")
+        await consent.check()
+        const before = reviews.length
+        const claims = []
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body.id)
+          return r.fulfill({
+            json: {
+              id: body.id,
+              player: "Mine",
+              probe: body.probe,
+              expires: Date.now() + 60000,
+            },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player: "Mine",
+            points: 25,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText("Investigations", { exact: true }).click()
+        await filter.selectOption("unmatched")
+        await p.getByText("All · 2", { exact: true }).click()
+        await p.getByText("Plan repeats in star cloud · 1").click()
+        await p.getByText(/1 flag from Investigations · 1 eligible/).waitFor()
+        assert.equal(await mode.inputValue(), "Registry")
+        assert.equal(await p.getByLabel("Radio campaign").inputValue(), "")
+        assert.equal(
+          await p.getByLabel("Scan limit", { exact: true }).inputValue(),
+          "3",
+        )
+        assert.equal(await consent.isChecked(), false)
+        await p.getByText("Eligible windows · 1").click()
+        await p.getByText("51 Peg · #263", { exact: true }).waitFor()
+        assert.deepEqual(claims, [])
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.deepEqual(claims, [262])
+        assert.equal(reviews.length, before)
         await p.close()
       },
     )
