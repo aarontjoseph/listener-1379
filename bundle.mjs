@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { lstatSync, writeFileSync } from "node:fs"
+import { copyFileSync, lstatSync, readFileSync, writeFileSync } from "node:fs"
 import { manifest } from "./campaigns.mjs"
-import "./build-diagnostics.mjs"
 
 // Explicit allowlist. Never package the checkout, database, credentials or local progress log.
 const files = `
@@ -9,7 +8,7 @@ LICENSE README.md PLAN.md DECISIONS.md CONTRIBUTING.md
 netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs
 hosted.mjs prepare-beta.mjs beta.test.mjs browser.test.mjs benchmark-shared.mjs benchmark-writes.mjs community.mjs workspace.ts
 .github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
-Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json
+Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json vite.config.mjs
 bundle.mjs portable.mjs listener.mjs local-schema.mjs backup.mjs power.mjs benchmark.mjs benchmark-fleet.mjs server.mjs worker.mjs test.mjs chatgpt.mjs data.mjs import-radio.mjs
 science.mjs science.d.mts cadence.mjs cadence.d.mts campaigns.mjs campaigns.d.mts
 calibration.mjs calibration.d.mts calibration.worker.ts CalibrationPanel.tsx calibrate-radio.mjs interval.mjs timing-cluster.mjs cluster-hashes.json
@@ -28,8 +27,29 @@ Laboratory.tsx methods.ts wasp39.json METHODS.md pulse-gpu.mjs pulse-gpu.d.mts
 `
   .trim()
   .split(/\s+/)
-for (const name of files)
+for (const name of files) {
+  if (!/^[\w.][\w./-]*$/.test(name) || name.includes(".."))
+    throw Error("Expected a literal relative release path.")
+}
+const context = [
+  "# Generated from the release allowlist by node bundle.mjs --dockerignore",
+  "**",
+  ...files.map((name) => "!" + name).sort(),
+  "",
+].join("\n")
+if (process.argv[2] === "--dockerignore") {
+  writeFileSync(".dockerignore", context)
+  process.exit(0)
+}
+if (readFileSync(".dockerignore", "utf8").replaceAll("\r\n", "\n") !== context)
+  throw Error(
+    "Build context differs from the release. Run node bundle.mjs --dockerignore.",
+  )
+await import("./build-diagnostics.mjs")
+for (const name of files) {
   if (!lstatSync(name).isFile()) throw Error("Invalid source file " + name)
+  if (name.startsWith("public/")) copyFileSync(name, "dist/" + name.slice(7))
+}
 execFileSync("tar", ["-czf", "dist/listener-source.tar.gz", ...files])
 writeFileSync("dist/campaigns.json", JSON.stringify(manifest()))
 await import("./portable.mjs")

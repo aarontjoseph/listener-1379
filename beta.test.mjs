@@ -24,7 +24,60 @@ import {
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { copyFileSync } from "node:fs"
+import { copyFileSync, cpSync } from "node:fs"
+
+test("Docker inputs match the public source and the runtime files pass offline checks", (t) => {
+  const [, deny, ...rules] = readFileSync(".dockerignore", "utf8")
+    .trim()
+    .split(/\r?\n/)
+  assert.equal(deny, "**")
+  const allowed = rules.map((rule) => {
+    assert.match(rule, /^![\w./-]+$/)
+    assert.doesNotMatch(rule, /\.\.|\.session|\.sqlite|\.env|PROGRESS/)
+    return rule.slice(1)
+  })
+  const archive = execFileSync("tar", ["-tzf", "dist/listener-source.tar.gz"], {
+    encoding: "utf8",
+  })
+  assert.deepEqual(archive.trim().split(/\r?\n/).sort(), allowed)
+  assert.deepEqual(allowed.filter((s) => s.startsWith("public/")), [
+    "public/listener.svg",
+    "public/privacy.html",
+  ])
+  const cwd = mkdtempSync(join(tmpdir(), "listener-runtime-"))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const runtime = readFileSync("Dockerfile", "utf8").split(/^FROM /m).at(-1)
+  const copies = runtime.split(/\r?\n/).filter((s) => s.startsWith("COPY "))
+  for (const line of copies) {
+    if (line.startsWith("COPY --from=build ")) {
+      const [, , source, dest] = line.split(" ")
+      assert.ok(["./dist", "./node_modules/jose"].includes(dest))
+      assert.equal(source, "/app/" + dest.slice(2))
+      cpSync(dest, join(cwd, dest), { recursive: true })
+    } else {
+      const names = line.split(" ").slice(1)
+      assert.equal(names.pop(), "./")
+      for (const name of names) {
+        assert.ok(allowed.includes(name), name)
+        copyFileSync(name, join(cwd, name))
+      }
+    }
+  }
+  const options = { cwd, encoding: "utf8", timeout: 20000, env: {} }
+  const output = execFileSync(
+    process.execPath,
+    ["listener.mjs", "--check"],
+    options,
+  )
+  assert.match(output, /sign-in route passed/)
+  assert.match(output, /Two CPU probes validated/)
+  execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", 'import "./worker.mjs"'],
+    options,
+  )
+  assert.equal(existsSync(join(cwd, "listener.sqlite")), false)
+})
 
 test("portable backup captures committed WAL research, skips access records and restores in a fresh server", (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "listener-recovery-"))

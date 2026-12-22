@@ -6,7 +6,7 @@ Help analyze archived telescope data. Select a blue star to run a radio analysis
 
 [Research lab](METHODS.md) · [Approved direction](DECISIONS.md) · [Roadmap](PLAN.md) · [Contributing](CONTRIBUTING.md)
 
-Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, fonts and dependencies retain their own terms and attribution. Network offers a download of the build's corresponding source, including the build scripts. The archive uses a fixed allowlist in bundle.mjs. Add source files to that list and the Docker build context before release. Rebuild after any backend or documentation change.
+Project code is licensed under [AGPL v3 only](LICENSE). Datasets, catalogs, fonts and dependencies retain their own terms and attribution. Network offers a download of the build's corresponding source, including the build scripts. The source archive, Docker context and static files copied from public use the release allowlist in bundle.mjs. Add new release files there and run `node bundle.mjs --dockerignore` to regenerate the Docker rules. Review both changes before building. Rebuild after any backend or documentation change.
 
 ## Run
 
