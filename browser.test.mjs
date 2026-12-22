@@ -3677,19 +3677,20 @@ test(
         await p.close()
       },
     )
-    await t.test(
-      "radio pilot changes stop refills and disarm AI before reviewing a credited result",
-      async () => {
+    for (const offline of [false, true]) {
+      const reason = offline ? "while offline" : "after a pilot change"
+      await t.test("radio scan disarms AI " + reason, async () => {
         const p = await page(390, 844)
         const before = reviews.length
         const runs = []
         let player = "FirstPilot"
         const claims = []
-        await p.route(origin + "/api/state", (r) =>
-          r.fulfill({
+        await p.route(origin + "/api/state", (r) => {
+          if (offline && runs.length) return r.fulfill({ status: 503 })
+          return r.fulfill({
             json: { player, runs, active: [], reviews: [], leaderboard: [] },
-          }),
-        )
+          })
+        })
         await p.route(origin + "/api/claim", (r) => {
           const { expectedPlayer, probe, host } = r.request().postDataJSON()
           const id = Array.from({ length: total }, (_, i) => i).find(
@@ -3722,7 +3723,7 @@ test(
         await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
         await p.getByText("Auto scan", { exact: true }).click()
         await p
-          .getByText(/Radio scan stopped after a pilot change · 1 scanned/)
+          .getByText("Radio scan stopped " + reason + " · 1 scanned")
           .waitFor()
         assert.deepEqual(claims, ["FirstPilot"])
         assert.equal(reviews.length, before)
@@ -3743,8 +3744,8 @@ test(
           runs[0].id,
         )
         await p.close()
-      },
-    )
+      })
+    }
     await t.test(
       "mobile timer prevents new radio claims after slow guest registration",
       async () => {

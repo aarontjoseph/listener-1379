@@ -1024,6 +1024,16 @@ export function useSurvey(
     finish(note)
     autoConsent.current = false
   }
+  function stopOffline(mode: AutoMode) {
+    if (!activeAuto.current) return
+    stopAuto(
+      mode === "Watch"
+        ? "Watch stopped while offline"
+        : "Radio scan stopped while offline",
+    )
+    // We cannot verify the pilot again until the next successful poll.
+    stopAI()
+  }
   function pilotChanged(mode: AutoMode, player: string) {
     if (runPilot.current === player) return false
     if (activeAuto.current) {
@@ -1693,7 +1703,7 @@ export function useSurvey(
           report.windowId = id
           const refreshed = await network.refresh()
           if (automatic && activeAuto.current) {
-            if (!refreshed) stopAuto("Paused until the network reconnects")
+            if (!refreshed) stopOffline(automatic)
             else {
               awaitingGuest.current = false
               pilotChanged(automatic, network.latestPlayer())
@@ -2004,12 +2014,7 @@ export function useSurvey(
       if (!joiningGuest && pilotChanged(auto, player)) return
       if (player) awaitingGuest.current = false
       if (network.offline) {
-        stopAuto(
-          auto === "Watch"
-            ? "Watch stopped while offline"
-            : "Paused until the network reconnects",
-        )
-        if (controller.current) stopAI()
+        stopOffline(auto)
         return
       }
     }
