@@ -4397,6 +4397,38 @@ test(
             Object.keys(JSON.parse(localStorage.getItem("survey1"))),
           )
         assert.deepEqual(await log(), ["TRAPPIST-1", "55 Cnc"])
+        await p.getByText(/Full catalog run ·/).click()
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download full catalog run").click()
+        const buffer = readFileSync(await (await saved).path())
+        const packet = JSON.parse(buffer)
+        assert.deepEqual(packet.results.map((r) => r.host), await log())
+        assert.ok(packet.results[0].planets.some((row) => row.match))
+        assert.ok(packet.results[1].planets.every((row) => !row.match))
+        assert.doesNotMatch(
+          buffer.toString(),
+          /Gliese 12|HIP 35136|pilot|summary|review/i,
+        )
+        const q = await page(1440, 900)
+        await q.goto(origin)
+        await q.getByLabel("Autonomous scan targets").selectOption("Team")
+        const upload = q.getByLabel("Planet survey plan")
+        const file = { name: "run.json", mimeType: "application/json", buffer }
+        await upload.setInputFiles(file)
+        await q.getByText(/Catalog values reproduced for 2 systems/).waitFor()
+        assert.equal(
+          await q.evaluate(() => localStorage.getItem("survey1")),
+          null,
+        )
+        assert.ok(await q.getByText("Auto scan", { exact: true }).isEnabled())
+        packet.results[1].planets[0].match = true
+        await upload.setInputFiles({
+          ...file,
+          buffer: Buffer.from(JSON.stringify(packet)),
+        })
+        await q.getByText(/Invalid planet plan or run/).waitFor()
+        assert.ok(await q.getByText("Auto scan", { exact: true }).isDisabled())
+        await q.close()
         await p.reload()
         await mode.selectOption("Saved")
         assert.equal(

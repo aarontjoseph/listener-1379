@@ -3737,6 +3737,26 @@ test("team reports reproduce only assigned catalog screens, including partial an
   ]
   const make = (part, hosts) =>
     partReport(plan, 2, part, new Set(hosts), screen)
+  const { planetRun, parseSurvey, planetPlan } = await import("./planet-plan.ts")
+  const packet = planetRun(plan, ["B", "A", "PRIVATE", "B"], screen)
+  const read = (p) => parseSurvey(JSON.stringify(p), plan, screen)
+  assert.deepEqual(read(packet), { hosts: ["A", "B"], verified: true })
+  assert.deepEqual(read(planetPlan(plan, ["A"])), {
+    hosts: ["A"],
+    verified: false,
+  })
+  assert.equal(packet.results[1].planets[0].fluxEarth, null)
+  assert.doesNotMatch(JSON.stringify(packet), /PRIVATE/)
+  assert.throws(() => read({ ...packet, ai: "PRIVATE" }))
+  assert.throws(() => read({ ...packet, results: packet.results.toReversed() }))
+  assert.throws(() => read({ ...packet, criteria: {} }))
+  assert.throws(() => read({ ...packet, results: [] }))
+  assert.throws(() =>
+    read({ ...packet, results: packet.results.concat(packet.results) }),
+  )
+  const changed = structuredClone(packet)
+  changed.results[1].planets[0].match = true
+  assert.throws(() => read(changed))
   const combine = (...files) =>
     combineReports(
       plan,

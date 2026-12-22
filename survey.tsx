@@ -27,7 +27,9 @@ import {
   planetPlan,
   parsePlan,
   assignment,
-  planLimit,
+  criteria,
+  planetRun,
+  parseSurvey,
   partReport,
   combineReports,
   reportLimit,
@@ -111,12 +113,6 @@ import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
 const props = new Map(planets.map((p) => [p.pl_name, p]))
-const criteria = {
-  maxRadiusEarth: 1.8,
-  minFluxEarth: 0.25,
-  maxFluxEarth: 1.75,
-  excludeLimits: true,
-}
 export function profile(s: Star) {
   const planets = s.planets
     .map((row) => {
@@ -225,6 +221,42 @@ function catalogScreen(host: string) {
     fluxEarth: p.flux,
     match: p.match,
   }))
+}
+function CatalogResults({ systems }: { systems: Star[] }) {
+  const hosts = systems.map((s) => s.hostname)
+  const planets = hosts.flatMap(catalogScreen)
+  const incomplete = planets.filter(
+    (p) => !p.radiusEarth || !p.fluxEarth,
+  ).length
+  const matches = planets.filter((p) => p.match).length
+  return (
+    <details className="autoScan">
+      <summary>
+        Full catalog run · {planets.length}{" "}
+        {planets.length === 1 ? "planet" : "planets"}
+      </summary>
+      <p>
+        {matches} matched · {planets.length - incomplete - matches} outside the
+        screen · {incomplete} missing a usable radius or flux. These are size
+        and starlight checks only.
+      </p>
+      <p>
+        Shares all completed targets and catalog values from this run. Private
+        notes and AI reviews stay out. Open in Team survey to check the values
+        and reuse the targets.
+      </p>
+      <button
+        onClick={() =>
+          downloadJSON(
+            planetRun(planetCatalog, hosts, catalogScreen),
+            "listener-planet-run.json",
+          )
+        }
+      >
+        Download full catalog run
+      </button>
+    </details>
+  )
 }
 function TeamReports({
   plan,
@@ -838,15 +870,23 @@ export function useSurvey(
     reportPlan(file ? "Checking survey plan…" : "")
     if (!file) return
     try {
-      if (file.size > planLimit) throw Error()
-      const hosts = parsePlan(await file.text(), planetCatalog)
+      if (file.size > reportLimit) throw Error()
+      const { hosts, verified } = parseSurvey(
+        await file.text(),
+        planetCatalog,
+        catalogScreen,
+      )
       if (attempt !== reading.current) return
       setPlan(hosts)
-      reportPlan("")
+      reportPlan(
+        verified
+          ? `Catalog values reproduced for ${hosts.length} ${hosts.length === 1 ? "system" : "systems"}. Only targets were loaded. Your Log is unchanged.`
+          : "",
+      )
     } catch {
       if (attempt === reading.current)
         reportPlan(
-          "Invalid planet plan. Use an unchanged export from this release, up to 64 KiB.",
+          "Invalid planet plan or run. Use an unchanged plan (64 KiB) or run (256 KiB) from this release.",
         )
     }
   }
@@ -935,6 +975,7 @@ export function useSurvey(
   const [rapid, setRapid] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
+  const runScreens = useRef(new Set<Star>())
   const radioReceipts = useRef(new Set<number>())
   const publishedStop = useRef(false)
   // A sibling can finish and request a refill before React renders a receipt.
@@ -1671,6 +1712,8 @@ export function useSurvey(
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)
       if (automatic) {
+        if (!usesRadio(automatic) && automatic !== "TESS")
+          runScreens.current.add(s)
         if (matchingSystems.includes(s)) {
           runMatches.current.add(s)
           if (
@@ -2191,6 +2234,7 @@ export function useSurvey(
     setRapid,
     setStopOnPublished,
     runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
+    runScreens: Array.from(runScreens.current),
     publishedStop: publishedStop.current,
     setStopOnFlag,
     flaggedWindow: flaggedWindow.current,
@@ -2293,6 +2337,7 @@ export function useSurvey(
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
       runMatches.current.clear()
+      runScreens.current.clear()
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
       setReturnedHosts(undefined)
@@ -3530,9 +3575,10 @@ export function Survey({
           {scanMode === "Team" && (
             <>
               <p>
-                Create a plan in Nearby or open a planet plan here. Give each
-                pilot the same file and team size, then choose distinct parts.
-                The file stays in this tab.
+                Open a planet plan or a full catalog run here. Listener checks
+                run measurements before loading the targets. Give each pilot the
+                same file and team size, then choose distinct parts. The file
+                stays in this tab.
               </p>
               <input
                 aria-label="Planet survey plan"
@@ -4334,6 +4380,9 @@ export function Survey({
             </button>
           )}
         </div>
+      )}
+      {!mode && !a.auto && !a.queue.length && a.runScreens.length > 0 && (
+        <CatalogResults systems={a.runScreens} />
       )}
       {!a.auto && a.queue.length > 0 && (
         <div className="sending">

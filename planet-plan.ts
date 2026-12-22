@@ -85,6 +85,51 @@ export function partReport(
 }
 
 export const reportLimit = 256 * 1024
+export const criteria = {
+  maxRadiusEarth: 1.8,
+  minFluxEarth: 0.25,
+  maxFluxEarth: 1.75,
+  excludeLimits: true,
+}
+
+// The file describes completed targets only. Its host list can be reused
+// as a plan after every field has been reproduced from this release.
+export function planetRun(
+  catalog: readonly string[],
+  completed: readonly string[],
+  screen: Screen,
+) {
+  const { hosts } = planetPlan(catalog, completed)
+  return {
+    schema: "listener-planet-run-1",
+    method: "catalog-screen-1",
+    criteria,
+    results: hosts.map((host) => ({ host, planets: screen(host) })),
+  }
+}
+
+export function parseSurvey(
+  text: string,
+  catalog: readonly string[],
+  screen: Screen,
+) {
+  if (new TextEncoder().encode(text).length > reportLimit)
+    throw Error("Survey too large.")
+  const input = JSON.parse(text)
+  if (input?.schema === schema)
+    return { hosts: parsePlan(text, catalog), verified: false }
+  if (
+    input?.schema !== "listener-planet-run-1" ||
+    !Array.isArray(input.results) ||
+    input.results.length > catalog.length
+  )
+    throw Error("Invalid survey.")
+  const hosts: string[] = input.results.map((row: { host: string }) => row.host)
+  if (!same(planetRun(catalog, hosts, screen), input))
+    throw Error("Catalog measurements differ.")
+  return { hosts, verified: true }
+}
+
 export function combineReports(
   plan: readonly string[],
   size: number,
