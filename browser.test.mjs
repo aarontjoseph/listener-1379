@@ -82,21 +82,31 @@ test(
       return p
     }
     await t.test(
-      "browser returns from simulated authorization, reconnects and forgets only the local registration",
+      "browser returns from simulated authorization, reconnects, forgets the local registration and meters a newly approved scan",
       async (t) => {
         const db = new DatabaseSync(":memory:")
         const { privateKey, publicKey } = await generateKeyPair("RS256")
         const clients = [],
+          simulatedReviews = [],
           unexpected = []
         let nonce,
           rejectSaved = false
         const chat = connection(
           db,
-          async (url) => {
+          async (url, options) => {
             if (url.endsWith("/models"))
               return Response.json({
                 models: [{ slug: "test-model", visibility: "list" }],
               })
+            if (url.endsWith("/responses")) {
+              const { model, stream, store } = JSON.parse(options.body)
+              simulatedReviews.push({ model, stream, store })
+              return new Response(
+                'data: {"type":"response.output_text.delta","delta":"Repeat observation"}\r\n\r\n' +
+                  'data: {"type":"response.completed",\r\n' +
+                  'data: "response":{"usage":{"total_tokens":91}}}',
+              )
+            }
             if (!url.endsWith("/token")) {
               unexpected.push("unexpected provider call")
               throw Error()
@@ -291,6 +301,26 @@ test(
           "oaiapp_fixture",
           "dynamic_agent_client",
         ])
+        assert.deepEqual(simulatedReviews, [])
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        await p.getByText(/AI · 4,909 tokens/).waitFor()
+        assert.deepEqual(simulatedReviews, [
+          { model: "test-model", stream: true, store: false },
+        ])
+        const receipt = await p.evaluate(() => ({
+          ledger: JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+          reports: Object.values(JSON.parse(localStorage.getItem("survey1"))),
+        }))
+        assert.equal(receipt.ledger.used, 91)
+        assert.equal(receipt.ledger.held, 0)
+        assert.equal(receipt.reports.length, 1)
+        assert.equal(receipt.reports[0].ai, "Repeat observation")
+        assert.equal(receipt.reports[0].tokens, 91)
+        assert.doesNotMatch(JSON.stringify(receipt), /fixture|access_token/)
         assert.deepEqual(unexpected, [])
       },
     )

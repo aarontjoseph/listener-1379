@@ -2616,6 +2616,43 @@ test("CPU time budget drains assigned windows and prevents late priority fallbac
   assert.deepEqual([claims, submits], [2, 1])
 })
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
+test("ChatGPT assembles split stream events and retains receipts without accepting partial reviews", async () => {
+  const read = (wire) =>
+    readReview(
+      new ReadableStream({
+        start(controller) {
+          for (const byte of new TextEncoder().encode(wire))
+            controller.enqueue(Uint8Array.of(byte))
+          controller.close()
+        },
+      }),
+    )
+  for (const nl of ["\n", "\r\n", "\r"]) {
+    const delta = [
+      ": heartbeat",
+      "event: response.output_text.delta",
+      'data: {"type":"response.output_text.delta",',
+      'data: "delta":"Repeat ±10 Hz."}',
+      "",
+      "",
+    ].join(nl)
+    const terminal = [
+      'data: {"type":"response.completed",',
+      'data: "response":{"usage":{"total_tokens":91}}}',
+    ].join(nl)
+    for (const tail of ["", nl, nl + nl])
+      assert.deepEqual(await read(delta + terminal + tail), {
+        ai: "Repeat ±10 Hz.",
+        tokens: 91,
+      })
+    await assert.rejects(read(delta + "data: PRIVATE" + nl + nl + terminal), {
+      message: "Incomplete review",
+      tokens: 91,
+    })
+    await assert.rejects(read(delta + "data: [DONE]" + nl + nl + terminal))
+    await assert.rejects(read(delta + terminal.slice(0, -1)))
+  }
+})
 test("ChatGPT uses only final assistant text and retains metered refusals without exposing provider metadata", async () => {
   const delta = {
     type: "response.output_text.delta",

@@ -89,47 +89,75 @@ function finalReview(response, streamed) {
   return parts.join("\n")
 }
 
-export async function readReview(stream) {
-  let pending = "",
-    text = "",
-    unusable = false
+// Network chunks can split both UTF-8 text and CRLF. Assemble the data
+// fields of one event before decoding its JSON, including a final receipt
+// flushed immediately before the connection closes.
+async function* reviewEvents(stream) {
+  let pending = ""
+  let skipLF = false
+  const data = []
   for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
-    pending += chunk
-    const lines = pending.split(/\r?\n/)
-    pending = lines.pop()
-    for (const line of lines) {
-      if (!line.startsWith("data:")) continue
-      const event = JSON.parse(line.slice(5))
-      if (
-        event.type === "response.refusal.delta" ||
-        event.type === "response.refusal.done"
-      )
-        unusable = true
-      if (event.type === "response.output_text.delta") {
-        if (typeof event.delta !== "string") unusable = true
-        else if (!unusable) text += event.delta
-      }
-      if (
-        [
-          "response.completed",
-          "response.failed",
-          "response.incomplete",
-        ].includes(event.type)
-      ) {
-        const total = event.response?.usage?.total_tokens
-        const tokens =
-          Number.isSafeInteger(total) && total > 0 ? total : undefined
-        if (!unusable && event.type === "response.completed") {
-          const ai = finalReview(event.response, text)
-          if (ai.trim()) return { ai, tokens }
-        }
-        throw new UnusableReview(tokens)
-      }
-      if (event.type === "error")
-        throw new UnusableReview(
-          event.response?.usage?.total_tokens ?? event.usage?.total_tokens,
-        )
+    let start = skipLF && chunk.startsWith("\n") ? 1 : 0
+    skipLF = chunk.endsWith("\r")
+    for (let i = start; i < chunk.length; i++) {
+      if (chunk[i] !== "\r" && chunk[i] !== "\n") continue
+      const line = pending + chunk.slice(start, i)
+      pending = ""
+      if (chunk[i] === "\r" && chunk[i + 1] === "\n") i++
+      start = i + 1
+      if (!line && data.length) {
+        yield data.join("\n")
+        data.length = 0
+      } else if (line.startsWith("data:")) data.push(line.slice(5))
     }
+    pending += chunk.slice(start)
+  }
+  if (pending.startsWith("data:")) data.push(pending.slice(5))
+  if (data.length) yield data.join("\n")
+}
+
+export async function readReview(stream) {
+  let text = "",
+    unusable = false
+  for await (const payload of reviewEvents(stream)) {
+    if (payload.trim() === "[DONE]") break
+    let event
+    try {
+      event = JSON.parse(payload)
+      if (typeof event?.type !== "string") throw Error()
+    } catch {
+      // Never save a partial answer. A later terminal event may still
+      // supply the usage needed to reconcile this request's reservation.
+      unusable = true
+      continue
+    }
+    if (
+      event.type === "response.refusal.delta" ||
+      event.type === "response.refusal.done"
+    )
+      unusable = true
+    if (event.type === "response.output_text.delta") {
+      if (typeof event.delta !== "string") unusable = true
+      else if (!unusable) text += event.delta
+    }
+    if (
+      ["response.completed", "response.failed", "response.incomplete"].includes(
+        event.type,
+      )
+    ) {
+      const total = event.response?.usage?.total_tokens
+      const tokens =
+        Number.isSafeInteger(total) && total > 0 ? total : undefined
+      if (!unusable && event.type === "response.completed") {
+        const ai = finalReview(event.response, text)
+        if (ai.trim()) return { ai, tokens }
+      }
+      throw new UnusableReview(tokens)
+    }
+    if (event.type === "error")
+      throw new UnusableReview(
+        event.response?.usage?.total_tokens ?? event.usage?.total_tokens,
+      )
   }
   throw Error("Incomplete review")
 }
@@ -480,7 +508,9 @@ export function connection(db, request = fetch, jwks = keys) {
             models: active.models,
             labels: active.labels,
           })
-        : unavailable("Model access changed during lookup. Retry the connection.")
+        : unavailable(
+            "Model access changed during lookup. Retry the connection.",
+          )
     // A refresh in another tab or a model rejection supersedes a pending
     // lookup. Its delayed response must not restore stale access or sign out
     // a session that has since loaded a newer catalog.
