@@ -171,7 +171,9 @@ export const server = createServer(async (req, res) => {
       return res.end(content)
     }
     const token = digest(
-      req.headers.cookie?.match(/(?:^|; )listener=([a-f0-9]+)/)?.[1] || "",
+      req.headers.cookie?.match(
+        /(?:^|;[ \t]*)listener=([a-f0-9]{48})(?:;|$)/,
+      )?.[1] || "",
     )
     let player = sql(
       "SELECT name FROM sessions WHERE token=? AND expires>?",

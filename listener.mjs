@@ -136,7 +136,7 @@ async function runLocal() {
         headers: {
           origin,
           "content-type": "application/json",
-          cookie,
+          cookie: "pilot_check=1;" + cookie.replaceAll("; ", ";"),
         },
         body: JSON.stringify({ state }),
       })
@@ -149,7 +149,7 @@ async function runLocal() {
         new URLSearchParams({ state, error: "access_denied" })
       for (const [binding, expected] of [
         ["", "browser"],
-        [cookie, "denied"],
+        ["pilot_check=1;  " + cookie.replaceAll("; ", ";  "), "denied"],
         [cookie, "expired"],
       ]) {
         const result = await fetch(callback, {

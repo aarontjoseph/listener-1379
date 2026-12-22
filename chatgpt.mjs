@@ -199,11 +199,12 @@ export function connection(db, request = fetch, jwks = keys) {
         { error: "ChatGPT requires a local 127.0.0.1 installation." },
         403,
       )
+    // The pilot and sign-in cookies share a loopback host. Clients can
+    // serialize their separators differently between redirect and status.
+    const pairs = req.headers.cookie?.split(/;[ \t]*/) ?? []
     const cookie = (name) =>
-      req.headers.cookie
-        ?.split("; ")
-        .find((pair) => pair.startsWith(name + "="))
-        ?.slice(name.length + 1) || ""
+      pairs.find((pair) => pair.startsWith(name + "="))?.slice(name.length + 1) ||
+      ""
     const stamp = (name, value, age) =>
       name + "=" + value + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + age
     const session = cookie("discovery"),

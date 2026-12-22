@@ -1181,10 +1181,10 @@ test("leased window, validation, verification, session recovery and concurrency"
   const base = "http://127.0.0.1:" + server.address().port + "/api/"
   function client() {
     let cookie = ""
-    return async (action, data) => {
+    return async (action, data, format = (value) => value) => {
       const response = await fetch(base + action, {
         method: data ? "POST" : "GET",
-        headers: { cookie, "Content-Type": "application/json" },
+        headers: { cookie: format(cookie), "Content-Type": "application/json" },
         body: JSON.stringify(data),
       })
       cookie = response.headers.get("set-cookie")?.split(";")[0] || cookie
@@ -1198,6 +1198,13 @@ test("leased window, validation, verification, session recovery and concurrency"
     (await a("account", { ...user, register: true })).player,
     user.name,
   )
+  for (const separator of [";", "; ", ";  ", ";\t"]) {
+    const state = await a("state", undefined, (value) =>
+      ["other_listener=unused", value, "registration=unused"].join(separator),
+    )
+    assert.equal(state.player, user.name)
+  }
+  assert.equal((await a("state", undefined, (value) => value + "x")).player, "")
   await a("logout", {})
   const staleClaim = { id: 2, probe: "Voyager", expectedPlayer: "Former" }
   assert.match((await a("claim", staleClaim)).error, /Pilot changed/)
@@ -3221,11 +3228,13 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   )
   const origin = "http://127.0.0.1:5190",
     cookies = {}
-  async function call(path, body = {}) {
+  async function call(path, body = {}, separator = "; ") {
     const headers = {
       origin,
       host: "127.0.0.1:5190",
-      cookie: Object.values(cookies).join("; "),
+      cookie: ["other_authorize=unused", ...Object.values(cookies)].join(
+        separator,
+      ),
     }
     const req = {
       headers,
@@ -3291,13 +3300,18 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     "/auth/callback?state=" +
     auth.get("state") +
     "&code=test&client_id=oaiapp_test"
-  assert.match(await call(callback), /connected/)
+  assert.match(await call(callback, {}, ";"), /connected/)
   assert.match((await call("/api/chat/ready", start)).error, /expired/)
   assert.ok((await call("/api/chat/status")).expiresAt > Date.now())
   assert.match(await call(callback), /expired/)
   assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
   const { connectionId } = await call("/api/chat/status")
   assert.ok(connectionId)
+  for (const separator of [";", ";  ", ";\t"])
+    assert.equal(
+      (await call("/api/chat/status", {}, separator)).connectionId,
+      connectionId,
+    )
   assert.ok(!cookies.discovery.includes(connectionId))
   assert.match(
     (await call("/api/chat/review", { input: "test", model: "model-test" }))
