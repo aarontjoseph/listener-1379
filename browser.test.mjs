@@ -3243,6 +3243,67 @@ test(
       },
     )
     await t.test(
+      "filtered browser repeats release a stale classification without credit or AI",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "Verifier"
+        const claims = [],
+          released = [],
+          submitted = []
+        // The local cadence has two retained hits. A stale count makes the
+        // network comparison appear unavailable until the local replay.
+        const scans = JSON.parse(readFileSync("dist/api/cadence/262", "utf8"))
+        const runs = [
+          {
+            id: 262,
+            player: "Original",
+            points: 10,
+            probe: "First",
+            at: Date.now(),
+            result: { ...compare(scans, 262), hits: 1 },
+          },
+        ]
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          return r.fulfill({
+            json: { ...body, player, expires: Date.now() + 60000 },
+          })
+        })
+        for (const [action, log] of [["stop", released], ["submit", submitted]])
+          await p.route(origin + "/api/" + action, (r) => {
+            log.push(r.request().postDataJSON())
+            return r.fulfill({ json: {} })
+          })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        await p
+          .getByLabel("Repeat checks", { exact: true })
+          .selectOption("unknown")
+        await p.getByText(/1 eligible for repeat/).waitFor()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Recomputed flag does not match/).waitFor()
+        assert.deepEqual(claims.map((row) => row.id), [262])
+        assert.deepEqual(released.map((row) => row.probe), [claims[0].probe])
+        assert.deepEqual(submitted, [])
+        assert.equal(reviews.length, before)
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered automatic repeats claim distinct eligible windows at one star and Watch waits for a match",
       async () => {
         const { slice } = await import("./data.mjs")

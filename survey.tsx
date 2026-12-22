@@ -1617,13 +1617,24 @@ export function useSurvey(
         try {
           misses.current = 0
           const measurement = await measure(id)
-          if (
+          const registryMismatch =
             automatic === "Registry" &&
             !shortlist?.get(id)?.(measurement.result)
-          )
+          const filterMismatch =
+            automatic &&
+            verify &&
+            repeatFilter !== "all" &&
+            archiveMatch(id, measurement.result) !== repeatFilter
+          if (registryMismatch || filterMismatch) {
+            // Stop refills before releasing the lease. A sibling may finish
+            // while the server is still processing the release.
+            if (activeAuto.current) stopAuto("Repeat selection changed")
             throw Error(
-              "Measurement differs from the radio registry. No result submitted.",
+              registryMismatch
+                ? "Measurement differs from the radio registry. No result submitted."
+                : "Recomputed flag does not match the repeat filter. No result submitted.",
             )
+          }
           radioMeasurement = measurement
           const points = await submitMeasurement(
             api,
