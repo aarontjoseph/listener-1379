@@ -138,6 +138,8 @@ Catalog research screens 253 planetary systems using the [NASA composite paramet
 
 Automatic reviews stay disabled if the remaining allowance cannot cover even the instructions and output reserve. Each actual request also needs room for its measurement data. The budget panel shows reservations while requests are in progress. If reported usage exceeds the current allocation, the panel shows the difference and further reviews stop. Numerical scans can continue.
 
+Listener reserves browser storage for the usage receipt before sending a request. If the reservation fails, no request is sent. If the receipt cannot be saved after a request, Listener keeps the estimated reserve and tries to clear that provider’s daily budget across tabs. The estimate can be lower than actual usage. Check other tabs, available browser storage and the provider’s usage records before setting a new budget. Numerical scans can continue.
+
 In **AI setup**, choose **Stop [provider] reviews across tabs** to cancel budgeted reviews on this site in the same browser profile while keeping the daily amount, share and usage. This revokes existing approvals for the selected provider. Resuming requires fresh consent. Numerical scans continue. Requests already sent can still consume tokens.
 
 Changing the amount or share also cancels that provider's budgeted reviews across tabs. To remove the allowance, stop reviews in this tab if active, then select **Clear [provider] budget across tabs**. Restoring the same amount requires fresh approval. Clearing a budget preserves today's reported usage and reservations. If an edit or stop request fails to save, Listener tries to remove the previous allowance. When browser storage is blocked completely, check and stop reviews in each tab.

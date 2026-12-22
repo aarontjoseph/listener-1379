@@ -4480,6 +4480,32 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   await assert.rejects(send(review), /reserve/)
   assert.equal(calls, 1)
   const beforeFailure = storage.get("ledger:" + provider)
+  // Simulate a different tab consuming every remaining byte of storage
+  // between sending the review and receiving a much larger usage receipt.
+  const save = localStorage.setItem
+  storage.delete("ledger:" + provider)
+  try {
+    await send(async () => {
+      const space = storage.get("ledger:" + provider).length
+      localStorage.setItem = (key, value) => {
+        if (value.length > space) throw Error("Full")
+        save(key, value)
+      }
+      return { tokens: Number.MAX_SAFE_INTEGER }
+    })
+    assert.equal(ledger(provider).used, Number.MAX_SAFE_INTEGER)
+    assert.equal(ledger(provider).held, 0)
+    assert.equal(available(approval), 0)
+    storage.delete("ledger:" + provider)
+    localStorage.setItem = () => {
+      throw Error("PRIVATE")
+    }
+    await assert.rejects(send(review), /No request sent/)
+    assert.equal(calls, 1)
+  } finally {
+    localStorage.setItem = save
+    storage.set("ledger:" + provider, beforeFailure)
+  }
   for (const tokens of [32, 6000, -1, "123", 0, 0.5]) {
     storage.set(
       "ledger:" + provider,

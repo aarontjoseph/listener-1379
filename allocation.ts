@@ -67,7 +67,8 @@ function persistPreference(provider: string, edit?: Allowance) {
       // Storage may be completely blocked. Keep this tab disarmed.
     }
   }
-  window.dispatchEvent(new Event("listener-budget"))
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event("listener-budget"))
   return !unsaved.has(provider)
 }
 export function preference(
@@ -328,16 +329,48 @@ async function dispatch<T extends { tokens?: number }>(
           " tokens. Check today's allocation.",
       )
     const record = ledger(provider)
-    function write(next: typeof record) {
-      localStorage.setItem(key, JSON.stringify(next))
+    function write(next: typeof record, reserving = false) {
+      // Allow the final receipt to grow from one digit to any safe integer
+      // even if another tab fills the remaining quota while the model runs.
+      const { day, used, held } = next
+      const value = JSON.stringify({ day, used, held })
+      try {
+        const extra = reserving
+          ? String(Number.MAX_SAFE_INTEGER).length - String(used).length
+          : 0
+        localStorage.setItem(key, value.padEnd(value.length + extra))
+      } catch {
+        if (reserving)
+          throw Error(
+            "Cannot save the token reserve. No request sent. Check browser storage.",
+          )
+        // A provider may have exceeded its reserve. Revoke existing grants
+        // before another tab can acquire the ledger lock with stale usage.
+        savePreference(provider, {
+          daily: 0,
+          percent: preference(provider).percent,
+        })
+        throw Error(
+          "Could not save the token receipt. " +
+            (used > record.used
+              ? "Provider reported " +
+                (used - record.used).toLocaleString() +
+                " tokens. "
+              : "") +
+            "Check browser storage, other tabs and provider usage before setting a new budget.",
+        )
+      }
       // Storage events only reach other tabs. The survey and evidence
       // controls in this tab also share the same allowance.
       if (typeof window !== "undefined")
         window.dispatchEvent(new Event("listener-budget"))
     }
     // An interrupted request may still be charged. Keep its reserve on disk.
-    write({ ...record, held: record.held + reserve })
-    signal.throwIfAborted()
+    write({ ...record, held: record.held + reserve }, true)
+    if (signal.aborted) {
+      write(record)
+      signal.throwIfAborted()
+    }
     let result: T
     try {
       result = await send(signal)

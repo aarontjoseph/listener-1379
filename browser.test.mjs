@@ -939,6 +939,60 @@ test(
       },
     )
     await t.test(
+      "a failed usage receipt revokes ChatGPT reviews in both tabs while numerical scans finish",
+      async () => {
+        const p = await page(1440, 900, true)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const other = await p.context().newPage()
+        await other.goto(origin + "/?setup=ai")
+        for (const tab of [p, other]) {
+          await tab
+            .getByText("Enable automatic reviews", { exact: true })
+            .click()
+          await tab.getByText(/AI · 10,000 tokens/).waitFor()
+        }
+        await p.evaluate(() => {
+          const save = Storage.prototype.setItem
+          Storage.prototype.setItem = function (k, v) {
+            if (k === "ledger:ChatGPT" && JSON.parse(v).used > 0)
+              throw new DOMException("PRIVATE", "QuotaExceededError")
+            return save.call(this, k, v)
+          }
+        })
+        let calls = 0
+        await p.route("**/api/chat/review", (route) => {
+          calls++
+          return route.fulfill({ json: { ai: "PRIVATE", tokens: 11000 } })
+        })
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Could not save the token receipt/).waitFor()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        await other.getByText("AI setup", { exact: true }).click()
+        await other.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(calls, 1)
+        assert.equal(
+          await other.getByPlaceholder("Enter your total").inputValue(),
+          "",
+        )
+        assert.equal(
+          await other.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        const result = await other.evaluate(() => ({
+          log: localStorage.getItem("survey1"),
+          ledger: JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        }))
+        assert.doesNotMatch(result.log, /PRIVATE/)
+        assert.ok(result.ledger.held > 2048)
+        await p.context().close()
+      },
+    )
+    await t.test(
       "a failed budget reduction removes the previous allowance across tabs and reloads",
       async () => {
         const p = await page(1440, 900, true)
