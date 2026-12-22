@@ -8,6 +8,7 @@ import {
   ledgerKey,
   preference,
   preferenceKey,
+  validPreference,
 } from "./allocation"
 
 export function AllocationPanel({
@@ -97,6 +98,13 @@ export function AllocationPanel({
       <strong>
         {left.toLocaleString()} of {cap.toLocaleString()} tokens left
       </strong>
+      {!budgetUnsaved(provider) && setting.daily !== 0 && cap === 0 && (
+        <p role="status">
+          {validPreference(setting)
+            ? "This share rounds down to zero tokens. AI reviews are off."
+            : "Enter a whole number from 1 to 1,000,000,000. AI reviews are off."}
+        </p>
+      )}
       {used > cap && (
         <p role="alert">
           Reported usage exceeds the current allocation by{" "}

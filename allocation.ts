@@ -10,14 +10,19 @@ export type Approval = {
 
 export const dayKey = (date = new Date()) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-")
-export function allocation({ daily, percent }: Allowance) {
-  return Number.isSafeInteger(daily) &&
-    daily > 0 &&
+export function validPreference({ daily, percent }: Allowance) {
+  return (
+    Number.isSafeInteger(daily) &&
+    daily >= 0 &&
     daily <= 1_000_000_000 &&
     Number.isInteger(percent) &&
     percent >= 1 &&
     percent <= 100
-    ? Math.floor((daily * percent) / 100)
+  )
+}
+export function allocation(setting: Allowance) {
+  return validPreference(setting)
+    ? Math.floor((setting.daily * setting.percent) / 100)
     : 0
 }
 export const preferenceKey = (provider: string) => "allocation:" + provider
@@ -79,13 +84,9 @@ export function preference(
     const saved = JSON.parse(
       localStorage.getItem(preferenceKey(provider)) || "null",
     )
-    if (
-      saved &&
-      (allocation(saved) ||
-        (saved.daily === 0 &&
-          allocation({ percent: saved.percent, daily: 100 })))
-    )
-      return saved
+    // A valid share can round down to zero while editing the daily total.
+    // Preserve it across tabs without granting a single token.
+    if (saved && validPreference(saved)) return saved
   } catch {
     // An unreadable preference grants no allowance.
   }

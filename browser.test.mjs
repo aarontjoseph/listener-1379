@@ -1034,6 +1034,29 @@ test(
       },
     )
     await t.test(
+      "a share below one token survives reload without reverting to 20 percent",
+      async () => {
+        const p = await page(390, 844)
+        await p.goto(origin + "/?setup=ai")
+        const share = p.getByLabel("Share for Listener")
+        const daily = p.getByPlaceholder("Enter your total")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await share.press("Home")
+        await daily.fill("50")
+        await p.getByText(/share rounds down to zero tokens/).waitFor()
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/share rounds down to zero tokens/).waitFor()
+        assert.equal(await share.inputValue(), "1")
+        assert.equal(await daily.inputValue(), "50")
+        assert.ok(await enable.isDisabled())
+        await daily.fill("500000")
+        await p.getByText("5,000 of 5,000 tokens left").waitFor()
+        await enable.click()
+        await p.getByText(/AI · 5,000 tokens/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
       "a failed budget reduction removes the previous allowance across tabs and reloads",
       async () => {
         const p = await page(1440, 900, true)
