@@ -86,13 +86,16 @@ export const map = {
   tour: false,
   quality: "Auto",
   zoom: 1,
+  fitRoutes: false,
   yaw: 4.8,
   pitch: 0.4,
   visited: [] as string[],
   bookmarks: new Set<string>(),
 }
 export function changeZoom(f: number) {
-  map.zoom = Math.min(7, Math.max(0.38, map.zoom * f))
+  map.fitRoutes = false
+  const minimum = Math.min(0.38, map.zoom)
+  map.zoom = Math.min(7, Math.max(minimum, map.zoom * f))
 }
 export async function mount(
   el: HTMLElement,
@@ -121,6 +124,11 @@ export async function mount(
     const distance = s.sy_dist * 3.26156
     return Math.log1p(distance / 3) / Math.log1p(82 / 3) / distance
   })
+  // Bound all potential destinations before rotation. The arcs' control
+  // points lie inside this radius too, so changing probes needs no reframing.
+  const extent = Math.max(
+    ...stars.map((s, i) => Math.hypot(...s.xyz) * scales[i]),
+  )
   const radio = new Set(targets)
   const markers = stars.map((s) => {
     const b = document.createElement("button")
@@ -142,6 +150,9 @@ export async function mount(
     slow = 0
   let offsetX = 0,
     offsetY = 0,
+    fitted = false,
+    labelWidth = 0,
+    labelHeight = 0,
     focus: Star | null = null
   let wasMoving = false
   let previous = "",
@@ -173,6 +184,17 @@ export async function mount(
       w = el.clientWidth,
       h = el.clientHeight,
       mobile = w < 760
+    const baseScale = Math.min(w * 0.66, h * 0.68)
+    // Leave space for the normal survey panel on the right or below.
+    const fit = map.fitRoutes && !map.star && !map.tour
+    const left = mobile ? 14 : 80
+    const right = mobile ? w - 14 : w * 0.974 - 306
+    const top = mobile ? Math.min(154, h * 0.25) : Math.min(94, h * 0.22)
+    const bottom = mobile ? h * 0.67 - 60 : h - 92
+    if (fit && baseScale > 0) {
+      const radius = Math.max(32, Math.min(right - left, bottom - top) / 2 - 14)
+      map.zoom = Math.min(7, radius / (extent * baseScale))
+    }
     const delta =
       Math.abs(yaw - map.yaw) +
       Math.abs(pitch - map.pitch) +
@@ -198,6 +220,7 @@ export async function mount(
       map.radioCoverage,
       paths.revision,
       map.star?.hostname,
+      fit,
       map.quality,
       !!gpu,
       map.tour,
@@ -254,7 +277,7 @@ export async function mount(
       }
       for (let i = 0; i < hosts.length; i++) order.add(i)
     }
-    const sc = Math.min(w * 0.66, h * 0.68) * zoom
+    const sc = baseScale * zoom
     const c = Math.cos(yaw),
       u = Math.sin(yaw),
       v = Math.cos(pitch),
@@ -271,10 +294,17 @@ export async function mount(
       x0 = si < 0 ? 0 : coords[si * 3],
       y0 = si < 0 ? 0 : coords[si * 3 + 1]
     // Ease pivot changes separately so zoom and rotation keep the target fixed.
-    const targetX = w * 0.5 - x0,
-      targetY = h * (mobile ? 0.42 : 0.5) - y0
-    if (focus !== map.star) {
+    const targetX = fit ? (left + right) / 2 : w * 0.5 - x0,
+      targetY = fit ? (top + bottom) / 2 : h * (mobile ? 0.42 : 0.5) - y0
+    // Rotation keeps names stable, but a new layout invalidates their spacing.
+    if (fitted !== fit || labelWidth !== w || labelHeight !== h) {
+      frozen.clear()
+      labelWidth = w
+      labelHeight = h
+    }
+    if (focus !== map.star || fitted !== fit) {
       focus = map.star
+      fitted = fit
       offsetX = frame ? tx - targetX : 0
       offsetY = frame ? ty - targetY : 0
     }
@@ -411,7 +441,7 @@ export async function mount(
         time,
       )
     scale.style.width = "100px"
-    const unit = zoom.toFixed(1) + "× · LOG SCALE"
+    const unit = zoom.toFixed(1) + (fit ? "× · ROUTES" : "× · LOG SCALE")
     if (scale.textContent !== unit) scale.textContent = unit
     gpu?.(w, h, q)
   }

@@ -1760,6 +1760,82 @@ test(
       },
     )
     await t.test(
+      "fit probe routes keeps Sol and all destinations visible across survey launches and phone rotation",
+      async () => {
+        const p = await page(1440, 900)
+        const before = reviews.length
+        await p.goto(origin)
+        const fit = p.getByLabel("Fit probe routes")
+        const home = p.getByLabel("Recenter on Sol")
+        const start = p.getByText("Auto scan", { exact: true })
+        const checkFrame = () =>
+          p.waitForFunction(() => {
+            const panel = document
+              .querySelector(".survey")
+              .getBoundingClientRect()
+            const mobile = innerWidth < 760
+            const markers = document.querySelectorAll(
+              ".markers button, .solHome",
+            )
+            return (
+              markers.length > 250 &&
+              [...markers].every((el) => {
+                const r = el.getBoundingClientRect()
+                return (
+                  r.left > 0 &&
+                  r.top > 60 &&
+                  r.bottom < (mobile ? panel.top : innerHeight - 55) &&
+                  r.right < (mobile ? innerWidth : panel.left)
+                )
+              })
+            )
+          })
+        await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        await p.getByLabel("Search center").selectOption("Proxima Cen")
+        await p.getByLabel("Search radius").selectOption("30")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByTitle("Zoom in", { exact: true }).click()
+        await fit.click()
+        await checkFrame()
+        await p.setViewportSize({ width: 390, height: 844 })
+        await checkFrame()
+        assert.ok((await p.locator(".markers button.label").count()) <= 4)
+        await start.click()
+        await p
+          .locator(".markers button.scanning")
+          .first()
+          .waitFor({ state: "attached" })
+        await checkFrame()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        await checkFrame()
+        await p.setViewportSize({ width: 844, height: 390 })
+        await checkFrame()
+        await p.setViewportSize({ width: 1440, height: 900 })
+        await checkFrame()
+        await p.waitForFunction(() =>
+          document.querySelector("#scale").textContent.includes("ROUTES"),
+        )
+        await p.locator("#field").dispatchEvent("wheel", { deltaY: -250 })
+        await p.waitForFunction(() =>
+          document.querySelector("#scale").textContent.includes("LOG SCALE"),
+        )
+        await fit.click()
+        await checkFrame()
+        await home.click()
+        await p.waitForFunction(() => {
+          const sol = document.querySelector(".solHome").getBoundingClientRect()
+          return (
+            Math.abs(sol.left + sol.width / 2 - innerWidth / 2) < 1 &&
+            document
+              .querySelector("#scale")
+              .textContent.includes("1.0× · LOG SCALE")
+          )
+        })
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "automatic planet flights animate from Sol without rebuilding stationary markers",
       async () => {
         const p = await page(1440, 900)

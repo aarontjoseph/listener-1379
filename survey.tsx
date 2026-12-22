@@ -12,7 +12,7 @@ import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
 import { describeTiming, timingContext } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
-import { initial, stars, name, ly, type Star } from "./map"
+import { initial, stars, name, ly, map, type Star } from "./map"
 import planets from "./planets.json"
 import { flightDuration, rapidFlightDuration, launch, paths } from "./routes"
 import { api, chatSetup, useResearch } from "./expedition"
@@ -2309,7 +2309,15 @@ export function useSurvey(
           }
         : null
       automate(mode)
-      choose(mode === "Nearby" ? center : usesRadio(mode) ? radioFocus : null)
+      choose(
+        map.fitRoutes
+          ? null
+          : mode === "Nearby"
+            ? center
+            : usesRadio(mode)
+              ? radioFocus
+              : null,
+      )
     },
     stopAuto: () => {
       stopAuto()

@@ -104,6 +104,10 @@ function App() {
   const selectStar = useRef(actions.select)
   selectStar.current = actions.select
   function choose(t: Star | null) {
+    if (t && map.fitRoutes) {
+      map.fitRoutes = false
+      map.zoom = 1
+    }
     pick(t)
     map.star = t
     show("")
@@ -141,6 +145,7 @@ function App() {
     show("")
   }
   function reset() {
+    map.fitRoutes = false
     map.yaw = 4.8
     map.pitch = 0.4
     map.zoom = 1
@@ -352,6 +357,16 @@ function App() {
               </button>
               <button title="Zoom out" onClick={() => changeZoom(1 / 1.45)}>
                 <Minus />
+              </button>
+              <button
+                title="Fit probe routes"
+                aria-label="Fit probe routes"
+                onClick={() => {
+                  choose(null)
+                  map.fitRoutes = true
+                }}
+              >
+                <Scan />
               </button>
               <button
                 title="Return to the Sun"
@@ -631,8 +646,8 @@ function StorageHelp() {
       </p>
       <p>
         Allow cookies and site data for <strong>{location.hostname}</strong> in
-        this browser, then retry. Keep existing site data to preserve your
-        scans and usage history.
+        this browser, then retry. Keep existing site data to preserve your scans
+        and usage history.
       </p>
       <button onClick={() => location.reload()}>Retry Listener</button>
     </section>
