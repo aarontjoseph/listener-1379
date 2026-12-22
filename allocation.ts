@@ -178,13 +178,14 @@ export function reportedTokens(tokens: unknown): tokens is number {
 export class RunBudgetError extends Error {}
 export class IncompleteReview extends Error {
   readonly tokens?: number
-  constructor(tokens?: number) {
+  constructor(tokens?: number, status?: number) {
     super(
-      tokens
-        ? "No complete review. Provider reported " +
+      (status ? "Provider returned " + status + ". " : "") +
+        (tokens
+          ? "No complete review. Provider reported " +
             tokens.toLocaleString() +
             " tokens used."
-        : "No complete review. Provider usage unknown.",
+          : "No complete review. Provider usage unknown."),
     )
     this.tokens = tokens
   }
@@ -232,14 +233,39 @@ export class ChatReviewError extends Error {
   }
 }
 export async function chatFailure(response: Response): Promise<never> {
-  const result = await response.json()
+  const result = await response.json().catch(() => null)
+  const tokens = reportedTokens(result?.tokens) ? result.tokens : undefined
   throw new ChatReviewError(
-    result.error || "ChatGPT review unavailable.",
+    typeof result?.error === "string"
+      ? result.error
+      : "ChatGPT review unavailable.",
     response.status,
-    result.notSent === true && [400, 401, 409].includes(response.status),
-    response.status === 502 && reportedTokens(result.tokens)
-      ? result.tokens
-      : undefined,
+    !tokens &&
+      result?.notSent === true &&
+      [400, 401, 409].includes(response.status),
+    tokens,
+  )
+}
+// A failed HTTP response can still include a usage receipt. Never treat
+// its choices as a review or surface provider text and JSON parse errors.
+export async function readProviderReview(response: Response, chat = false) {
+  if (chat && !response.ok) return chatFailure(response)
+  const data = await response.json().catch(() => null)
+  if (!response.ok) {
+    const total = data?.usage?.total_tokens
+    throw new IncompleteReview(
+      reportedTokens(total) ? total : undefined,
+      response.status,
+    )
+  }
+  return completedReview(
+    chat
+      ? {
+          error: data?.error,
+          choices: [{ message: { content: data?.ai } }],
+          usage: { total_tokens: data?.tokens },
+        }
+      : data,
   )
 }
 export async function withAllocation<T extends { tokens?: number }>(

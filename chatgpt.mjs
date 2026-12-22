@@ -125,7 +125,10 @@ export async function readReview(stream) {
         }
         throw new UnusableReview(tokens)
       }
-      if (event.type === "error") throw Error("Incomplete review")
+      if (event.type === "error")
+        throw new UnusableReview(
+          event.response?.usage?.total_tokens ?? event.usage?.total_tokens,
+        )
     }
   }
   throw Error("Incomplete review")
@@ -550,34 +553,32 @@ export function connection(db, request = fetch, jwks = keys) {
         }),
       })
       if (replaced()) return interrupted()
-      if (response.status === 401) {
-        endSession(session)
-        res.setHeader("Set-Cookie", stamp("discovery", "", 0))
-        return send(
-          { error: "ChatGPT session expired. Reconnect from AI setup." },
-          401,
-        )
+      if (!response.ok) {
+        // Only the usage count may cross the loopback boundary. The body
+        // can contain private provider diagnostics or unfinished text.
+        const failure = await response.json().catch(() => null)
+        if (replaced()) return interrupted()
+        const total = failure?.usage?.total_tokens
+        const tokens =
+          Number.isSafeInteger(total) && total > 0 ? total : undefined
+        let error =
+          "ChatGPT review unavailable (" +
+          response.status +
+          "). Check plan access and model."
+        if (response.status === 401) {
+          endSession(session)
+          res.setHeader("Set-Cookie", stamp("discovery", "", 0))
+          error = "ChatGPT session expired. Reconnect from AI setup."
+        } else if (response.status === 403 || response.status === 404) {
+          delete active.models
+          error =
+            "ChatGPT denied access to this model. Refresh models in AI setup and check plan access."
+        }
+        error += tokens
+          ? " ChatGPT reported " + tokens + " tokens used."
+          : " Token reserve retained."
+        return send({ error, tokens }, response.status)
       }
-      if (response.status === 403 || response.status === 404) {
-        delete active.models
-        return send(
-          {
-            error:
-              "ChatGPT denied access to this model. Refresh models in AI setup and check plan access. Token reserve retained.",
-          },
-          response.status,
-        )
-      }
-      if (!response.ok)
-        return send(
-          {
-            error:
-              "ChatGPT review unavailable (" +
-              response.status +
-              "). Check plan access and model.",
-          },
-          response.status,
-        )
       const review = await readReview(response.body)
       if (replaced()) return interrupted()
       signal.throwIfAborted()

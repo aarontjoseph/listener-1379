@@ -1245,6 +1245,46 @@ test(
       },
     )
     await t.test(
+      "failed HTTP reviews count reported overages without exposing provider errors or stopping numerical work",
+      async () => {
+        const p = await page(390, 844)
+        let calls = 0
+        await p.route("http://localhost:11434/v1/chat/completions", (r) => {
+          calls++
+          return r.fulfill({
+            status: 429,
+            json: {
+              choices: [{ message: { content: "PRIVATE suggestion" } }],
+              error: "PRIVATE diagnostic",
+              usage: { total_tokens: 11000 },
+            },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByLabel("AI provider").selectOption("Ollama")
+        await p.getByPlaceholder("Model ID").fill("mock")
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await enable.click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        await p.getByText(/0 AI reviews · 11,000 reported tokens/).waitFor()
+        assert.equal(calls, 1)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/11,000 reported · 0 reserved/).waitFor()
+        assert.ok(await enable.isDisabled())
+        assert.doesNotMatch(await p.locator("body").innerText(), /PRIVATE/)
+        assert.doesNotMatch(
+          await p.evaluate(() => localStorage.getItem("survey1")),
+          /PRIVATE|"ai"/,
+        )
+        await p.close()
+      },
+    )
+    await t.test(
       "truncated local model output counts usage without saving partial reviews or stopping scans",
       async () => {
         const p = await page(390, 844)

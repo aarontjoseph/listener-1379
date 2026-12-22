@@ -469,9 +469,8 @@ import {
   fittingReviews,
   reserveSize,
   withAllocation,
-  chatFailure,
+  readProviderReview,
   ChatReviewError,
-  completedReview,
   IncompleteReview,
   RunBudgetError,
   type Approval,
@@ -766,8 +765,7 @@ async function interpret(
             connectionId: config.connectionId,
           }),
         })
-        if (!response.ok) return chatFailure(response)
-        const result = await response.json()
+        const result = await readProviderReview(response, true)
         return {
           ...report,
           ai: result.ai,
@@ -784,8 +782,7 @@ async function interpret(
         },
         body: JSON.stringify(body),
       })
-      if (!response.ok) throw Error("Model returned " + response.status)
-      const { ai, tokens } = completedReview(await response.json())
+      const { ai, tokens } = await readProviderReview(response)
       return {
         ...report,
         ai,

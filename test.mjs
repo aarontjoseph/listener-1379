@@ -2694,6 +2694,13 @@ test("ChatGPT uses only final assistant text and retains metered refusals withou
       message: "Incomplete review",
       tokens: 73,
     })
+  await assert.rejects(
+    reply({}, [
+      delta,
+      { type: "error", error: "PRIVATE", usage: { total_tokens: 57 } },
+    ]),
+    { message: "Incomplete review", tokens: 57 },
+  )
 })
 import { generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
@@ -3377,6 +3384,28 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   duringCatalog = undefined
   assert.deepEqual((await call("/api/chat/status")).models, ["model-test"])
   assert.equal(calls, initialCalls + 1)
+  for (const amount of [7123, "PRIVATE", 0, -2, 1.5]) {
+    duringReview = () =>
+      Response.json(
+        {
+          error: "PRIVATE",
+          output: "PRIVATE",
+          usage: { total_tokens: amount },
+        },
+        { status: 429 },
+      )
+    const failure = await call("/api/chat/review", {
+      model: "model-test",
+      input: "example",
+      connectionId: linked.connectionId,
+    })
+    assert.equal(failure.tokens, amount === 7123 ? amount : undefined)
+    assert.match(
+      failure.error,
+      amount === 7123 ? /7123 tokens used/ : /reserve retained/,
+    )
+    assert.doesNotMatch(JSON.stringify(failure), /PRIVATE|notSent|"ai"/)
+  }
   for (const [type, total] of [
     ["response.incomplete", 6100],
     ["response.failed", 51],
@@ -3997,6 +4026,7 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     withAllocation,
     chatFailure,
     completedReview,
+    readProviderReview,
     reserveSize,
   } = await import("./allocation.ts")
   const storage = new Map()
@@ -4061,6 +4091,38 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     })
     assert.equal(ledger(name).used, 542)
     assert.equal((await submit({ message }, 43)).tokens, 43)
+    const failed = (response) =>
+      withAllocation(approve(name), prompt, ctl.signal, () =>
+        readProviderReview(response),
+      )
+    await assert.rejects(
+      failed(
+        Response.json(
+          {
+            choices: [{ message }],
+            usage: { total_tokens: 711 },
+            error: "PRIVATE",
+          },
+          { status: 429 },
+        ),
+      ),
+      {
+        message:
+          "Provider returned 429. No complete review. Provider reported 711 tokens used.",
+      },
+    )
+    assert.equal(ledger(name).used, 1296)
+    assert.equal(ledger(name).held, reserveSize(name, prompt))
+    for (const status of [200, 503]) {
+      await assert.rejects(
+        failed(new Response("PRIVATE", { status })),
+        (error) => {
+          assert.doesNotMatch(error.message, /PRIVATE/)
+          return /usage unknown/.test(error.message)
+        },
+      )
+    }
+    assert.equal(ledger(name).held, 3 * reserveSize(name, prompt))
     await assert.rejects(
       submit({ message, finish_reason: "length" }, 12000),
       /No complete review/,
@@ -4137,7 +4199,10 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     await assert.rejects(
       send(() =>
         chatFailure(
-          Response.json({ error: "Incomplete", tokens }, { status: 502 }),
+          Response.json(
+            { error: "Incomplete", tokens },
+            { status: tokens === 6000 ? 429 : 502 },
+          ),
         ),
       ),
       /Incomplete/,

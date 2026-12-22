@@ -55,8 +55,7 @@ import {
   approve,
   reserveSize,
   withAllocation,
-  chatFailure,
-  completedReview,
+  readProviderReview,
 } from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
 import {
@@ -806,25 +805,13 @@ function Review({
                 ],
               }),
             })
-        if (!response.ok) {
-          if (chat) {
-            if (
-              controller.current === requestController &&
-              [401, 403, 404, 409].includes(response.status)
-            )
-              clearConnection()
-            return chatFailure(response)
-          }
-          throw Error("Provider returned " + response.status)
-        }
-        const raw = await response.json()
-        const data = chat
-          ? {
-              choices: [{ message: { content: raw.ai } }],
-              usage: { total_tokens: raw.tokens },
-            }
-          : raw
-        return completedReview(data)
+        if (
+          chat &&
+          controller.current === requestController &&
+          [401, 403, 404, 409].includes(response.status)
+        )
+          clearConnection()
+        return readProviderReview(response, chat)
       }
       const { ai, tokens } =
         provider === "Ollama"
