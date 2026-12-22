@@ -20,7 +20,7 @@ If Listener cannot retrieve a signing key, open **AI setup → Trouble signing i
 
 Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open.
 
-By default, automatic scans can continue in the background. Select **Stop auto and AI when tab is hidden** before launching to end the run and revoke review permission when switching tabs or minimizing the browser. Assigned numerical scans can finish. A review already sent may still consume tokens, so its reserve stays in place. Returning to the tab does not restart the run.
+By default, automatic scans can continue in the background. Select **Stop auto and AI when tab is hidden** to end the run and revoke review permission when switching tabs or minimizing the browser. This also stops saved review batches and revokes idle AI approval between runs. Manual probes can finish local checks. A review already sent may still consume tokens, so its reserve stays in place. Returning to the tab does not restart the run or re-enable reviews.
 
 If ChatGPT rejects a saved registration, select **Continue with ChatGPT** on that error screen to start fresh. This bypasses the rejected registration for the next attempt and preserves your scans and daily usage. A successful account switch replaces the registration linked to this browser. An incomplete grant leaves the previous registration saved and the session disconnected. A rejected code requires a new sign-in. If the provider is busy or limiting requests, wait before trying again. Listener never automatically resends the rejected code or enables reviews on reconnect.
 

@@ -1209,9 +1209,15 @@ export function useSurvey(
       if (event.persisted) clearQueue("Paused after navigation")
     }
     const hidden = () => {
-      if (stopWhenHidden && activeAuto.current && document.hidden)
-        clearQueue("Stopped when the tab was hidden")
+      if (!stopWhenHidden || !document.hidden) return
+      if (activeAuto.current) clearQueue("Stopped when the tab was hidden")
+      else if (budget.current || savedBatch.current) {
+        // Manual probes can finish their local checks without AI permission.
+        stopAI()
+        warn("AI reviews stopped when the tab was hidden.")
+      }
     }
+    hidden()
     window.addEventListener("pagehide", freeze)
     document.addEventListener("visibilitychange", hidden)
     return () => {
@@ -1299,6 +1305,7 @@ export function useSurvey(
       limit < 1 ||
       limit > pending.length ||
       !runTokenLimits.includes(tokenLimit) ||
+      (stopWhenHidden && document.hidden) ||
       waiting.current.length ||
       activeAuto.current ||
       savedBatch.current ||
@@ -1409,6 +1416,7 @@ export function useSurvey(
     }
   }
   function enable() {
+    if (stopWhenHidden && document.hidden) return false
     showBatch("")
     const provider = config.provider
     const approval = approve(provider)

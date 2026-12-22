@@ -1188,6 +1188,33 @@ test(
       },
     )
     await t.test(
+      "foreground preference revokes idle AI approval without starting a scan",
+      async () => {
+        const p = await page(1440, 900)
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Stop auto and AI when tab is hidden").check()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.evaluate(() => {
+          Object.defineProperty(document, "hidden", {
+            value: true,
+            configurable: true,
+          })
+          document.dispatchEvent(new Event("visibilitychange"))
+          delete document.hidden
+          document.dispatchEvent(new Event("visibilitychange"))
+        })
+        await p.getByText(/AI reviews stopped when the tab was hidden/).waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").count(), 0)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Enable automatic reviews", { exact: true }).waitFor()
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await p.close()
+      },
+    )
+    await t.test(
       "optional foreground scanning cancels active AI and stays stopped after returning",
       async () => {
         const p = await page(390, 844)
