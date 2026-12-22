@@ -3154,10 +3154,18 @@ export function Survey({
             notify(
               "Returned from sign-in without a local session. Allow cookies and reconnect in this browser.",
             )
-          if (a.credits && c.connectionId !== data.connectionId) {
+          if (
+            a.credits &&
+            (!data.connected || c.connectionId !== data.connectionId)
+          ) {
             a.stopAI()
             notify(
               "ChatGPT connection changed. Enable reviews again to continue.",
+            )
+          } else if (a.credits && !data.models?.includes(c.model)) {
+            a.stopAI()
+            setStopNotice(
+              "Your selected ChatGPT model is no longer available. Automatic reviews stopped. Check the new selection before enabling reviews again.",
             )
           }
           if (data.connected && data.models?.length)
@@ -4545,6 +4553,9 @@ export function Survey({
           )}
           {a.credits || a.reviewing ? (
             <>
+              {c.provider === "ChatGPT" && !loading && c.model && (
+                <p>Review model · {labels[c.model] || c.model}</p>
+              )}
               <AllocationPanel key={c.provider} provider={c.provider} locked />
               <button className="primary" onClick={a.stopAI}>
                 Stop reviews

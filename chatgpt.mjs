@@ -471,16 +471,32 @@ export function connection(db, request = fetch, jwks = keys) {
       replaced()
         ? send({ connected: false })
         : send({ connected: false, expiresAt: active.expires, modelError })
+    const catalogStatus = () =>
+      active.models && !replaced()
+        ? send({
+            connected: true,
+            expiresAt: active.expires,
+            connectionId: active.connectionId,
+            models: active.models,
+            labels: active.labels,
+          })
+        : unavailable("Model access changed during lookup. Retry the connection.")
+    // A refresh in another tab or a model rejection supersedes a pending
+    // lookup. Its delayed response must not restore stale access or sign out
+    // a session that has since loaded a newer catalog.
+    let lookup
+    const superseded = () => replaced() || active.lookup !== lookup
     try {
       if (path === "/api/chat/status") {
         if (body.refreshFor === active.connectionId) delete active.models
         if (!active.models) {
+          lookup = active.lookup = Symbol()
           const catalog = await request(resource + "/models", {
             headers,
             signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
             redirect: "error",
           })
-          if (replaced()) return send({ connected: false })
+          if (superseded()) return catalogStatus()
           if (!catalog.ok) {
             if (catalog.status === 401) {
               endSession(session)
@@ -499,7 +515,7 @@ export function connection(db, request = fetch, jwks = keys) {
             )
           }
           const models = await catalog.json()
-          if (replaced()) return send({ connected: false })
+          if (superseded()) return catalogStatus()
           active.labels = modelChoices(models)
           active.models = Object.keys(active.labels)
           if (!active.models.length) {
@@ -509,13 +525,7 @@ export function connection(db, request = fetch, jwks = keys) {
             )
           }
         }
-        return send({
-          connected: true,
-          expiresAt: active.expires,
-          connectionId: active.connectionId,
-          models: active.models,
-          labels: active.labels,
-        })
+        return catalogStatus()
       }
       if (
         path === "/api/chat/review" &&
@@ -571,6 +581,7 @@ export function connection(db, request = fetch, jwks = keys) {
           error = "ChatGPT session expired. Reconnect from AI setup."
         } else if (response.status === 403 || response.status === 404) {
           delete active.models
+          delete active.lookup
           error =
             "ChatGPT denied access to this model. Refresh models in AI setup and check plan access."
         }
@@ -584,12 +595,14 @@ export function connection(db, request = fetch, jwks = keys) {
       signal.throwIfAborted()
       return send(review)
     } catch (error) {
-      if (path === "/api/chat/status")
+      if (path === "/api/chat/status") {
+        if (superseded()) return catalogStatus()
         return unavailable(
           error?.name === "TimeoutError"
             ? "Model lookup timed out. Retry the connection."
             : "Could not load ChatGPT models. Check the network and retry.",
         )
+      }
       if (replaced()) return interrupted()
       if (error instanceof UnusableReview)
         return send(

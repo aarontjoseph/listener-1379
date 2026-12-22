@@ -699,6 +699,57 @@ test(
       },
     )
     await t.test(
+      "automatic consent follows the selected ChatGPT model only while it remains available",
+      async () => {
+        const initial = reviews.length
+        const p = await page(390, 844)
+        let models = ["first", "chosen"]
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({
+            json: {
+              connected: true,
+              connectionId: "same-session",
+              models,
+              labels: { chosen: "Chosen model" },
+            },
+          }),
+        )
+        await p.goto(origin + "/?setup=ai")
+        const model = p.getByLabel("ChatGPT model", { exact: true })
+        await model.selectOption("chosen")
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await enable.click()
+        const setup = p.getByText(/AI · .*tokens/)
+        models = ["another", "chosen", "first"]
+        await setup.click()
+        await p.getByText("Review model · Chosen model").waitFor()
+        await p.getByText("Stop reviews", { exact: true }).waitFor()
+        await setup.click()
+        await p
+          .getByText("Stop reviews", { exact: true })
+          .waitFor({ state: "detached" })
+        models = ["another"]
+        await setup.click()
+        await p
+          .getByText(/selected ChatGPT model is no longer available/)
+          .waitFor()
+        assert.equal(await model.inputValue(), "another")
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.equal(
+          await p.getByPlaceholder("Enter your total").inputValue(),
+          "50000",
+        )
+        assert.ok(await enable.isEnabled())
+        assert.equal(await setup.count(), 0)
+        assert.equal(reviews.length, initial)
+        await p.close()
+      },
+    )
+    await t.test(
       "session expiry disarms reviews and offers reconnection",
       async () => {
         const initial = reviews.length

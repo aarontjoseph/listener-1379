@@ -28,7 +28,7 @@ If AI setup says **Signed in · Model access unavailable**, the local sign-in su
 
 If you see **Local session status unknown**, Listener could not confirm your connection or sign-out. Reviews in that tab are off. Once the local server is running, choose **Disconnect ChatGPT** to end the session directly, even when the model list will not load. You can also retry the connection to check its status. Your daily settings and usage stay saved.
 
-If your model access changes while connected, stop automatic reviews and choose **Refresh models** in AI setup. Listener requests the current list for your session. Check the selected model before opting in again. A rejected review is never automatically resent. Its reserve stays in place if the request reached ChatGPT and usage is unknown.
+AI setup shows the model used for automatic ChatGPT reviews. If a session check finds that model is no longer available, Listener stops automatic reviews and keeps your daily budget. Check the new selection before opting in again. To request the latest list yourself, stop automatic reviews and choose **Refresh models**. A rejected review is never automatically resent. Its reserve stays in place if the request reached ChatGPT and usage is unknown.
 
 In the radio evidence panel, **Check ChatGPT connection** reloads access after a model rejection. Closing the review panel cancels pending session checks. Reopening it checks the session again if ChatGPT is selected. A separate click is required to send a review.
 

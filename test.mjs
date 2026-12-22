@@ -3352,6 +3352,31 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   }
   const linked = await call("/api/chat/status")
   const initialCalls = calls
+  // A second tab refreshes the same connection while the first lookup is
+  // waiting on headers or decoding its response. Only the newer list is valid.
+  const refresh = () =>
+    call("/api/chat/status", { refreshFor: linked.connectionId })
+  for (const late of ["unauthorized", "body", "network"]) {
+    const newer = async () => {
+      duringCatalog = undefined
+      assert.deepEqual((await refresh()).models, ["model-test"])
+    }
+    duringCatalog = async () => {
+      if (late === "body")
+        return {
+          ok: true,
+          async json() {
+            await newer()
+            return { data: [{ id: "obsolete" }] }
+          },
+        }
+      await newer()
+      if (late === "network") throw Error("PRIVATE")
+      return new Response(null, { status: 401 })
+    }
+    assert.deepEqual((await refresh()).models, ["model-test"])
+    assert.deepEqual(await call("/api/chat/status"), linked)
+  }
   duringCatalog = () => Response.json({ data: [{ id: "replacement" }] })
   assert.deepEqual(
     (await call("/api/chat/status", { refreshFor: "stale" })).models,
