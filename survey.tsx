@@ -15,7 +15,7 @@ import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, map, type Star } from "./map"
 import planets from "./planets.json"
 import { flightDuration, rapidFlightDuration, launch, paths } from "./routes"
-import { api, chatSetup, useResearch } from "./expedition"
+import { api, chatSetup, ClaimDeferred, useResearch } from "./expedition"
 
 import "./survey.css"
 import {
@@ -1580,10 +1580,9 @@ export function useSurvey(
             runPilot.current = player
           if (pilotChanged(automatic, player)) return
         }
-        if (
-          automatic &&
-          (pauseRequested.current || (automatic === "Watch" && document.hidden))
-        ) {
+        const held = () =>
+          pauseRequested.current || (automatic === "Watch" && document.hidden)
+        if (automatic && held()) {
           // Registration can finish after Pause. No lease exists yet, so
           // return this slot and verify the new guest before the queue drains.
           remainingScans.current++
@@ -1593,7 +1592,15 @@ export function useSurvey(
         }
         let refreshedConflict = false
         const reservation = await claimWindow(
-          api,
+          automatic
+            ? (action, body) =>
+                api(
+                  action,
+                  body,
+                  undefined,
+                  () => activeAuto.current && !checkTime() && !held(),
+                )
+            : api,
           player,
           vessel,
           task.repeatId !== undefined
@@ -1604,6 +1611,7 @@ export function useSurvey(
                 ...(automatic || verify ? { next: true, verify } : {}),
               },
         ).catch(async (error) => {
+          if (error instanceof ClaimDeferred) return undefined
           // Only refill after a definite refusal and a fresh snapshot showing
           // that this pilot can no longer claim the requested repeat.
           if (
@@ -1623,6 +1631,13 @@ export function useSurvey(
           }
           throw error
         })
+        if (reservation === undefined) {
+          if (automatic && activeAuto.current) {
+            remainingScans.current++
+            if (!(await network.refresh())) stopOffline(automatic)
+          }
+          return
+        }
         if (!reservation) {
           if (automatic) remainingScans.current++
           if (!refreshedConflict && !(await network.refresh()))

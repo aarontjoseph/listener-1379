@@ -132,10 +132,13 @@ import {
   switchNetwork,
   workspaceKey,
 } from "./workspace"
+export class ClaimDeferred extends RequestRefused {}
+
 export async function api(
   action: string,
   body?: unknown,
   signal?: AbortSignal,
+  canRetryClaim?: () => boolean,
 ) {
   const path = networkPath(action)
   const options = body
@@ -183,6 +186,10 @@ export async function api(
     await new Promise((resolve) =>
       setTimeout(resolve, 400 * 2 ** attempt + Math.random() * 250),
     )
+    // A conflict left no lease. Recheck launch permission after the delay,
+    // without interrupting retries for work already assigned.
+    if (action === "claim" && canRetryClaim && !canRetryClaim())
+      throw new ClaimDeferred()
   }
 }
 export async function chatSetup(

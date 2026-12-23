@@ -3753,10 +3753,11 @@ test(
       })
     }
     await t.test(
-      "pausing during guest registration defers the radio claim until resume",
+      "pausing during guest registration and claim conflicts defers work until resume",
       async () => {
         const p = await page(390, 844)
         const registration = Promise.withResolvers()
+        const conflict = Promise.withResolvers()
         let player = ""
         const claims = []
         const runs = []
@@ -3769,6 +3770,7 @@ test(
         await p.route(origin + "/api/claim", (r) => {
           const { expectedPlayer, probe, host } = r.request().postDataJSON()
           claims.push(expectedPlayer)
+          if (claims.length === 1) return conflict.resolve(r)
           const id = Array.from({ length: total }, (_, i) => i).find(
             (i) => hostFor(i) === host,
           )
@@ -3800,8 +3802,17 @@ test(
         await p.waitForFunction(() => !document.querySelector(".sending"))
         assert.deepEqual(claims, [])
         await p.getByText("Resume auto", { exact: true }).click()
-        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        const busy = await conflict.promise
+        await p.getByText("Pause auto", { exact: true }).click()
+        const refreshed = p.waitForResponse(origin + "/api/state")
+        await busy.fulfill({ status: 409, json: { error: "Busy network." } })
+        await (await refreshed).finished()
+        await p.waitForFunction(() => !document.querySelector(".sending"))
         assert.deepEqual(claims, ["Guest"])
+        assert.equal(runs.length, 0)
+        await p.getByText("Resume auto", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims, ["Guest", "Guest"])
         assert.equal(runs.length, 1)
         await p.close()
       },
