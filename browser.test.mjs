@@ -725,6 +725,40 @@ test(
       },
     )
     await t.test(
+      "incomplete sign-in checks keep the browser local until a confirmed retry",
+      async () => {
+        const p = await page(390, 844)
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }),
+        )
+        let starts = 0
+        const checks = []
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({
+            json: {
+              url: origin + "/?state=" + ++starts,
+              checkCookie: starts > 1,
+            },
+          }),
+        )
+        await p.route("**/api/chat/ready", (r) => {
+          checks.push(r.request().postDataJSON().state)
+          return r.fulfill({ json: { ready: checks.length === 2 } })
+        })
+        await p.goto(origin + "/?setup=ai")
+        const start = p.getByText("Continue with ChatGPT", { exact: true })
+        await start.click()
+        await p.getByText(/Incomplete sign-in setup/).waitFor()
+        await start.click()
+        await p.getByText(/could not confirm the sign-in cookie/).waitFor()
+        assert.equal(await p.evaluate(() => !!history.state?.listenerSignIn), false)
+        await start.click()
+        await p.waitForURL(origin + "/?state=3")
+        assert.deepEqual(checks, ["2", "3"])
+        await p.close()
+      },
+    )
+    await t.test(
       "blocked sign-in cookie stops navigation before authorization",
       async () => {
         const p = await page(1440, 900)
@@ -4069,8 +4103,11 @@ test(
         assert.equal(await size.getAttribute("max"), "3")
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) =>
-          r.fulfill({ json: { url: origin + "/?discovery=connected" } }),
+          r.fulfill({
+            json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+          }),
         )
+        await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
         const reconnect = async (empty = false) => {
           await p.getByText("Disconnect ChatGPT", { exact: true }).click()
           await p.getByText("Continue with ChatGPT", { exact: true }).click()
@@ -5021,8 +5058,11 @@ test(
         await scope.check()
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) =>
-          r.fulfill({ json: { url: origin + "/?discovery=connected" } }),
+          r.fulfill({
+            json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+          }),
         )
+        await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         const restored = p.getByLabel("Only planet matches from before sign-in")

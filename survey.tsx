@@ -3091,14 +3091,17 @@ export function Survey({
       setModels([])
       a.configure(defaults)
       chatChanges?.postMessage(null)
-      if (checkCookie) {
-        await chatSetup(
-          "chat/ready",
-          { state: new URL(url).searchParams.get("state") },
-          signal,
+      const state = new URL(url).searchParams.get("state")
+      if (checkCookie !== true || !state)
+        throw Error(
+          "Incomplete sign-in setup. Restart the latest local Listener app and try again.",
         )
-        if (signal.aborted) return
-      }
+      const confirmation = await chatSetup("chat/ready", { state }, signal)
+      if (signal.aborted) return
+      if (confirmation?.ready !== true)
+        throw Error(
+          "Listener could not confirm the sign-in cookie. Allow cookies for 127.0.0.1 and try again.",
+        )
       // Back from an unfinished sign-in should reopen setup even when the
       // browser reloads this history entry. Never persist the authorization URL.
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
