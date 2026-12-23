@@ -50,6 +50,7 @@ import {
 } from "./science.mjs"
 import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
+import { flightDuration, launch as launchRoute } from "./routes"
 import { AllocationPanel } from "./AllocationPanel"
 import {
   approve,
@@ -1273,11 +1274,20 @@ export function Expedition({
             { id },
           )
     if (!reservation) throw Error("Window unavailable.")
+    const land = launchRoute(hostFor(id), {
+      started: performance.now(),
+      paint: ship.paint,
+      engine: ship.light,
+    })
     try {
+      const arrival = new Promise<void>((resolve) =>
+        setTimeout(resolve, flightDuration),
+      )
       await refresh()
       if (id >= count) {
         const scans = await pointings(id),
           result = compare(scans, id)
+        await arrival
         const points = await submitMeasurement(api, reservation, result)
         display({ id, result, scans })
         nav("Cadence")
@@ -1286,7 +1296,7 @@ export function Expedition({
       }
       const data = await samples(id)
       const result = analyze(data, id)
-      await new Promise((resolve) => setTimeout(resolve, 1250))
+      await arrival
       const points = await submitMeasurement(api, reservation, result)
       view({ id, result, data })
       nav("Evidence")
@@ -1298,6 +1308,8 @@ export function Expedition({
         expires: reservation.expires,
       }).catch(() => {})
       throw e
+    } finally {
+      land()
     }
   }
   useEffect(() => {

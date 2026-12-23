@@ -120,7 +120,9 @@ export function drawNetwork(
     const flare = span * near
     for (const flight of group) {
       const bend =
-        [1, -1, 0.4 + 0.2 * near][flight.lane] *
+        // Missions can share a target with the three survey probes.
+        (flight.lane % 2 ? -1 : 1) *
+        (flight.lane < 2 ? 1 : (0.4 + 0.2 * near) / Math.floor(flight.lane / 2)) *
         (i % 2 === 0 ? -1 : 1) *
         Math.min(
           Math.max(

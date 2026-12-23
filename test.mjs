@@ -4186,6 +4186,12 @@ test("dotted paths appear only for the active target", async (t) => {
   land()
   assert.equal(draw(500, 400), false)
   assert.equal(closeRoutes.length, 4)
+  const fleet = Array.from({ length: 4 }, () => launch("c", ship))
+  draw()
+  const simultaneous = bends.slice(-4)
+  assert.ok(simultaneous.every(Number.isFinite))
+  assert.equal(new Set(simultaneous).size, 4)
+  fleet.forEach((finish) => finish())
 })
 test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
   const { pilotProgress } = await import("./standings.ts")

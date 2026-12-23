@@ -2160,6 +2160,47 @@ test(
       },
     )
     await t.test(
+      "Missions draws a temporary curved probe route during radio research",
+      async () => {
+        const p = await page(1440, 900)
+        await p.route(origin + "/api/pilot", (r) =>
+          r.fulfill({ json: { player: "Pilot" } }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const { expectedPlayer, id } = r.request().postDataJSON()
+          return r.fulfill({
+            json: { player: expectedPlayer, id, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) =>
+          r.fulfill({ json: { ...r.request().postDataJSON(), points: 10 } }),
+        )
+        await p.goto(origin)
+        await p.locator("nav button[title=Missions]").click()
+        await p.getByLabel("Radio target", { exact: true }).selectOption("HIP 35136")
+        await p.evaluate(() => {
+          const ctx = document.querySelector("canvas.paths").getContext("2d")
+          const clear = ctx.clearRect.bind(ctx)
+          ctx.clearRect = (...args) => {
+            window.arcVisible = false
+            clear(...args)
+          }
+          for (const name of ["quadraticCurveTo", "bezierCurveTo"]) {
+            const draw = ctx[name].bind(ctx)
+            ctx[name] = (...args) => {
+              if (args[1] && ctx.getLineDash().length) window.arcVisible = true
+              draw(...args)
+            }
+          }
+        })
+        await p.getByText("Deploy probe", { exact: true }).click()
+        await p.waitForFunction(() => window.arcVisible)
+        await p.getByText(/Measurement validated/).waitFor()
+        await p.waitForFunction(() => window.arcVisible === false)
+        await p.close()
+      },
+    )
+    await t.test(
       "automatic planet flights animate from Sol without rebuilding stationary markers",
       async () => {
         const p = await page(1440, 900)
