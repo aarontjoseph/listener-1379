@@ -35,7 +35,6 @@ import {
   targets,
   hostFor,
   windowLabel,
-  compare,
   describe,
   total,
   type Comparison,
@@ -51,6 +50,7 @@ import {
 import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { flightDuration, launch as launchRoute } from "./routes"
+import { measureWithEvidence } from "./probe"
 import { AllocationPanel } from "./AllocationPanel"
 import {
   approve,
@@ -1283,24 +1283,20 @@ export function Expedition({
       const arrival = new Promise<void>((resolve) =>
         setTimeout(resolve, flightDuration),
       )
-      await refresh()
-      if (id >= count) {
-        const scans = await pointings(id),
-          result = compare(scans, id)
-        await arrival
-        const points = await submitMeasurement(api, reservation, result)
-        display({ id, result, scans })
+      const [measurement] = await Promise.all([
+        measureWithEvidence(id),
+        refresh(),
+        arrival,
+      ])
+      const points = await submitMeasurement(api, reservation, measurement.result)
+      if ("scans" in measurement) {
+        display({ id, ...measurement })
         nav("Cadence")
-        say("Measurement validated · +" + points + " points")
-        return
+      } else {
+        view({ id, ...measurement })
+        nav("Evidence")
       }
-      const data = await samples(id)
-      const result = analyze(data, id)
-      await arrival
-      const points = await submitMeasurement(api, reservation, result)
-      view({ id, result, data })
-      nav("Evidence")
-      say("Measurement validated  ·  +" + points + " points")
+      say("Measurement validated · +" + points + " points")
     } catch (e) {
       await api("stop", {
         id,

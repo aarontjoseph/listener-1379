@@ -2163,6 +2163,12 @@ test(
       "Missions draws a temporary curved probe route during radio research",
       async () => {
         const p = await page(1440, 900)
+        const submissions = []
+        const downloads = []
+        p.on("request", (r) => {
+          const path = new URL(r.url()).pathname
+          if (/^\/api\/(data|cadence)\/\d+$/.test(path)) downloads.push(path)
+        })
         await p.route(origin + "/api/pilot", (r) =>
           r.fulfill({ json: { player: "Pilot" } }),
         )
@@ -2172,9 +2178,11 @@ test(
             json: { player: expectedPlayer, id, expires: Date.now() + 60000 },
           })
         })
-        await p.route(origin + "/api/submit", (r) =>
-          r.fulfill({ json: { ...r.request().postDataJSON(), points: 10 } }),
-        )
+        await p.route(origin + "/api/submit", (r) => {
+          const row = r.request().postDataJSON()
+          submissions.push(row)
+          return r.fulfill({ json: { ...row, points: 10 } })
+        })
         await p.goto(origin)
         await p.locator("nav button[title=Missions]").click()
         await p.getByLabel("Radio target", { exact: true }).selectOption("HIP 35136")
@@ -2197,6 +2205,37 @@ test(
         await p.waitForFunction(() => window.arcVisible)
         await p.getByText(/Measurement validated/).waitFor()
         await p.waitForFunction(() => window.arcVisible === false)
+        assert.equal(submissions.length, 1)
+        const power = submissions[0]
+        const { checkedPower, checkedCadence } = await import("./replay.mjs")
+        const bytes = await (await fetch(origin + "/api/data/" + power.id)).arrayBuffer()
+        assert.deepEqual(power.result, checkedPower(new Float32Array(bytes), power.id))
+
+        await p.getByText("Next window", { exact: true }).click()
+        await p.getByLabel("Radio target", { exact: true }).selectOption("51 Peg")
+        const submit = p.waitForResponse(origin + "/api/submit")
+        await p.getByText("Deploy probe", { exact: true }).click()
+        await submit
+        await p.getByText(/Measurement validated/).waitFor()
+        assert.equal(submissions.length, 2)
+        const cadence = submissions[1]
+        const scans = await (await fetch(origin + "/api/cadence/" + cadence.id)).json()
+        assert.deepEqual(cadence.result, checkedCadence(scans, cadence.id))
+        assert.deepEqual(downloads, [
+          "/api/data/" + power.id,
+          "/api/cadence/" + cadence.id,
+        ])
+
+        await p.route("**/api/cadence/*", (r) => r.fulfill({ json: [] }))
+        await p.route(origin + "/api/stop", (r) => r.fulfill({ json: {} }))
+        await p.getByText("Next window", { exact: true }).click()
+        await p.getByLabel("Radio target", { exact: true }).selectOption("51 Peg")
+        const release = p.waitForRequest(origin + "/api/stop")
+        await p.getByText("Deploy probe", { exact: true }).click()
+        assert.equal((await release).postDataJSON().id, cadence.id)
+        await p.getByText(/Observation checksum mismatch/).waitFor()
+        await p.waitForFunction(() => window.arcVisible === false)
+        assert.equal(submissions.length, 2)
         await p.close()
       },
     )
