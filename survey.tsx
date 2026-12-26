@@ -973,6 +973,7 @@ export function useSurvey(
   const [center, setCenter] = useState<Star | null>(null)
   const [radius, setRadius] = useState(10)
   const [nearbyFilter, setNearbyFilter] = useState<NearbyFilter>("all")
+  const [priorityFirst, setPriorityFirst] = useState(false)
   const regionCandidates = useMemo(() => {
     const pool = nearbyFilter === "all" ? ranked : matchingSystems
     return pool
@@ -982,13 +983,15 @@ export function useSurvey(
       .map((target) => ({ target, distance: separation(target, center) }))
       .sort((a, b) => a.distance - b.distance)
   }, [center, nearbyFilter])
-  const vicinity = useMemo(
-    () =>
-      regionCandidates
-        .filter((row) => row.distance <= radius)
-        .map((row) => row.target),
-    [regionCandidates, radius],
-  )
+  const vicinity = useMemo(() => {
+    // Keep the expansion search distance-ordered even in priority mode.
+    const local = regionCandidates
+      .filter((row) => row.distance <= radius)
+      .map((row) => row.target)
+    if (!priorityFirst) return local
+    const eligible = new Set(local)
+    return ranked.filter((target) => eligible.has(target))
+  }, [regionCandidates, radius, priorityFirst])
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
@@ -2363,6 +2366,8 @@ export function useSurvey(
     setRadius,
     nearbyFilter,
     setNearbyFilter,
+    priorityFirst,
+    setPriorityFirst,
     nextOutside,
     widerRadius,
     screenedNearby,
@@ -2601,6 +2606,7 @@ function scanPreset(a: Controls) {
     center: mode === "Nearby" ? (a.center?.hostname ?? "") : "",
     radius: mode === "Nearby" ? a.radius : 10,
     nearby: mode === "Nearby" ? a.nearbyFilter : "all",
+    priorityFirst: mode === "Nearby" && a.priorityFirst,
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
@@ -2643,6 +2649,7 @@ function ScanPreset({
         !Object.hasOwn(nearbyFilters, p.nearby) ||
         !Object.hasOwn(repeatFilters, p.repeat) ||
         typeof p.nearby !== "string" ||
+        (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
         typeof p.repeat !== "string" ||
         [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
           (v) => typeof v !== "boolean",
@@ -2676,6 +2683,7 @@ function ScanPreset({
           a.setCenter(center ?? null)
           a.setRadius(p.radius)
           a.setNearbyFilter(p.nearby)
+          a.setPriorityFirst(p.priorityFirst ?? false)
         }
       }
       onLoad(
@@ -3932,6 +3940,22 @@ export function Survey({
                   ))}
                 </select>
               </label>
+              <label>
+                Order
+                <select
+                  aria-label="Nearby scan order"
+                  style={{ flex: 1, minWidth: 0 }}
+                  disabled={!!a.queue.length || !!a.auto}
+                  value={a.priorityFirst ? "priority" : "distance"}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setPriorityFirst(e.target.value === "priority")
+                  }}
+                >
+                  <option value="distance">Nearest first</option>
+                  <option value="priority">Catalog priority</option>
+                </select>
+              </label>
               {a.nearbyFilter !== "all" && (
                 <p>
                   Up to 1.8 Earth radii and 0.25–1.75× Earth’s starlight.{" "}
@@ -3951,7 +3975,9 @@ export function Survey({
                       : " matching systems screened. ") +
                     (a.screenedNearby === a.regionSize
                       ? "Search complete for this selection."
-                      : "Nearest first, including the center if eligible.")
+                      : a.priorityFirst
+                        ? "Matches with published radii come first. This sets follow-up priority. The chance of life is unknown."
+                        : "Nearest first, including the center if eligible.")
                   : "No eligible planet systems in range."}
               </p>
               {a.regionSize > 0 && (
@@ -4519,6 +4545,7 @@ export function Survey({
           {a.auto === "Nearby" && (
             <p>
               {nearbyFilters[a.nearbyFilter]} within {region} ·{" "}
+              {a.priorityFirst ? "Catalog priority" : "Nearest first"} ·{" "}
               {a.screenedNearby} of {a.regionSize} systems screened.
             </p>
           )}

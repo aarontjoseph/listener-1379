@@ -2006,6 +2006,7 @@ test(
         await p.getByLabel("Search center").selectOption("Proxima Cen")
         await p.getByLabel("Search radius").selectOption("30")
         await p.getByLabel("Nearby targets").selectOption("published")
+        await p.getByLabel("Nearby scan order").selectOption("priority")
         await p.getByLabel("Rapid catalog scans").check()
         await limit.selectOption("2")
         await timer.selectOption("5")
@@ -2033,6 +2034,7 @@ test(
           "Proxima Cen",
         )
         assert.equal(await p.getByLabel("Search radius").inputValue(), "30")
+        assert.equal(await p.getByLabel("Nearby scan order").inputValue(), "priority")
         assert.equal(
           await p.getByLabel("Nearby targets").inputValue(),
           "published",
@@ -4884,6 +4886,41 @@ test(
           "3/3",
         ])
         assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
+      "Nearby catalog priority reorders local launches without changing the radius or enabling AI",
+      async () => {
+        const p = await page(360, 780)
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        const order = p.getByLabel("Nearby scan order")
+        assert.equal(await order.inputValue(), "distance")
+        await p.getByLabel("Search radius").selectOption("50")
+        const first = p.locator(".survey button.target").first()
+        assert.match(await first.textContent(), /Proxima Centauri/)
+        const consent = p.getByLabel("Include enabled AI reviews")
+        await consent.check()
+        await order.selectOption("priority")
+        assert.equal(await consent.isChecked(), false)
+        assert.equal(await p.getByLabel("Search radius").inputValue(), "50")
+        const host = (await first.textContent()).match(/TRAPPIST-1|LHS 1140|Gliese 12/)?.[0]
+        assert.ok(host)
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1"))),
+        ), [host])
+        assert.doesNotMatch(await first.textContent(), new RegExp(host))
+        await order.selectOption("distance")
+        assert.match(await first.textContent(), /Proxima Centauri/)
+        assert.equal(reviews.length, before)
         await p.close()
       },
     )
