@@ -85,6 +85,22 @@ function signInFailure(error, saved, fallback) {
       return fallback
   }
 }
+// Keep provider backoff in the local session shared by all its tabs. Only
+// expose a rounded duration, never the original response header or body.
+function retryUntil(response) {
+  const value = response.headers.get("retry-after")
+  if (!value) return 0
+  if (/^\d{1,10}$/.test(value)) return Date.now() + Number(value) * 1000
+  const date = Date.parse(value)
+  return Number.isFinite(date) && new Date(date).toUTCString() === value ? date : 0
+}
+function rateNotice(action, until) {
+  const seconds = Math.ceil((until - Date.now()) / 1000)
+  return "ChatGPT is limiting " + action + ". " +
+    (seconds > 0
+      ? "Wait " + seconds + (seconds === 1 ? " second" : " seconds") + " before trying again."
+      : "Try again later.")
+}
 export function modelChoices(catalog) {
   // ChatGPT plan access returns slugs and visibility, unlike a standard API key.
   const choices = Array.isArray(catalog?.models)
@@ -571,6 +587,9 @@ export function connection(db, request = fetch, jwks = keys) {
     const superseded = () => replaced() || active.lookup !== lookup
     try {
       if (path === "/api/chat/status") {
+        if (active.catalogRetry > Date.now())
+          return unavailable(rateNotice("model lookups", active.catalogRetry))
+        delete active.catalogRetry
         if (body.refreshFor === active.connectionId) delete active.models
         if (!active.models) {
           lookup = active.lookup = Symbol()
@@ -581,6 +600,10 @@ export function connection(db, request = fetch, jwks = keys) {
           })
           if (superseded()) return catalogStatus()
           if (!catalog.ok) {
+            if (catalog.status === 429) {
+              active.catalogRetry = retryUntil(catalog)
+              return unavailable(rateNotice("model lookups", active.catalogRetry))
+            }
             if (catalog.status === 401) {
               endSession(session)
               res.setHeader("Set-Cookie", stamp("discovery", "", 0))
@@ -633,6 +656,12 @@ export function connection(db, request = fetch, jwks = keys) {
           { error: "Check the model and review data.", notSent: true },
           400,
         )
+      if (active.reviewRetry > Date.now())
+        return send({
+          error: rateNotice("reviews", active.reviewRetry) + " No request sent.",
+          notSent: true,
+        }, 429)
+      delete active.reviewRetry
       const response = await request(resource + "/responses", {
         method: "POST",
         headers,
@@ -647,6 +676,8 @@ export function connection(db, request = fetch, jwks = keys) {
       })
       if (replaced()) return interrupted()
       if (!response.ok) {
+        if (response.status === 429)
+          active.reviewRetry = Math.max(active.reviewRetry || 0, retryUntil(response))
         // Only the usage count may cross the loopback boundary. The body
         // can contain private provider diagnostics or unfinished text.
         const failure = await response.json().catch(() => null)
@@ -658,7 +689,9 @@ export function connection(db, request = fetch, jwks = keys) {
           "ChatGPT review unavailable (" +
           response.status +
           "). Check plan access and model."
-        if (response.status === 401) {
+        if (response.status === 429) {
+          error = rateNotice("reviews", active.reviewRetry)
+        } else if (response.status === 401) {
           endSession(session)
           res.setHeader("Set-Cookie", stamp("discovery", "", 0))
           error = "ChatGPT session expired. Reconnect from AI setup."

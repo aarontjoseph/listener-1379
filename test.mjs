@@ -3746,8 +3746,23 @@ test("local ChatGPT registration, callback validation and streamed inference", a
       true,
     )
   }
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  let lookups = 0
+  duringCatalog = () => {
+    lookups++
+    return new Response("PRIVATE", {
+      status: 429, headers: { "Retry-After": "60" },
+    })
+  }
+  assert.match((await call("/api/chat/status")).modelError, /Wait 60 seconds/)
+  now += 59000
+  assert.match((await call("/api/chat/status")).modelError, /Wait 1 second before/)
+  assert.equal(lookups, 1)
+  now += 1000
   duringCatalog = undefined
   assert.equal((await call("/api/chat/status")).connected, true)
+  Date.now.mock.restore()
   auth = new URL((await call("/api/chat/start")).url).searchParams
   assert.match(await call(callbackPath()), /connected/)
   duringCatalog = () => new Response(null, { status: 401 })
@@ -3890,6 +3905,30 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     )
     assert.doesNotMatch(JSON.stringify(failure), /PRIVATE|notSent|"ai"/)
   }
+  now = Math.floor(Date.now() / 1000) * 1000
+  t.mock.method(Date, "now", () => now)
+  const reviewBody = { model: "model-test", input: "example", connectionId: linked.connectionId }
+  const beforeLimit = calls
+  duringReview = () => Response.json(
+    { usage: { total_tokens: 79 }, error: "PRIVATE" },
+    { status: 429, headers: { "Retry-After": new Date(now + 45000).toUTCString() } },
+  )
+  const limited = await call("/api/chat/review", reviewBody)
+  assert.equal(limited.tokens, 79)
+  assert.match(limited.error, /Wait 45 seconds/)
+  assert.equal(limited.notSent, undefined)
+  now += 43001
+  assert.equal((await call("/api/chat/status")).connected, true)
+  const blocked = await call("/api/chat/review", reviewBody)
+  assert.equal(blocked.notSent, true)
+  assert.match(blocked.error, /Wait 2 seconds/)
+  assert.doesNotMatch(JSON.stringify([limited, blocked]), /PRIVATE|GMT/)
+  assert.equal(calls, beforeLimit + 1)
+  now += 1999
+  duringReview = undefined
+  assert.equal((await call("/api/chat/review", reviewBody)).tokens, 51)
+  assert.equal(calls, beforeLimit + 2)
+  Date.now.mock.restore()
   for (const [type, total] of [
     ["response.incomplete", 6100],
     ["response.failed", 51],
@@ -4742,7 +4781,7 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   )
   assert.equal(ledger(provider).held, reserve)
   const separateRun = { held: 0, tokens: 0 }
-  for (const status of [400, 401, 409]) {
+  for (const status of [400, 401, 409, 429]) {
     await assert.rejects(
       send(
         () =>

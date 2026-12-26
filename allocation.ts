@@ -246,7 +246,7 @@ export async function chatFailure(response: Response): Promise<never> {
     response.status,
     !tokens &&
       result?.notSent === true &&
-      [400, 401, 409].includes(response.status),
+      [400, 401, 409, 429].includes(response.status),
     tokens,
   )
 }

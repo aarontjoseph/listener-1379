@@ -1618,6 +1618,42 @@ test(
       },
     )
     await t.test(
+      "a local ChatGPT rate limit releases only the unsent reserve and lets numerical scans finish",
+      async () => {
+        const p = await page(390, 844)
+        let calls = 0
+        await p.route("**/api/chat/review", (r) => {
+          calls++
+          return r.fulfill({
+            status: 429,
+            json: {
+              notSent: true,
+              error: "ChatGPT is limiting reviews. Wait 24 seconds before trying again. No request sent.",
+            },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.evaluate(() => {
+          const now = new Date()
+          const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-")
+          localStorage.setItem("ledger:ChatGPT", JSON.stringify({ day, used: 79, held: 51 }))
+        })
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Wait 24 seconds/).waitFor()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        assert.equal(calls, 1)
+        assert.equal(await p.getByText(/tokens reserved for this run/).count(), 0)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/79 reported · 51 reserved/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
       "failed HTTP reviews count reported overages without exposing provider errors or stopping numerical work",
       async () => {
         const p = await page(390, 844)
