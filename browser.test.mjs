@@ -552,6 +552,13 @@ test(
           .waitFor()
         assert.equal(new URL(p.url()).search, "")
         await p.unroute("**/api/chat/status")
+        await p.route("**/api/chat/status", (r) => r.fulfill({
+          json: { connected: true, connectionId: "test-session", models: "PRIVATE" },
+        }), { times: 1 })
+        await p.getByText("Retry connection").click()
+        await p.getByText(/Incomplete ChatGPT status/).waitFor()
+        assert.equal(await p.getByText(/PRIVATE/).count(), 0)
+        assert.ok(await p.getByText("Enable automatic reviews", { exact: true }).isDisabled())
         await p.getByText("Retry connection").click()
         await p.getByText(/ChatGPT connected/).waitFor()
         assert.equal(reviews.length, 0)
@@ -3298,6 +3305,28 @@ test(
         const send = p.getByText("Send for review", { exact: true })
         await retry.waitFor()
         assert.ok(await send.isDisabled())
+        const handoff = p.getByRole("link", { name: "Open AI setup in a new tab" })
+        const opened = p.context().waitForEvent("page")
+        await handoff.click()
+        const setup = await opened
+        await setup.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(new URL(setup.url()).origin, origin)
+        assert.deepEqual(await setup.evaluate(() => [
+          window.opener === null, document.referrer, sessionStorage.getItem("review-return"),
+        ]), [true, "", null])
+        assert.equal(await setup.getByLabel("Share for Listener").inputValue(), "20")
+        await setup.close()
+        assert.equal(await provider.inputValue(), "ChatGPT")
+        assert.ok(await send.isDisabled())
+        await p.route(
+          origin + "/api/chat/status",
+          (r) => r.fulfill({ status: 503, json: { error: "PRIVATE failure" } }),
+          { times: 1 },
+        )
+        await retry.click()
+        await p.getByText(/Could not check the ChatGPT session/).waitFor()
+        assert.equal(await p.getByText(/PRIVATE failure/).count(), 0)
+        assert.ok(await send.isDisabled())
         await p.route(
           origin + "/api/chat/status",
           (r) =>
@@ -3312,10 +3341,12 @@ test(
         )
         await retry.click()
         await p.getByText(/Signed in. No visible models/).waitFor()
+        assert.equal(await p.getByText(/Could not check the ChatGPT session/).count(), 0)
         assert.ok(await send.isDisabled())
         assert.equal(reviews.length, initial)
         await retry.click()
         await p.getByLabel("Evidence review model").waitFor()
+        assert.equal(await handoff.count(), 0)
         await p.getByText("Preview review prompt").click()
         const prompt = await p
           .locator("details pre")

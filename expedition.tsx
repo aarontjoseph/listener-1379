@@ -245,11 +245,26 @@ export async function chatSetup(
   // wait too, including a stalled response body.
   const deadline = AbortSignal.timeout(20000)
   try {
-    return await api(
+    const data = await api(
       action,
       body,
       parent ? AbortSignal.any([parent, deadline]) : deadline,
     )
+    if (action === "chat/status") {
+      if (
+        typeof data?.connected !== "boolean" ||
+        (data.connected &&
+          (typeof data.connectionId !== "string" ||
+            !data.connectionId.trim() ||
+            !Array.isArray(data.models) ||
+            !data.models.length ||
+            !data.models.every(
+              (id: unknown) => typeof id === "string" && id.trim(),
+            )))
+      )
+        throw Error("Incomplete ChatGPT status. Retry the connection.")
+    }
+    return data
   } catch (error) {
     if (!deadline.aborted) throw error
     throw Error(
@@ -733,6 +748,7 @@ function Review({
   const [checking, setChecking] = useState(false)
   const [expiresAt, setExpiresAt] = useState<number>()
   const [modelError, setModelError] = useState("")
+  const [connectionError, setConnectionError] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
   const input =
     "host" in result
@@ -749,6 +765,7 @@ function Review({
             : result,
         )
   function clearConnection() {
+    setConnectionError("")
     setModelError("")
     setConnectionId("")
     setModels([])
@@ -776,9 +793,16 @@ function Review({
     window.addEventListener("pageshow", restored)
     chatChanges?.addEventListener("message", changed)
     setChecking(true)
+    setConnectionError("")
     chatSetup("chat/status", {}, lookup.signal)
       .then((status) => {
         if (current) {
+          if (!status.connected) {
+            clearConnection()
+            setModelError(status.modelError || "")
+            setExpiresAt(status.expiresAt)
+            return
+          }
           setConnectionId(status.connectionId || "")
           setModelError(status.modelError || "")
           setExpiresAt(status.expiresAt)
@@ -787,8 +811,11 @@ function Review({
           modelSet(status.models?.[0] || "")
         }
       })
-      .catch((e) => {
-        if (current) reply(String(e))
+      .catch(() => {
+        if (current)
+          setConnectionError(
+            "Could not check the ChatGPT session. Check that the local app is running and retry.",
+          )
       })
       .finally(() => {
         if (current) setChecking(false)
@@ -806,6 +833,7 @@ function Review({
       () => {
         discardReview()
         clearConnection()
+        setConnectionError("Your ChatGPT session expired. Sign in again in AI setup.")
       },
       Math.max(0, expiresAt - Date.now()),
     )
@@ -953,17 +981,22 @@ function Review({
           <p>Checking local session…</p>
         ) : (
           <>
-            {modelError ? (
+            {connectionError ? (
+              <p role="alert">{connectionError}</p>
+            ) : modelError ? (
               <p role="alert">
-                Signed in. {modelError} You can disconnect in AI setup on the
-                star cloud.
+                Signed in. {modelError} You can switch accounts in AI setup.
               </p>
             ) : (
-              <p>
-                Connect ChatGPT in AI setup on the star cloud. If you signed in
-                from another tab, check again here.
-              </p>
+              <p>Connect ChatGPT in AI setup.</p>
             )}
+            <p>
+              <a href="/?setup=ai" target="_blank" rel="noopener noreferrer">
+                Open AI setup in a new tab
+              </a>
+              . Return here after signing in and check the connection if needed.
+              Your evidence stays open. Sending a review is a separate step.
+            </p>
             <button
               disabled={busy}
               onClick={() => {
