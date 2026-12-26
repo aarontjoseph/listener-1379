@@ -594,18 +594,19 @@ function ReviewInput({ review }: Pick<Report, "review">) {
 type Records = Record<string, Report>
 const logKey = workspaceKey("survey1")
 const returnKey = workspaceKey("review-return")
-function takeReviewScope() {
+function takeSignInReturn() {
   try {
     const raw = sessionStorage.getItem(returnKey)
     sessionStorage.removeItem(returnKey)
-    if (
-      !raw ||
-      new URLSearchParams(location.search).get("discovery") !== "connected"
-    )
-      return
-    const { at, plan, windows } = JSON.parse(raw)
+    const outcome = new URLSearchParams(location.search).get("discovery")
+    if (!raw || !outcome) return
+    const { at, plan, windows, preset } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
+    // An unsuccessful return can still restore the numerical scan controls.
+    // Only a successful return may restore a selection for saved AI reviews.
+    if (preset && typeof preset === "object") return { preset }
+    if (outcome !== "connected") return
     if (windows !== undefined) {
       const range = scope(undefined)!
       if (
@@ -2614,6 +2615,65 @@ function scanPreset(a: Controls) {
     unmatched: flag && a.requireUnmatched,
   } as const
 }
+function applyScanPreset(a: Controls, raw: string) {
+  const p: ReturnType<typeof scanPreset> = JSON.parse(raw)
+  const center = centers.find((s) => s.hostname === p.center)
+  const focus = centers.find((s) => s.hostname === p.focus)
+  const range = scope(p.campaign === "" ? undefined : p.campaign)
+  if (
+    p.mode === "Team" ||
+    p.mode === "Registry" ||
+    !presetModes.includes(p.mode) ||
+    !scanLimits.includes(p.limit) ||
+    !scanMinutes.includes(p.minutes) ||
+    (p.mode === "Watch" && !p.minutes) ||
+    !radii.includes(p.radius) ||
+    !Object.hasOwn(nearbyFilters, p.nearby) ||
+    !Object.hasOwn(repeatFilters, p.repeat) ||
+    typeof p.nearby !== "string" ||
+    (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
+    typeof p.repeat !== "string" ||
+    [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
+      (v) => typeof v !== "boolean",
+    ) ||
+    (p.center !== "" && !center) ||
+    typeof p.campaign !== "string" ||
+    !range ||
+    (p.focus !== "" &&
+      (!focus ||
+        !Array.from({ length: range.end - range.start }, (_, i) =>
+          hostFor(range.start + i),
+        ).includes(focus.hostname)))
+  )
+    throw Error()
+  if (a.credits) a.stopAI()
+  a.scanType(p.mode)
+  a.setPresetTime(p.mode, p.minutes)
+  a.setScanLimit(p.limit)
+  a.setStopWhenHidden(p.hidden)
+  if (usesRadio(p.mode)) {
+    a.setCampaign(p.campaign)
+    a.setRadioFocus(focus ?? null)
+    a.setRepeatFilter(p.repeat)
+    a.setStopOnFlag(p.flag)
+    a.setRequireUnmatched(p.unmatched)
+  } else if (p.mode !== "TESS") {
+    a.setRapid(p.rapid)
+    a.setStopOnPublished(p.published)
+    if (p.mode === "Matches") a.setIncludeEstimates(p.estimates)
+    if (p.mode === "Nearby") {
+      a.setCenter(center ?? null)
+      a.setRadius(p.radius)
+      a.setNearbyFilter(p.nearby)
+      a.setPriorityFirst(p.priorityFirst ?? false)
+    }
+  }
+  return usesRadio(p.mode)
+    ? (focus ?? null)
+    : p.mode === "Nearby"
+      ? (center ?? null)
+      : null
+}
 function ScanPreset({
   a,
   onLoad,
@@ -2634,65 +2694,7 @@ function ScanPreset({
     try {
       const raw = localStorage.getItem(presetKey)
       if (!raw) return report("No saved scan settings on this network.")
-      const p: ReturnType<typeof scanPreset> = JSON.parse(raw)
-      const center = centers.find((s) => s.hostname === p.center)
-      const focus = centers.find((s) => s.hostname === p.focus)
-      const range = scope(p.campaign === "" ? undefined : p.campaign)
-      if (
-        p.mode === "Team" ||
-        p.mode === "Registry" ||
-        !presetModes.includes(p.mode) ||
-        !scanLimits.includes(p.limit) ||
-        !scanMinutes.includes(p.minutes) ||
-        (p.mode === "Watch" && !p.minutes) ||
-        !radii.includes(p.radius) ||
-        !Object.hasOwn(nearbyFilters, p.nearby) ||
-        !Object.hasOwn(repeatFilters, p.repeat) ||
-        typeof p.nearby !== "string" ||
-        (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
-        typeof p.repeat !== "string" ||
-        [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
-          (v) => typeof v !== "boolean",
-        ) ||
-        (p.center !== "" && !center) ||
-        typeof p.campaign !== "string" ||
-        !range ||
-        (p.focus !== "" &&
-          (!focus ||
-            !Array.from({ length: range.end - range.start }, (_, i) =>
-              hostFor(range.start + i),
-            ).includes(focus.hostname)))
-      )
-        throw Error()
-      if (a.credits) a.stopAI()
-      a.scanType(p.mode)
-      a.setPresetTime(p.mode, p.minutes)
-      a.setScanLimit(p.limit)
-      a.setStopWhenHidden(p.hidden)
-      if (usesRadio(p.mode)) {
-        a.setCampaign(p.campaign)
-        a.setRadioFocus(focus ?? null)
-        a.setRepeatFilter(p.repeat)
-        a.setStopOnFlag(p.flag)
-        a.setRequireUnmatched(p.unmatched)
-      } else if (p.mode !== "TESS") {
-        a.setRapid(p.rapid)
-        a.setStopOnPublished(p.published)
-        if (p.mode === "Matches") a.setIncludeEstimates(p.estimates)
-        if (p.mode === "Nearby") {
-          a.setCenter(center ?? null)
-          a.setRadius(p.radius)
-          a.setNearbyFilter(p.nearby)
-          a.setPriorityFirst(p.priorityFirst ?? false)
-        }
-      }
-      onLoad(
-        usesRadio(p.mode)
-          ? (focus ?? null)
-          : p.mode === "Nearby"
-            ? (center ?? null)
-            : null,
-      )
+      onLoad(applyScanPreset(a, raw))
       report("Settings loaded. AI is off. Select Auto scan to start.")
     } catch {
       report("Could not load these settings. Save a new preset.")
@@ -3254,6 +3256,11 @@ export function Survey({
             returnKey,
             JSON.stringify({ at: Date.now(), windows }),
           )
+        } else if (a.scanMode !== "Team" && a.scanMode !== "Registry") {
+          sessionStorage.setItem(
+            returnKey,
+            JSON.stringify({ at: Date.now(), preset: scanPreset(a) }),
+          )
         }
       } catch {
         // A storage restriction must not interrupt sign-in.
@@ -3321,8 +3328,15 @@ export function Survey({
   }, [c.provider])
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
-    const restored = loopback ? takeReviewScope() : undefined
-    if (restored?.hosts) {
+    const restored = loopback ? takeSignInReturn() : undefined
+    if (restored?.preset) {
+      try {
+        const target = applyScanPreset(a, JSON.stringify(restored.preset))
+        if (target) choose(target)
+      } catch {
+        // Ignore expired or incompatible controls without blocking sign-in.
+      }
+    } else if (restored?.hosts) {
       a.setReturnedHosts(restored.hosts)
       a.setRunReview(true)
     } else if (restored?.windows) {
