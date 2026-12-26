@@ -274,24 +274,117 @@ function TransitResults({
     </details>
   )
 }
-function CatalogResults({ systems }: { systems: Star[] }) {
+function CatalogResults({
+  systems,
+  choose,
+}: {
+  systems: Star[]
+  choose: (s: Star) => void
+}) {
+  const [open, expand] = useState(false)
+  const [selected, select] = useState("")
   const hosts = systems.map((s) => s.hostname)
-  const planets = hosts.flatMap(catalogScreen)
-  const incomplete = planets.filter(
-    (p) => !p.radiusEarth || !p.fluxEarth,
-  ).length
-  const matches = planets.filter((p) => p.match).length
+  const planets = systems.flatMap((star) =>
+    catalogScreen(star.hostname).map((p) => ({ ...p, star })),
+  )
+  const groups = [
+    {
+      title: "Published radius matches",
+      rows: planets.filter((p) => p.match && !p.estimatedRadius),
+    },
+    {
+      title: "Estimated radius matches",
+      rows: planets.filter((p) => p.match && p.estimatedRadius),
+    },
+    {
+      title: "Outside the screen",
+      rows: planets.filter((p) => !p.match && p.radiusEarth && p.fluxEarth),
+    },
+    {
+      title: "Incomplete measurements",
+      rows: planets.filter((p) => !p.radiusEarth || !p.fluxEarth),
+    },
+  ]
+  const matches = groups[0].rows.length + groups[1].rows.length
+  const current =
+    planets.find((p) => p.planet === selected) ??
+    groups.find((group) => group.rows.length)?.rows[0]
+  const { maxRadiusEarth, minFluxEarth, maxFluxEarth } = criteria
   return (
-    <details className="autoScan">
+    <details
+      className="autoScan"
+      onToggle={(e) => expand(e.currentTarget.open)}
+    >
       <summary>
         Full catalog run · {planets.length}{" "}
         {planets.length === 1 ? "planet" : "planets"}
       </summary>
       <p>
-        {matches} matched · {planets.length - incomplete - matches} outside the
-        screen · {incomplete} missing a usable radius or flux. These are size
+        {matches} matched · {groups[2].rows.length} outside the screen ·{" "}
+        {groups[3].rows.length} missing a usable radius or flux. These are size
         and starlight checks only.
       </p>
+      {open && current && (
+        <>
+          <label>
+            Planet
+            <select
+              aria-label="Inspect a planet from this run"
+              style={{ flex: 1, minWidth: 0 }}
+              value={current.planet}
+              onChange={(e) => select(e.target.value)}
+            >
+              {groups.map(
+                ({ title, rows }) =>
+                  rows.length > 0 && (
+                    <optgroup key={title} label={title + " · " + rows.length}>
+                      {rows.map(({ planet }) => (
+                        <option key={planet} value={planet}>
+                          {planet}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ),
+              )}
+            </select>
+          </label>
+          <div role="status" aria-label="Planet screen details">
+            <p>
+              {current.radiusEarth
+                ? (current.estimatedRadius ? "Estimated" : "Published") +
+                  " radius · " +
+                  current.radiusEarth +
+                  " × Earth" +
+                  (current.radiusEarth > maxRadiusEarth
+                    ? " · above "
+                    : " · within ") +
+                  maxRadiusEarth +
+                  " × cutoff"
+                : "No usable radius. Missing values and limits are excluded."}
+            </p>
+            <p>
+              {current.fluxEarth
+                ? "Starlight · " +
+                  current.fluxEarth +
+                  " × Earth · " +
+                  (current.fluxEarth < minFluxEarth
+                    ? "below"
+                    : current.fluxEarth > maxFluxEarth
+                      ? "above"
+                      : "within") +
+                  " " +
+                  minFluxEarth +
+                  "–" +
+                  maxFluxEarth +
+                  " × range"
+                : "No usable starlight value. Missing values and limits are excluded."}
+            </p>
+          </div>
+          <button onClick={() => choose(current.star)}>
+            Center on {name(current.star)}
+          </button>
+        </>
+      )}
       <p>
         Shares all completed targets and catalog values from this run. Private
         notes and AI reviews stay out. Open in Team survey to check the values
@@ -4660,7 +4753,7 @@ export function Survey({
         </div>
       )}
       {!mode && !a.auto && !a.queue.length && a.runScreens.length > 0 && (
-        <CatalogResults systems={a.runScreens} />
+        <CatalogResults systems={a.runScreens} choose={choose} />
       )}
       {!a.auto && a.queue.length > 0 && (
         <div className="sending">
