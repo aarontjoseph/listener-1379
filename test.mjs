@@ -2167,6 +2167,67 @@ test("CPU repeat races redirect only after a competing fleet fills a selected fl
   assert.deepEqual(claims, [262, 288, 297])
   assert.deepEqual(downloads, [297])
 })
+test("worker plans predict scoped work without creating pilots, taking leases or changing files", async (t) => {
+  const origin = "http://127.0.0.1:5190"
+  const dir = mkdtempSync(join(tmpdir(), "listener-plan-"))
+  const sessionFile = join(dir, "pilot.session")
+  const cookie = "listener=" + "a".repeat(48)
+  const player = "PrivatePilot"
+  const runs = [
+    { id: 262, at: 1, player, result: { hits: 1 } },
+    { id: 263, at: 2, player: "Another", result: { hits: 1 } },
+    { id: 264, at: 3, player: "Another", result: { hits: 0 } },
+  ]
+  let reads = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, origin + "/api/state")
+    assert.equal(options.method, "GET")
+    assert.equal(options.body, undefined)
+    reads++
+    return Response.json({
+      player: options.headers.cookie === cookie ? player : "",
+      active: [{ id: 256, player }, { id: 257, player }],
+      runs,
+    })
+  })
+  const config = {
+    plan: true, origin, sessionFile, host: "51 Peg", campaign: "cadence-v1",
+    team: "Team", slots: 3, limit: 4, verify: "priority", registryDir: dir,
+  }
+  try {
+    const guest = await work(config)
+    assert.equal(reads, 1)
+    assert.deepEqual(readdirSync(dir), [])
+    assert.deepEqual(guest, {
+      mode: "read-only",
+      session: "new guest",
+      firstPasses: 4,
+      repeatChecks: 2,
+      launchableNow: 3,
+      eligibleWithinLimit: 4,
+      next: { window: 263, host: "51 Peg", task: "repeat" },
+    })
+    const saved = JSON.stringify({ origin, cookie, player })
+    writeFileSync(sessionFile, saved)
+    const returning = await work(config)
+    assert.equal(reads, 2)
+    assert.equal(returning.repeatChecks, 1)
+    assert.equal(returning.launchableNow, 1)
+    assert.equal(returning.next.window, 264)
+    assert.doesNotMatch(JSON.stringify(returning), /PrivatePilot|listener=|Another/)
+    const exact = await work({ ...config, verify: true, verifyWindow: 263, limit: 1 })
+    assert.equal(exact.next, null)
+    assert.equal(exact.eligibleWithinLimit, 0)
+    const first = await work({ ...config, verify: false })
+    assert.deepEqual(first.next, { window: 259, host: "51 Peg", task: "first pass" })
+    assert.equal(reads, 4)
+    assert.equal(readFileSync(sessionFile, "utf8"), saved)
+    assert.deepEqual(readdirSync(dir), ["pilot.session"])
+  } finally {
+    if (readdirSync(dir).includes("pilot.session")) unlinkSync(sessionFile)
+    rmdirSync(dir)
+  }
+})
 test("filtered CPU probes share a snapshot and repeat only eligible archive classifications", async (t) => {
   const player = "Filtered"
   const runs = [262, 288, 297, 370, 387, 276, 256].map((id) => ({

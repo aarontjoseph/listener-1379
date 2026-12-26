@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { once } from "node:events"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -26,6 +26,25 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
+  async function preview() {
+    const { stdout } = await run(process.execPath, ["worker.mjs", "--plan"], {
+      windowsHide: true,
+      timeout: 15000,
+      env: {
+        LISTENER_ORIGIN: origin,
+        WORKER_SESSION: join(directory, "pilot-0.session"),
+        CAMPAIGN: "cadence-v1",
+        VERIFY: "priority",
+        PROBES: "3",
+        WINDOWS: String(windows),
+      },
+    })
+    return JSON.parse(stdout)
+  }
+  const initial = await preview()
+  assert.equal(initial.firstPasses, windows)
+  assert.equal(initial.launchableNow, 3)
+  assert.deepEqual(readdirSync(directory), [])
   async function phase(verify, filter = "all", selection) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
@@ -107,6 +126,10 @@ try {
   for (const row of snapshot.results)
     assert.equal(row.repeatChecks, row.measurement.hits ? 3 : 0)
   assert.equal(final.length, windows + 3 * flags)
+  const finished = await preview()
+  assert.equal(finished.session, "resumed")
+  assert.equal(finished.eligibleWithinLimit, 0)
+  assert.equal(finished.next, null)
   console.log(
     JSON.stringify({
       processes,

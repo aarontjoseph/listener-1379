@@ -1,7 +1,7 @@
 import { count } from "./science.mjs"
 import { compute } from "./compute.mjs"
 import { scope, contains, identity } from "./campaigns.mjs"
-import { hostFor, total } from "./cadence.mjs"
+import { hostFor, nextPrimary, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import {
   existsSync,
@@ -47,6 +47,7 @@ class Rejection extends Error {
 }
 
 export async function work({
+  plan = false,
   origin = "http://127.0.0.1:5190",
   limit = 1,
   slots = 1,
@@ -276,7 +277,7 @@ export async function work({
   // A guest-creating POST would silently replace an expired identity and
   // could make this pilot's previous flags eligible for self-verification.
   signal?.throwIfAborted()
-  if (finishSignal?.aborted || selection?.size === 0) return 0
+  if (finishSignal?.aborted || (!plan && selection?.size === 0)) return 0
   const resumed = cookie ? await request("state") : null
   if (
     cookie &&
@@ -287,6 +288,34 @@ export async function work({
     throw Error(
       "Worker session expired or pilot changed. Check WORKER_SESSION. No replacement pilot was created.",
     )
+  if (plan) {
+    // Read once without joining as a guest or changing the saved session.
+    const state = resumed ?? (await request("state"))
+    const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
+    const repeats = verify ? repeatCandidates(state) : []
+    let firstPasses = 0
+    if (verify !== true)
+      for (let id = range.start; id < range.end; id++)
+        if (!occupied.has(id) && (!host || hostFor(id) === host)) firstPasses++
+    const available = firstPasses + repeats.length
+    const busy = state.active.filter((r) => r.player === state.player).length
+    const freeSlots = Math.max(0, Math.min(slots, 3 - busy))
+    const next = repeats[0] ??
+      (firstPasses ? nextPrimary(occupied, host || undefined, range) : undefined)
+    return {
+      mode: "read-only",
+      session: cookie ? "resumed" : "new guest",
+      firstPasses,
+      repeatChecks: repeats.length,
+      launchableNow: Math.min(freeSlots, limit, available),
+      eligibleWithinLimit: Math.min(limit, available),
+      next: next === undefined ? null : {
+        window: next + 1,
+        host: hostFor(next),
+        task: repeats.length ? "repeat" : "first pass",
+      },
+    }
+  }
   const pilot = resumed
     ? { player: resumed.player }
     : await request("pilot", {})
@@ -322,9 +351,7 @@ export async function work({
     })
     return reading
   }
-  function selectRepeat(state, rejected) {
-    if (state.player !== pilot.player)
-      throw Error("Pilot changed before verification.")
+  function repeatCandidates(state) {
     if (selection) {
       for (const row of state.runs) {
         const matches = selection.get(row.id)
@@ -334,7 +361,20 @@ export async function work({
           )
       }
     }
-    const eligible = verificationWindows(state)
+    const results = new Map(state.runs.map((r) => [r.id, r.result]))
+    return verificationWindows(state).filter(
+      (id) =>
+        (!exact || id === verifyWindow - 1) &&
+        (!selection || selection.has(id)) &&
+        contains(range, id) &&
+        (!host || hostFor(id) === host) &&
+        (!filtered || archiveMatch(id, results.get(id)) === verifyFilter),
+    )
+  }
+  function selectRepeat(state, rejected) {
+    if (state.player !== pilot.player)
+      throw Error("Pilot changed before verification.")
+    const eligible = repeatCandidates(state)
     // A rejected claim can indicate bad input or pilot capacity. Only
     // redirect when a fresh snapshot confirms that this flag filled up.
     if (rejected) {
@@ -351,15 +391,7 @@ export async function work({
         throw rejected.error
       contested.add(id)
     }
-    const results = new Map(state.runs.map((r) => [r.id, r.result]))
-    const id = eligible.find(
-      (id) =>
-        !picked.has(id) &&
-        (!selection || selection.has(id)) &&
-        contains(range, id) &&
-        (!host || hostFor(id) === host) &&
-        (!filtered || archiveMatch(id, results.get(id)) === verifyFilter),
-    )
+    const id = eligible.find((id) => !picked.has(id))
     if (id !== undefined) picked.add(id)
     return id
   }
@@ -673,9 +705,13 @@ if (
   process.on("SIGINT", stop)
   process.on("SIGTERM", stop)
   try {
+    const plan = process.argv[2] === "--plan"
+    if (process.argv.length > 2 && (!plan || process.argv.length !== 3))
+      throw Error("Usage: node worker.mjs [--plan]")
     if (!["0", "1"].includes(graceful))
       throw Error("Set FINISH_ON_STOP to 0 or 1.")
     const completed = await work({
+      plan,
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
       slots: Number(process.env.PROBES ?? 1),
@@ -711,7 +747,8 @@ if (
       signal: controller.signal,
       finishSignal: finish.signal,
     })
-    console.log("Validated windows", completed)
+    if (plan) console.log(JSON.stringify(completed, null, 2))
+    else console.log("Validated windows", completed)
   } catch (error) {
     console.error(controller.signal.aborted ? "Worker stopped." : error.message)
     process.exitCode = 1
