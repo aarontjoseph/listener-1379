@@ -172,6 +172,8 @@ Use **Archive comparison** with **Open to me** to find checks you can contribute
 
 When two tabs start radio work as guests at the same time, browsers with Web Locks let the first tab establish a pilot before the second joins. Both tabs then use the same pilot cookie and share that pilot’s probe limit. Local and public networks coordinate separately.
 
+Automatic radio scans count your pilot’s active reservations across tabs. If two slots are taken, the next tab can use one probe. If all three are busy, the run waits for the next network check with a free slot. Keep the tab visible to receive updates about every 18 seconds. The time limit keeps running, but waiting uses no AI tokens and consumes no scan slots. Another pilot’s reservations do not reduce your three-probe allowance.
+
 When you register, sign in or sign out of a pilot account, Listener stops automatic radio work and revokes AI review permission. Other open tabs on the same site and network receive a signal through BroadcastChannel where supported. Each tab checks its own pilot identity with the server. Local planet scans can finish without AI. Sent reviews may still consume tokens, so their reservations remain. The pilot account and local ChatGPT connection are separate. Use **Disconnect ChatGPT** before handing the computer to someone else.
 
 Use Network → Account to create or join a public group with a shared code. Group codes are case-insensitive, open to all and do not verify affiliations. Leaving or switching groups affects only future submissions. Filter the team and pilot boards by the last seven days, 30 days or all time.

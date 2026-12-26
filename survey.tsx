@@ -76,6 +76,7 @@ type ScanTask = {
   automatic?: AutoMode
   verify: boolean
   repeatId?: number
+  probe?: string
 }
 const repeatFilters = {
   all: "All eligible flags",
@@ -1689,17 +1690,24 @@ export function useSurvey(
               },
         ).catch(async (error) => {
           if (error instanceof ClaimDeferred) return undefined
-          // Only refill after a definite refusal and a fresh snapshot showing
-          // that this pilot can no longer claim the requested repeat.
+          // A sibling tab can fill the last slot after our previous poll.
+          // Never retry an ambiguous write or take over its reservation.
           if (
             automatic &&
-            task.repeatId !== undefined &&
             error instanceof RequestRefused &&
             (await network.refresh())
           ) {
             const latest = network.latestNetwork()
             if (
               latest.player === player &&
+              latest.active.filter((lease) => lease.player === player).length >= 3
+            ) {
+              refreshedConflict = true
+              return undefined
+            }
+            if (
+              latest.player === player &&
+              task.repeatId !== undefined &&
               !verificationWindows(latest).includes(task.repeatId)
             ) {
               refreshedConflict = true
@@ -1711,7 +1719,8 @@ export function useSurvey(
         if (reservation === undefined) {
           if (automatic && activeAuto.current) {
             remainingScans.current++
-            if (!(await network.refresh())) stopOffline(automatic)
+            if (!refreshedConflict && !(await network.refresh()))
+              stopOffline(automatic)
           }
           return
         }
@@ -1729,6 +1738,7 @@ export function useSurvey(
           return
         }
         const { id, expires, probe } = reservation
+        task.probe = probe
         try {
           misses.current = 0
           const measurement = await measure(id)
@@ -2022,6 +2032,9 @@ export function useSurvey(
         a.sy_dist - b.sy_dist,
     )
   const radioChoices = radioPool.filter((t) => !queue.includes(t))
+  const pilotLeases = network.network.active.filter(
+    (lease) => lease.player === network.network.player,
+  )
   useEffect(() => {
     paths.coverage = network.ready && !network.offline ? coverage : new Map()
     paths.revision++
@@ -2142,8 +2155,16 @@ export function useSurvey(
     // Keep the original deadline, pilot and stop conditions active. Assigned
     // probes finish normally, but even a pending effect must not refill slots.
     if (pauseRequested.current) return
+    // Our queued probes already consume local slots. Count a reservation
+    // twice only until its claim reply identifies the launch.
+    const elsewhere = usesRadio(auto)
+      ? pilotLeases.filter(
+          (lease) => !waiting.current.some((t) => t.probe && t.probe === lease.probe),
+        ).length
+      : 0
     const room = Math.min(
       slots - waiting.current.length,
+      3 - elsewhere - waiting.current.length,
       remainingScans.current,
     )
     if (room < 1) return
@@ -2512,6 +2533,7 @@ export function useSurvey(
     },
     slots,
     capacity,
+    pilotBusy: pilotLeases.length >= 3,
     active: running.current.size,
     resize: (n: number) => {
       if (!waiting.current.length) {
@@ -4486,9 +4508,11 @@ export function Survey({
               .join(" · ") ||
               (a.paused
                 ? ""
-                : a.auto === "Watch"
-                  ? "Watching for eligible flags · checks about every 18 seconds while visible."
-                  : "Finding targets…")}
+                : usesRadio(a.auto) && a.pilotBusy
+                  ? "All three pilot probes are busy. Waiting for a free slot on the next network check."
+                  : a.auto === "Watch"
+                    ? "Watching for eligible flags · checks about every 18 seconds while visible."
+                    : "Finding targets…")}
           </p>
         </div>
       )}

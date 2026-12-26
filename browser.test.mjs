@@ -3928,6 +3928,74 @@ test(
       })
     }
     await t.test(
+      "radio auto waits for sibling leases and preserves its limit through a competing claim",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        const player = "FleetPilot"
+        const held = [0, 1, 2].map((id) => ({
+          id, player, probe: "Other tab " + id, expires: Date.now() + 120000,
+        }))
+        const active = [...held, { ...held[0], id: 3, player: "OtherPilot" }]
+        const runs = []
+        const releases = []
+        let claims = 0
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({ json: { player, active, runs, reviews: [], leaderboard: [] } }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const { host, probe } = r.request().postDataJSON()
+          claims++
+          if (claims === 1) active.push(held[2])
+          if (active.filter((a) => a.player === player).length >= 3)
+            return r.fulfill({ status: 400, json: { error: "No free probes." } })
+          const id = Array.from({ length: total }, (_, i) => i).find(
+            (i) => hostFor(i) === host && !runs.some((row) => row.id === i),
+          )
+          const lease = { player, id, probe, expires: Date.now() + 120000 }
+          active.push(lease)
+          return r.fulfill({ json: lease })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = { ...r.request().postDataJSON(), player, points: 10, at: Date.now() }
+          active.splice(active.findIndex((a) => a.probe === row.probe), 1)
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.route(origin + "/api/stop", (r) => {
+          releases.push(r.request().postDataJSON())
+          return r.fulfill({ json: {} })
+        })
+        const freeSlot = async () => {
+          active.splice(active.indexOf(held[2]), 1)
+          await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+        }
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByText("Auto scan", { exact: true }).click()
+        const waiting = p.getByText(/Waiting for a free slot/)
+        await waiting.waitFor()
+        assert.equal(claims, 0)
+        const refused = p.waitForResponse(origin + "/api/claim")
+        await freeSlot()
+        await refused
+        await waiting.waitFor()
+        assert.equal(claims, 1)
+        await freeSlot()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.equal(claims, 3)
+        assert.equal(new Set(runs.map((r) => r.id)).size, 2)
+        assert.deepEqual(active.map((r) => r.id), [0, 1, 3])
+        assert.deepEqual(releases, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "two anonymous tabs starting radio scans share the first pilot cookie",
       async () => {
         const before = reviews.length
