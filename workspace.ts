@@ -38,3 +38,26 @@ export function networkPath(action: string) {
 }
 export const workspaceKey = (name: string) =>
   publicMode ? "beta:" + name : name
+
+// A pilot cookie is shared across tabs on one network. Send no identity,
+// credentials or research data. Each tab obtains its own server snapshot.
+const pilotEvents = new EventTarget()
+const pilotChannel =
+  !storageBlocked && typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel(workspaceKey("listener-pilot-change"))
+    : null
+pilotChannel?.addEventListener("message", () =>
+  pilotEvents.dispatchEvent(new Event("remote")),
+)
+export function notifyPilotChange() {
+  pilotEvents.dispatchEvent(new Event("local"))
+  pilotChannel?.postMessage(null)
+}
+export function onPilotChange(listener: (event: Event) => void) {
+  pilotEvents.addEventListener("local", listener)
+  pilotEvents.addEventListener("remote", listener)
+  return () => {
+    pilotEvents.removeEventListener("local", listener)
+    pilotEvents.removeEventListener("remote", listener)
+  }
+}

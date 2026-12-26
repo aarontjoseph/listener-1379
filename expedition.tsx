@@ -130,6 +130,8 @@ import {
   loopback,
   publicMode,
   networkPath,
+  notifyPilotChange,
+  onPilotChange,
   switchNetwork,
   workspaceKey,
 } from "./workspace"
@@ -173,7 +175,10 @@ export async function api(
         "Research requires the Node server. Open the shared preview on port 5190.",
       )
     const data = await res.json()
-    if (res.ok) return data
+    if (res.ok) {
+      if (action === "account" || action === "logout") notifyPilotChange()
+      return data
+    }
     // Only the shared store's explicit version conflict guarantees the
     // request did not commit. Never repeat inference or ambiguous writes.
     if (
@@ -283,8 +288,13 @@ export function useResearch() {
       else setForeground(false)
     }
     const timer = setInterval(poll, 18000)
+    const unsubscribe = onPilotChange((event) => {
+      // The account panel already refreshes its own tab after each action.
+      if (event.type === "remote") void refresh()
+    })
     document.addEventListener("visibilitychange", poll)
     return () => {
+      unsubscribe()
       clearInterval(timer)
       document.removeEventListener("visibilitychange", poll)
     }
@@ -666,6 +676,7 @@ function Review({
     keySet("")
     clearReview()
   }
+  useEffect(() => onPilotChange(discardReview), [])
   useEffect(() => {
     const freeze = (event: PageTransitionEvent) => {
       if (!event.persisted) return

@@ -695,7 +695,13 @@ type Config = {
   connectionId?: string
   expiresAt?: number
 }
-import { chatChanges, loopback, publicMode, workspaceKey } from "./workspace"
+import {
+  chatChanges,
+  loopback,
+  onPilotChange,
+  publicMode,
+  workspaceKey,
+} from "./workspace"
 const localOnly = loopback && !publicMode
 const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
 // Send only reproducible measurements, never a locally stored summary or URL.
@@ -1268,6 +1274,20 @@ export function useSurvey(
     sync()
     stopAI()
   }
+  useEffect(
+    () =>
+      onPilotChange(() => {
+        // Revoke permission before a sibling tab's identity refresh finishes.
+        if (auto && usesRadio(auto) && activeAuto.current)
+          stopAuto(
+            auto === "Watch"
+              ? "Watch stopped after a pilot change"
+              : "Radio scan stopped after a pilot change",
+          )
+        stopAI()
+      }),
+    [auto],
+  )
   useEffect(() => {
     // Browser history can freeze this document instead of unmounting it.
     // Revoke consent synchronously before any queued work can resume.

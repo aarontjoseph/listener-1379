@@ -1158,6 +1158,67 @@ test(
       },
     )
     await t.test(
+      "pilot logout interrupts sibling AI before the new network snapshot arrives",
+      async () => {
+        const p = await page(1440, 900, true)
+        const other = await p.context().newPage()
+        const before = reviews.length
+        let player = "FirstPilot"
+        const refresh = Promise.withResolvers()
+        const snapshot = () => ({
+          player, runs: [], active: [], reviews: [], leaderboard: [],
+        })
+        await p.route(origin + "/api/state", (r) =>
+          player ? r.fulfill({ json: snapshot() }) : refresh.resolve(r),
+        )
+        await other.route(origin + "/api/state", (r) =>
+          r.fulfill({ json: snapshot() }),
+        )
+        await other.route(origin + "/api/logout", (r) => {
+          player = ""
+          return r.fulfill({ json: {} })
+        })
+        await other.goto(origin)
+        await other.getByLabel("Autonomous scan targets").selectOption("Watch")
+        await other.getByText("Auto scan", { exact: true }).click()
+        await other.getByText(/Watching for eligible flags/).waitFor()
+        await other.locator("nav button[title=Network]").click()
+        await other.getByRole("button", { name: "FirstPilot", exact: true }).click()
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("1 parallel probes").click()
+        const pending = Promise.withResolvers()
+        await p.route("**/api/chat/review", (r) => pending.resolve(r), { times: 1 })
+        await p.getByText("Auto scan", { exact: true }).click()
+        const review = await pending.promise
+        const failed = p.waitForEvent("requestfailed", {
+          predicate: (r) => r.url().endsWith("/api/chat/review"),
+          timeout: 5000,
+        })
+        const poll = p.waitForRequest(origin + "/api/state", { timeout: 5000 })
+        await other.getByText("Sign out", { exact: true }).click()
+        await Promise.all([failed, poll])
+        await other.getByText(/Watch stopped after a pilot change/).waitFor({
+          state: "attached",
+        })
+        await review.abort().catch(() => {})
+        await (await refresh.promise).fulfill({ json: snapshot() })
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").count(), 0)
+        assert.equal(reviews.length, before)
+        await p.getByText("AI setup", { exact: true }).click()
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        assert.ok(await p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")).held > 2048,
+        ))
+        await p.context().close()
+      },
+    )
+    await t.test(
       "stopping ChatGPT across tabs keeps the daily share and interrupts a sibling probe without stopping its numerical queue",
       async () => {
         const p = await page(1440, 900, true)
