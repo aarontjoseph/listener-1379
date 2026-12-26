@@ -1068,6 +1068,7 @@ export function useSurvey(
     limit: number
     completed: number
     tokens: number
+    held: number
     unmetered: boolean
     incompleteTokens?: number
   } | null>(null)
@@ -1411,13 +1412,18 @@ export function useSurvey(
     busy(true)
     warn("")
     let done = 0
-    let used = 0
+    const batchUsage = { tokens: 0, held: 0 }
     const usage = () =>
-      used ? ` Provider reported ${used.toLocaleString()} tokens.` : ""
+      (batchUsage.tokens
+        ? ` Provider reported ${batchUsage.tokens.toLocaleString()} tokens.`
+        : "") +
+      (batchUsage.held
+        ? ` ${batchUsage.held.toLocaleString()} tokens reserved for this batch.`
+        : "")
     try {
       for (const item of pending.slice(0, limit)) {
         ctl.signal.throwIfAborted()
-        const runRemaining = tokenLimit ? tokenLimit - used : undefined
+        const runRemaining = tokenLimit ? tokenLimit - batchUsage.tokens : undefined
         if (
           runRemaining !== undefined &&
           runRemaining < minimumReserve(provider)
@@ -1467,7 +1473,7 @@ export function useSurvey(
           }
         }
         const reviewed = await reviewOnce(
-          { ...approval, runRemaining },
+          { ...approval, runRemaining, runUsage: batchUsage },
           config,
           s,
           report,
@@ -1479,8 +1485,7 @@ export function useSurvey(
         done++
         if (!reportedTokens(reviewed.tokens))
           throw Error("Usage unavailable. Reserve retained.")
-        used += reviewed.tokens
-        if (tokenLimit && used > tokenLimit)
+        if (tokenLimit && batchUsage.tokens > tokenLimit)
           throw new RunBudgetError("Reported usage exceeded the batch budget.")
       }
       ctl.signal.throwIfAborted()
@@ -1489,11 +1494,6 @@ export function useSurvey(
           usage(),
       )
     } catch (e) {
-      if (
-        (e instanceof ChatReviewError || e instanceof IncompleteReview) &&
-        reportedTokens(e.tokens)
-      )
-        used += e.tokens
       showBatch(`Stopped after ${done} of ${limit} saved reviews.` + usage())
       if (!ctl.signal.aborted) warn(String(e))
     } finally {
@@ -1910,6 +1910,7 @@ export function useSurvey(
                 ? {
                     ...approval,
                     expired,
+                    runUsage: runStats || undefined,
                     // Read the balance inside the serialized review chain.
                     runRemaining:
                       runStats && runStats.tokenLimit
@@ -1929,9 +1930,7 @@ export function useSurvey(
             const stats = autoReviews.current
             if (automatic && stats) {
               stats.completed++
-              if (reportedTokens(reviewed.tokens))
-                stats.tokens += reviewed.tokens
-              else stats.unmetered = true
+              if (!reportedTokens(reviewed.tokens)) stats.unmetered = true
               if (stats.limit && stats.completed >= stats.limit)
                 autoConsent.current = false
               if (
@@ -1966,7 +1965,6 @@ export function useSurvey(
               (e instanceof ChatReviewError || e instanceof IncompleteReview) &&
               reportedTokens(e.tokens)
             ) {
-              runStats.tokens += e.tokens
               runStats.incompleteTokens = e.tokens
             }
             if (automatic && checkTime()) return
@@ -2513,6 +2511,7 @@ export function useSurvey(
             tokenLimit: runTokenLimit,
             completed: 0,
             tokens: 0,
+            held: 0,
             unmetered: false,
           }
         : null
@@ -3485,6 +3484,8 @@ export function Survey({
         </>
       )}
       {stats.unmetered && " · Last review unmetered, reserve retained"}
+      {stats.held > 0 &&
+        " · " + stats.held.toLocaleString() + " tokens reserved for this run"}
       {stats.tokenLimit > 0 && (
         <>
           {" · "}

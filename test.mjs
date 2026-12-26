@@ -4617,7 +4617,9 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     assert.equal(available(approval), 5000)
     assert.equal(calls, 0)
   }
-  await send(review, { ...approval, runRemaining: exactReserve })
+  const runUsage = { held: 0, tokens: 0 }
+  await send(review, { ...approval, runRemaining: exactReserve, runUsage })
+  assert.deepEqual(runUsage, { held: 0, tokens: 400 })
   assert.equal(available(approval), 4600)
   const reserve = reserveSize(provider, prompt)
   await assert.rejects(
@@ -4626,19 +4628,25 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     }),
   )
   assert.equal(ledger(provider).held, reserve)
+  const separateRun = { held: 0, tokens: 0 }
   for (const status of [400, 401, 409]) {
     await assert.rejects(
-      send(() =>
-        chatFailure(
-          Response.json({ error: "Local refusal", notSent: true }, { status }),
-        ),
+      send(
+        () =>
+          chatFailure(
+            Response.json({ error: "Local refusal", notSent: true }, { status }),
+          ),
+        { ...approval, runUsage: separateRun },
       ),
       /Local refusal/,
     )
     assert.equal(ledger(provider).held, reserve)
     assert.equal(ledger(provider).used, 400)
+    assert.deepEqual(separateRun, { held: 0, tokens: 0 })
   }
-  await send(async () => ({}))
+  await send(async () => ({}), { ...approval, runUsage: separateRun })
+  assert.deepEqual(separateRun, { held: reserve, tokens: 0 })
+  assert.deepEqual(runUsage, { held: 0, tokens: 400 })
   assert.equal(ledger(provider).held, reserve * 2)
   await assert.rejects(send(review), /reserve/)
   assert.equal(calls, 1)

@@ -989,6 +989,9 @@ test(
         )
         assert.equal(ledger.used, 0)
         assert.ok(ledger.held > 2048)
+        await p
+          .getByText(new RegExp(ledger.held.toLocaleString() + " tokens reserved for this batch"))
+          .waitFor()
         await p.close()
       },
     )
@@ -1394,6 +1397,7 @@ test(
         await p
           .getByText(/Stopped when the tab was hidden · 1 scanned/)
           .waitFor()
+        await p.getByText(/0 reported tokens · [\d,]+ tokens reserved for this run/).waitFor()
         assert.equal(
           await p.getByLabel("Include enabled AI reviews").count(),
           0,
@@ -2536,8 +2540,13 @@ test(
             JSON.parse(localStorage.getItem("ledger:ChatGPT")),
           )
           assert.equal(used, meteredFailure ? 11000 : 0)
-          if (meteredFailure) assert.equal(held, 0)
-          else assert.ok(held > 0)
+          if (meteredFailure) {
+            assert.equal(held, 0)
+            assert.equal(await p.getByText(/tokens reserved for this run/).count(), 0)
+          } else {
+            assert.ok(held > 0)
+            await p.getByText(new RegExp(held.toLocaleString() + " tokens reserved for this run")).waitFor()
+          }
           await p.close()
         },
       )

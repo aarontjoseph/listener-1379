@@ -6,6 +6,8 @@ export type Approval = {
   revision?: string
   expired?: () => boolean
   runRemaining?: number
+  // Private to one run. Shared daily totals can include other tabs.
+  runUsage?: { held: number; tokens: number }
 }
 
 export const dayKey = (date = new Date()) =>
@@ -361,11 +363,19 @@ async function dispatch<T extends { tokens?: number }>(
             "Check browser storage, other tabs and provider usage before setting a new budget.",
         )
       }
+      // Report the change from this request's baseline, before notifying
+      // the UI. A receipt replaces its own hold, including on a refusal.
+      if (approval.runUsage) {
+        approval.runUsage.held += held - record.held - previousHold
+        previousHold = held - record.held
+        approval.runUsage.tokens += used - record.used
+      }
       // Storage events only reach other tabs. The survey and evidence
       // controls in this tab also share the same allowance.
       if (typeof window !== "undefined")
         window.dispatchEvent(new Event("listener-budget"))
     }
+    let previousHold = 0
     // An interrupted request may still be charged. Keep its reserve on disk.
     write({ ...record, held: record.held + reserve }, true)
     if (signal.aborted) {
