@@ -109,7 +109,7 @@ const usesRadio = (mode: AutoMode) =>
   mode === "Registry" ||
   mode === "Priority" ||
   mode === "Watch"
-import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
+import { analyzeLight, Eclipse, verifiedRun, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
 const props = new Map(planets.map((p) => [p.pl_name, p]))
@@ -221,6 +221,56 @@ function catalogScreen(host: string) {
     fluxEarth: p.flux,
     match: p.match,
   }))
+}
+function TransitResults({
+  reports,
+  choose,
+}: {
+  reports: [Star, Transit][]
+  choose: (s: Star) => void
+}) {
+  const [message, status] = useState("")
+  return (
+    <details className="autoScan">
+      <summary>
+        TESS run · {reports.length} {reports.length === 1 ? "system" : "systems"}
+      </summary>
+      <p>
+        Known transits only. Counts show how often the reference dip was
+        deeper than the control half an orbit later across all three sectors.
+      </p>
+      {reports.map(([star, report]) => {
+        const visits = report.observations!.map((o) => o.visits)
+        const pairs = visits.reduce((n, v) => n + v.pairs.length, 0)
+        const deeper = visits.reduce((n, v) => n + v.deeper, 0)
+        return (
+          <button key={star.hostname} onClick={() => choose(star)}>
+            Inspect {report.planet} · {deeper} of {pairs} paired visits
+          </button>
+        )
+      })}
+      <p>
+        Share the measured sectors without private notes or AI reviews.
+        Verify the file in Research lab → Eclipse.
+      </p>
+      <button
+        disabled={message === "Checking…"}
+        onClick={async () => {
+          status("Checking…")
+          try {
+            const data = await verifiedRun(reports.map(([, report]) => report))
+            downloadJSON(data, "listener-tess-run.json")
+            status("")
+          } catch {
+            status("Could not reproduce the TESS run. No report exported.")
+          }
+        }}
+      >
+        Download TESS run
+      </button>
+      {message && <p role="status">{message}</p>}
+    </details>
+  )
 }
 function CatalogResults({ systems }: { systems: Star[] }) {
   const hosts = systems.map((s) => s.hostname)
@@ -980,6 +1030,7 @@ export function useSurvey(
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
   const runScreens = useRef(new Set<Star>())
+  const runTransits = useRef(new Map<Star, Transit>())
   const radioReceipts = useRef(new Set<number>())
   const publishedStop = useRef(false)
   // A sibling can finish and request a refill before React renders a receipt.
@@ -1767,6 +1818,7 @@ export function useSurvey(
         await new Promise((resolve) => setTimeout(resolve, remaining))
       await register(s, report)
       if (automatic) {
+        if (report.transit) runTransits.current.set(s, report.transit)
         if (!usesRadio(automatic) && automatic !== "TESS")
           runScreens.current.add(s)
         if (matchingSystems.includes(s)) {
@@ -2285,6 +2337,7 @@ export function useSurvey(
     setStopOnPublished,
     runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
     runScreens: Array.from(runScreens.current),
+    runTransits: Array.from(runTransits.current),
     publishedStop: publishedStop.current,
     setStopOnFlag,
     flaggedWindow: flaggedWindow.current,
@@ -2388,6 +2441,7 @@ export function useSurvey(
       flaggedWindow.current = null
       runMatches.current.clear()
       runScreens.current.clear()
+      runTransits.current.clear()
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
       setReturnedHosts(undefined)
@@ -4419,6 +4473,9 @@ export function Survey({
         </div>
       )}
       {!mode && <RadioResults actions={a} show={show} />}
+      {!mode && !a.auto && !a.queue.length && a.runTransits.length > 0 && (
+        <TransitResults reports={a.runTransits} choose={choose} />
+      )}
       {!mode && a.runMatches.length > 0 && (
         <div className="autoScan">
           <strong>

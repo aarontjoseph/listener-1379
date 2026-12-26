@@ -396,7 +396,9 @@ Open **Research lab → Atmosphere** to compare the known WASP-39 b feature acro
 
 ## Eclipse · Stellar dimming
 
-Choose **TESS** in the star cloud and select **Auto scan** to check all unvisited TESS targets. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.
+Choose **TESS** in the star cloud and select **Auto scan** to check systems missing TESS measurements. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.
+
+After probes finish, expand **TESS run** to see how often the reference dip was deeper than the half-orbit control across all paired visits. Select a planet to inspect its measurements. **Download TESS run** recalculates and exports only the systems measured in that run. Save the report before starting another run or reloading. The private Log keeps individual results.
 
 For a private second look, open **AI setup → Review completed scans** and choose **TESS transits**. Pick one star or set a maximum batch size. Listener replays all three sectors locally and blocks a review if the saved measurements disagree. Preview the next prompt and estimated reserve before choosing **Review TESS transits**. The prompt includes reference depths, half-orbit controls and paired visit statistics from the replay, plus public catalog context. The model is asked to assess uncertainty in a known transit. Saved summaries and raw light curves stay on your device. This uses the same daily allocation as other reviews and leaves automatic reviews off.
 
@@ -414,7 +416,7 @@ Fold all valid contrasts at the catalog period in roughly half-duration phase bi
 
 Choose a sector in the Eclipse view to compare the same phase against later observations with a common vertical scale. The opposite phase provides a control. Download the three-sector JSON for the folded bins and source digests. Listener recalculates the observations before exporting. Earlier logs retain their original results and offer an on-demand comparison.
 
-To check a shared file, open **Research lab → Eclipse → Verify three-sector JSON**. Choose a `tess-phase-2` export up to 1 MB. Listener reruns the bundled light curves and compares the complete report, including paired visits, control depths, source metadata and every phase bin. It never follows links in the file, uploads the report or saves a scan to your Log. A match reproduces the same analysis of the same data. Independent observations would be needed to corroborate a new finding.
+To check a shared file, open **Research lab → Eclipse → Verify three-sector JSON**. Choose a `tess-phase-2` comparison or a `listener-tess-run-1` report up to 1 MB. Listener reruns the bundled light curves and compares every listed system, including paired visits, control depths, source metadata and every phase bin. If any system differs or appears twice, the whole file fails. Use **Verified system** to switch between successful results. Listener never follows links in the file, uploads the report or saves a scan to your Log. A match reproduces the same analysis of the same data. It cannot establish that a participant included all their work or independently confirm a discovery.
 
 ## Radio data and method
 

@@ -59,9 +59,7 @@ function packet(report: Transit) {
   }
 }
 
-export async function verifyComparison(file: File) {
-  if (!file.size || file.size > 1024 * 1024) throw Error("Invalid file size")
-  const data = JSON.parse(await file.text())
+async function replay(data: ReturnType<typeof packet>) {
   if (
     data?.method !== "tess-phase-2" ||
     typeof data.host !== "string" ||
@@ -74,10 +72,36 @@ export async function verifyComparison(file: File) {
   return fresh
 }
 
+function runPacket(reports: Transit[]) {
+  return { method: "listener-tess-run-1", systems: reports.map(packet) }
+}
+
+export async function verifyComparison(file: File): Promise<Transit[]> {
+  if (!file.size || file.size > 1024 * 1024) throw Error("Invalid file size")
+  const data = JSON.parse(await file.text())
+  if (data?.method !== "listener-tess-run-1") return [await replay(data)]
+  if (
+    !Array.isArray(data.systems) ||
+    !data.systems.length ||
+    data.systems.length > Object.keys(photometry).length
+  )
+    throw Error("Invalid run size")
+  const reports: Transit[] = []
+  for (const item of data.systems) {
+    if (reports.some((r) => r.host === item?.host))
+      throw Error("Duplicate system")
+    reports.push(await replay(item))
+  }
+  if (!same(runPacket(reports), data)) throw Error("Unexpected run fields")
+  return reports
+}
+
+export async function verifiedRun(reports: Transit[]) {
+  return runPacket(await Promise.all(reports.map((r) => replay(packet(r)))))
+}
+
 async function saveComparison(report: Transit) {
-  if (!hasLightCurve(report.host)) throw Error("Unknown target")
-  const fresh = await analyzeLight(report.host)
-  if (!same(packet(fresh), packet(report))) throw Error("Comparison differs")
+  const fresh = await replay(packet(report))
   const a = document.createElement("a")
   a.href = URL.createObjectURL(
     new Blob([JSON.stringify(packet(fresh), null, 2)], {

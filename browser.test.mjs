@@ -5255,6 +5255,82 @@ test(
       },
     )
     await t.test(
+      "autonomous TESS run exports only its observations and replays every target locally",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("TESS")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const start = p.getByText("Auto scan", { exact: true })
+        async function scan(count) {
+          await limit.selectOption(String(count))
+          await start.click()
+          await p.getByText(new RegExp("TESS run · " + count + " system")).click()
+          const download = p.waitForEvent("download")
+          await p.getByText("Download TESS run", { exact: true }).click()
+          const file = await download
+          const run = JSON.parse(readFileSync(await file.path(), "utf8"))
+          assert.equal(run.method, "listener-tess-run-1")
+          assert.equal(run.systems.length, count)
+          assert.doesNotMatch(JSON.stringify(run), /pilot|tokens|session|review|summary/i)
+          return run
+        }
+        const first = await scan(1)
+        const second = await scan(1)
+        assert.notEqual(first.systems[0].host, second.systems[0].host)
+        await p.close()
+
+        const lab = await page(1440, 900)
+        lab.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await lab.goto(origin)
+        await lab.getByLabel("Autonomous scan targets").selectOption("TESS")
+        await lab.getByText("Auto scan", { exact: true }).click()
+        await lab.getByText("TESS run · 2 systems").click()
+        const download = lab.waitForEvent("download")
+        await lab.getByText("Download TESS run", { exact: true }).click()
+        const run = JSON.parse(readFileSync(await (await download).path(), "utf8"))
+        assert.deepEqual(new Set(run.systems), new Set([...first.systems, ...second.systems]))
+        const log = await lab.evaluate(() => localStorage.getItem("survey1"))
+        await lab.getByText(/Open research lab/).click()
+        await lab.getByText("Eclipse", { exact: true }).click()
+        const upload = (data) =>
+          lab.getByLabel("Verify three-sector JSON").setInputFiles({
+            name: "run.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(data)),
+          })
+        await upload(run)
+        await lab.getByText(/All three sectors match/).waitFor()
+        const select = lab.getByLabel("Verified system")
+        await select.selectOption("LHS 3844")
+        await lab.getByText(/LHS 3844 b · Dimming/).waitFor()
+        await select.selectOption("HD 39091")
+        await lab.getByText(/π Men c · Dimming/).waitFor()
+        for (const invalid of [
+          { ...run, systems: [...first.systems, ...first.systems] },
+          { ...run, systems: [] },
+          { ...run, notes: "private" },
+        ]) {
+          await upload(invalid)
+          await lab.getByText(/Could not verify this file/).waitFor()
+          assert.equal(await select.count(), 0)
+        }
+        run.systems[1].observations[0].depth++
+        await upload(run)
+        await lab.getByText(/Could not verify this file/).waitFor()
+        assert.equal(await lab.getByText(/· Dimming/).count(), 0)
+        assert.equal(await lab.evaluate(() => localStorage.getItem("survey1")), log)
+        assert.deepEqual(writes, [])
+        await lab.close()
+      },
+    )
+    await t.test(
       "TESS scans stay local until opt-in and replay paired controls without private log text",
       async () => {
         const p = await page(1440, 900)

@@ -690,6 +690,7 @@ function Search({ mode }: { mode: string }) {
     [values, series] = useState<number[]>([]),
     [target, setTarget] = useState(2)
   const [transit, curve] = useState<Transit | null>(null)
+  const [verified, setVerified] = useState<Transit[]>([])
   const [gpu, accelerate] = useState(false),
     [backend, report] = useState("")
   const [width, setWidth] = useState(1)
@@ -848,7 +849,10 @@ function Search({ mode }: { mode: string }) {
               <button
                 disabled={busy}
                 key={host}
-                onClick={() => run(async () => curve(await analyzeLight(host)))}
+                onClick={() => {
+                  setVerified([])
+                  void run(async () => curve(await analyzeLight(host)))
+                }}
               >
                 {host}
               </button>
@@ -865,20 +869,38 @@ function Search({ mode }: { mode: string }) {
                 e.target.value = ""
                 if (!file) return
                 curve(null)
+                setVerified([])
                 void run(async () => {
                   try {
                     const checked = await verifyComparison(file)
-                    curve(checked)
+                    setVerified(checked)
+                    curve(checked[0])
                     status(
-                      checked.host + " · All three sectors match the bundled TESS measurements. This repeats the original analysis.",
+                      checked.map((r) => r.host).join(", ") +
+                        " · All three sectors match the bundled TESS measurements for each listed system. This repeats the original analysis.",
                     )
                   } catch {
-                    status("Could not verify this file. Use an unchanged tess-phase-2 export up to 1 MB.")
+                    status("Could not verify this file. Use an unchanged TESS comparison or run up to 1 MB.")
                   }
                 })
               }}
             />
           </label>
+          {verified.length > 1 && (
+            <label>
+              Verified system
+              <select
+                value={transit?.host}
+                onChange={(e) =>
+                  curve(verified.find((r) => r.host === e.target.value) ?? null)
+                }
+              >
+                {verified.map((r) => (
+                  <option key={r.host}>{r.host}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {transit && <Eclipse report={transit} />}
         </>
       )}
