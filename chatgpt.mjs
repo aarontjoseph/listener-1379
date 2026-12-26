@@ -9,8 +9,48 @@ const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
 // Explicit connectivity check only. Use the same public endpoint and
 // transport as sign-in without starting an authorization or loading a session.
 export async function checkIssuer(source = keys) {
-  await source.reload()
-  if (!source.jwks()?.keys.length) throw Error("Missing public sign-in keys.")
+  try {
+    await source.reload()
+    if (source.jwks()?.keys.length) return { reachable: true }
+    return { reachable: false, hint: invalidKeys }
+  } catch (error) {
+    return { reachable: false, hint: issuerHint(error) }
+  }
+}
+const invalidKeys =
+  "The public key response was empty or invalid. Try again later and check whether a network filter replaced the response."
+// Only return fixed advice. Transport messages can contain private DNS,
+// proxy and certificate details, even when a request carries no credentials.
+function issuerHint(error) {
+  for (const code of [error?.code, error?.cause?.code]) {
+    switch (code) {
+      case "EAI_AGAIN":
+      case "ENOTFOUND":
+        return "DNS lookup failed. Check your internet connection and whether DNS can resolve auth.openai.com."
+      case "ERR_JWKS_TIMEOUT":
+      case "ETIMEDOUT":
+      case "UND_ERR_CONNECT_TIMEOUT":
+      case "UND_ERR_HEADERS_TIMEOUT":
+        return "The signing key request timed out. Check connectivity to auth.openai.com and try again."
+      case "CERT_HAS_EXPIRED":
+      case "CERT_NOT_YET_VALID":
+        return "The certificate date check failed. Verify your device clock and time zone before retrying."
+      case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+      case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
+      case "SELF_SIGNED_CERT_IN_CHAIN":
+      case "DEPTH_ZERO_SELF_SIGNED_CERT":
+      case "ERR_TLS_CERT_ALTNAME_INVALID":
+        return "HTTPS certificate verification failed. Check your network’s trusted certificates or contact its administrator. Keep certificate checks enabled."
+      case "ECONNREFUSED":
+      case "ECONNRESET":
+      case "ENETUNREACH":
+      case "EHOSTUNREACH":
+        return "The HTTPS connection failed. Check firewall and proxy access to auth.openai.com."
+      case "ERR_JWKS_INVALID":
+        return invalidKeys
+    }
+  }
+  return "Check your computer’s clock and HTTPS access to auth.openai.com, then retry."
 }
 // Return only fixed application codes. OAuth descriptions and provider
 // response bodies can contain account identifiers or authorization material.
@@ -377,12 +417,7 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (path === "/api/chat/check-issuer") {
       // No OAuth state, registration or model request is needed for this check.
-      try {
-        await checkIssuer(jwks)
-      } catch {
-        return send({ reachable: false })
-      }
-      return send({ reachable: true })
+      return send(await checkIssuer(jwks))
     }
     if (path === "/api/chat/start") {
       cancelAuthorization()

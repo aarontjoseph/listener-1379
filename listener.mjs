@@ -23,10 +23,15 @@ let stage = "loading the server, dependencies and radio catalog"
 if (checkAuth) {
   try {
     const { checkIssuer } = await import("./chatgpt.mjs")
-    await checkIssuer()
-    console.log(
-      "Public ChatGPT sign-in keys reached. Account and model access were not tested.",
-    )
+    const result = await checkIssuer()
+    if (result.reachable) {
+      console.log(
+        "Public ChatGPT sign-in keys reached. Account and model access were not tested.",
+      )
+    } else {
+      console.error("Could not load public ChatGPT sign-in keys.", result.hint)
+      process.exitCode = 1
+    }
   } catch {
     console.error(
       "Could not load public ChatGPT sign-in keys. Run node listener.mjs --check offline, then check this computer's clock and HTTPS connection to auth.openai.com.",

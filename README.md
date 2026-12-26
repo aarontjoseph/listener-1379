@@ -18,6 +18,8 @@ If sign-in stalls, open **AI setup → Trouble signing in? → Check this browse
 
 If Listener cannot retrieve a signing key, open **AI setup → Trouble signing in? → Check sign-in keys** in the local app. You can also run `node listener.mjs --check-auth` in the local app folder. This optional online check loads the public signing keys from auth.openai.com using the same library as sign-in. It sends no account credentials to OpenAI and spends no model tokens. Success confirms connectivity only. If the signed identity expired, check your computer’s time and start a fresh sign-in.
 
+The browser and CLI distinguish DNS failures, timeouts, blocked connections, certificate problems and invalid key responses when the underlying connection supplies a recognized error code. Diagnostics omit raw errors and private network details. Keep HTTPS certificate checks enabled.
+
 Navigating away ends automatic review permission and stops new launches. Returning to a cached page checks the local session again when AI setup is open.
 
 By default, automatic scans can continue in the background. Select **Stop auto and AI when tab is hidden** to end the run and revoke review permission when switching tabs or minimizing the browser. This also stops saved review batches and revokes idle AI approval between runs. Manual probes can finish local checks. A review already sent may still consume tokens, so its reserve stays in place. Returning to the tab does not restart the run or re-enable reviews.

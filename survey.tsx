@@ -2851,7 +2851,10 @@ function SignInCheck() {
         show(
           result.reachable
             ? "Public sign-in keys reached. This checks connectivity only. Account and model access still require sign-in."
-            : "Public sign-in keys unavailable. Check your computer’s clock and HTTPS access to auth.openai.com, then retry.",
+            : "Public sign-in keys unavailable. " +
+                (typeof result.hint === "string"
+                  ? result.hint
+                  : "Check your computer’s clock and HTTPS access to auth.openai.com, then retry."),
         )
     } catch {
       if (!controller.signal.aborted)

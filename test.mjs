@@ -3218,11 +3218,24 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
   t.after(() => db.close())
   let attempts = 0,
     requests = 0
+  const faults = [
+    ["ENOTFOUND", /DNS lookup/],
+    ["ERR_JWKS_TIMEOUT", /timed out/],
+    ["CERT_NOT_YET_VALID", /device clock/],
+    ["SELF_SIGNED_CERT_IN_CHAIN", /Keep certificate checks enabled/],
+    ["ECONNRESET", /firewall and proxy/],
+    ["ERR_JWKS_INVALID", /empty or invalid/],
+    ["PRIVATE unsupported code", /HTTPS access/],
+  ]
   const chat = connection(db, () => requests++, {
     async reload() {
-      if (++attempts === 1) throw Error("private transport details")
+      const fault = faults[attempts++]
+      if (fault) {
+        const cause = { code: fault[0], message: "PRIVATE upstream details" }
+        throw Object.assign(Error("PRIVATE transport"), attempts % 2 ? { cause } : cause)
+      }
     },
-    jwks: () => ({ keys: attempts === 2 ? [] : [{ kid: "test-only" }] }),
+    jwks: () => ({ keys: attempts === faults.length + 1 ? [] : [{ kid: "test-only" }] }),
   })
   const host = "127.0.0.1:5190"
   const local = "http://" + host
@@ -3247,8 +3260,14 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
     )
   assert.equal((await check("https://example.com")).status, 403)
   assert.equal(attempts, 0)
-  for (const reachable of [false, false, true])
-    assert.deepEqual(await check(local), { status: 200, result: { reachable } })
+  for (const [, pattern] of [...faults, ["empty", /empty or invalid/]]) {
+    const { status, result } = await check(local)
+    assert.equal(status, 200)
+    assert.equal(result.reachable, false)
+    assert.match(result.hint, pattern)
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  }
+  assert.deepEqual(await check(local), { status: 200, result: { reachable: true } })
   assert.equal(requests, 0)
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n, 0)
 })

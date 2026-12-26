@@ -606,6 +606,12 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   assert.equal(reachable.status, 0)
   assert.match(reachable.stdout, /Public ChatGPT sign-in keys reached/)
   assert.doesNotMatch(reachable.stdout + reachable.stderr, /PRIVATE/)
+  const dns = probe(
+    'throw Error("PRIVATE proxy", {cause:{code:"ENOTFOUND",hostname:"PRIVATE hostname"}})',
+  )
+  assert.equal(dns.status, 1)
+  assert.match(dns.stderr, /DNS lookup failed/)
+  assert.doesNotMatch(dns.stdout + dns.stderr, /PRIVATE/)
   for (const reply of [
     'throw Error("PRIVATE transport")',
     "return Response.json({keys:[]})",

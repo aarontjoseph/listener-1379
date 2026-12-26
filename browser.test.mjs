@@ -384,7 +384,11 @@ test(
         const checks = []
         await p.route("**/api/chat/check-issuer", (r) => {
           checks.push(r.request().postDataJSON())
-          return r.fulfill({ json: { reachable: checks.length === 2 } })
+          return r.fulfill({
+            json: checks.length === 1
+              ? { reachable: false, hint: "DNS lookup failed. Check connectivity." }
+              : { reachable: true },
+          })
         })
         await p.route("**/api/chat/status", (r) =>
           r.fulfill({ json: { connected: false } }),
@@ -421,7 +425,7 @@ test(
             assert.deepEqual(checks, [])
             const check = p.getByText("Check sign-in keys", { exact: true })
             await check.click()
-            await p.getByText(/Public sign-in keys unavailable/).waitFor()
+            await p.getByText(/Public sign-in keys unavailable.*DNS lookup failed/).waitFor()
             await check.click()
             await p.getByText(/Public sign-in keys reached/).waitFor()
             assert.deepEqual(checks, [{}, {}])
