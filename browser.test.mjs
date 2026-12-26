@@ -5400,6 +5400,13 @@ test(
           await p.getByText("Stop reviews", { exact: true }).count(),
           0,
         )
+        const downloads = []
+        p.on("download", (file) => downloads.push(file.suggestedFilename()))
+        await p.getByText("Log", { exact: true }).click()
+        await p.locator("button.target").filter({ hasText: /Mensae|HD 39091/ }).click()
+        await p.getByText("Download three sectors · JSON").click()
+        await p.getByText(/Could not reproduce these measurements/).waitFor()
+        assert.deepEqual(downloads, [])
         await p.close()
       },
     )
@@ -5690,6 +5697,32 @@ test(
           JSON.stringify(data),
           /pilot|tokens|session|password|review/i,
         )
+        const verify = p.getByLabel("Verify three-sector JSON")
+        const upload = (value) =>
+          verify.setInputFiles({
+            name: "comparison.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(value)),
+          })
+        await upload(data)
+        await p.getByText(/All three sectors match/).waitFor()
+        await p.getByText(/Reference phase/).first().waitFor()
+        for (const alter of [
+          (d) => d.observations[2].visits.pairs.pop(),
+          (d) => d.observations[0].bins.reverse(),
+          (d) => (d.observations[1].url = "https://example.invalid/"),
+          (d) => (d.observations[1].private = "PRIVATE"),
+          (d) => (d.host = "constructor"),
+        ]) {
+          const changed = structuredClone(data)
+          alter(changed)
+          await upload(changed)
+          await p.getByText(/Could not verify this file/).waitFor()
+          assert.equal(await p.getByText("Download three sectors · JSON").count(), 0)
+        }
+        await upload(data)
+        await p.getByText(/All three sectors match/).waitFor()
+        assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), null)
         await p
           .locator(".tabs button")
           .getByText("HD 39091", { exact: true })

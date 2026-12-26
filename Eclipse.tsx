@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { compareSectors, photometry, hasLightCurve } from "./dimming"
+import { same } from "./replay.mjs"
 
 export type Transit = {
   summary: string
@@ -46,32 +47,44 @@ export async function analyzeLight(
   }
 }
 
-function saveComparison(report: Transit) {
-  const { tic, host, period, minutes, observations } = report
+function packet(report: Transit) {
+  return {
+    method: "tess-phase-2",
+    tic: report.tic,
+    host: report.host,
+    periodDays: report.period,
+    durationMinutes: report.minutes,
+    unit: "ppm",
+    observations: report.observations,
+  }
+}
+
+export async function verifyComparison(file: File) {
+  if (!file.size || file.size > 1024 * 1024) throw Error("Invalid file size")
+  const data = JSON.parse(await file.text())
+  if (
+    data?.method !== "tess-phase-2" ||
+    typeof data.host !== "string" ||
+    !hasLightCurve(data.host)
+  )
+    throw Error("Unknown TESS comparison")
+  // Only the bundled catalog can select observations. Never use file URLs.
+  const fresh = await analyzeLight(data.host)
+  if (!same(packet(fresh), data)) throw Error("Comparison differs")
+  return fresh
+}
+
+async function saveComparison(report: Transit) {
+  if (!hasLightCurve(report.host)) throw Error("Unknown target")
+  const fresh = await analyzeLight(report.host)
+  if (!same(packet(fresh), packet(report))) throw Error("Comparison differs")
   const a = document.createElement("a")
   a.href = URL.createObjectURL(
-    new Blob(
-      [
-        JSON.stringify(
-          {
-            method: report.observations?.every((o) => o.visits)
-              ? "tess-phase-2"
-              : "tess-phase-1",
-            tic,
-            host,
-            periodDays: period,
-            durationMinutes: minutes,
-            unit: "ppm",
-            observations,
-          },
-          null,
-          2,
-        ),
-      ],
-      { type: "application/json" },
-    ),
+    new Blob([JSON.stringify(packet(fresh), null, 2)], {
+      type: "application/json",
+    }),
   )
-  a.download = "tess-phase-" + tic + ".json"
+  a.download = "tess-phase-" + fresh.tic + ".json"
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
@@ -179,8 +192,19 @@ function Comparison({ report }: { report: Transit }) {
         </>
       )}
       <p>{r.summary}</p>
-      {active ? (
-        <button onClick={() => saveComparison(r)}>
+      {active && r.observations?.every((o) => o.visits) ? (
+        <button
+          disabled={message === "Checking…"}
+          onClick={async () => {
+            status("Checking…")
+            try {
+              await saveComparison(r)
+              status("")
+            } catch {
+              status("Could not reproduce these measurements. Run Eclipse again in Research lab before sharing.")
+            }
+          }}
+        >
           Download three sectors · JSON
         </button>
       ) : (
@@ -197,7 +221,7 @@ function Comparison({ report }: { report: Transit }) {
             }
           }}
         >
-          Compare later sectors
+          {active ? "Recalculate paired visits" : "Compare later sectors"}
         </button>
       )}
       {message && <p>{message}</p>}

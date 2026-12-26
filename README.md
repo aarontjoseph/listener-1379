@@ -412,7 +412,9 @@ The local contrast compares a centered box of duration D with equally weighted m
 
 Fold all valid contrasts at the catalog period in roughly half-duration phase bins. Show median contrast in bins with at least three measurements. In sector 1 the largest median contrast is 273 ppm over five sampled cycles and 3,188 ppm over 53 respectively. These counts describe sampled cycles in the peak bin. Some cycles may lack detectable transits. Window selection and phase maximization bias these estimates. No planet radius or life likelihood is inferred.
 
-Choose a sector in the Eclipse view to compare the same phase against later observations with a common vertical scale. The opposite phase provides a control. Download the three-sector JSON for the folded bins and source digests. Earlier single-sector logs retain their original results and offer an on-demand comparison.
+Choose a sector in the Eclipse view to compare the same phase against later observations with a common vertical scale. The opposite phase provides a control. Download the three-sector JSON for the folded bins and source digests. Listener recalculates the observations before exporting. Earlier logs retain their original results and offer an on-demand comparison.
+
+To check a shared file, open **Research lab → Eclipse → Verify three-sector JSON**. Choose a `tess-phase-2` export up to 1 MB. Listener reruns the bundled light curves and compares the complete report, including paired visits, control depths, source metadata and every phase bin. It never follows links in the file, uploads the report or saves a scan to your Log. A match reproduces the same analysis of the same data. Independent observations would be needed to corroborate a new finding.
 
 ## Radio data and method
 

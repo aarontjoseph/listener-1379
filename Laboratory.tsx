@@ -40,7 +40,7 @@ import {
 import spectrumData from "./wasp39.json"
 import { gpuSeries } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
-import { analyzeLight, Eclipse, type Transit } from "./Eclipse"
+import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
 import { source, band, sha } from "./science.mjs"
 import { identity } from "./campaigns.mjs"
 import { score, maxBytes } from "./channel-check.mjs"
@@ -854,6 +854,31 @@ function Search({ mode }: { mode: string }) {
               </button>
             ))}
           </div>
+          <label>
+            Verify three-sector JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              disabled={busy}
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ""
+                if (!file) return
+                curve(null)
+                void run(async () => {
+                  try {
+                    const checked = await verifyComparison(file)
+                    curve(checked)
+                    status(
+                      checked.host + " · All three sectors match the bundled TESS measurements. This repeats the original analysis.",
+                    )
+                  } catch {
+                    status("Could not verify this file. Use an unchanged tess-phase-2 export up to 1 MB.")
+                  }
+                })
+              }}
+            />
+          </label>
           {transit && <Eclipse report={transit} />}
         </>
       )}
