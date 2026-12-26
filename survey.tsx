@@ -583,6 +583,10 @@ type LogUpdate = { host: string; report: Report; supplement: boolean }
 function mergeReport(log: Records, { host, report, supplement }: LogUpdate) {
   const last = log[host]
   if (!last) return report
+  // Catalog screens and TESS measurements both lack a radio window ID.
+  // Keep their evidence and any model reviews attached to the right method.
+  const sameObservation = (item: Report) =>
+    item.windowId === report.windowId && !!item.transit === !!report.transit
   // A late review belongs to its original window. Keep both the measured
   // summary and the position of that window in the pilot's history.
   function update(item: Report) {
@@ -596,13 +600,13 @@ function mergeReport(log: Records, { host, report, supplement }: LogUpdate) {
       review: report.review,
     }
   }
-  if (last.windowId === report.windowId) return update(last)
+  if (sameObservation(last)) return update(last)
   const { previous = [], ...latest } = last
-  if (previous.some((item) => item.windowId === report.windowId))
+  if (previous.some(sameObservation))
     return {
       ...latest,
       previous: previous.map((item) =>
-        item.windowId === report.windowId ? update(item) : item,
+        sameObservation(item) ? update(item) : item,
       ),
     }
   if (supplement) return { ...latest, previous: [...previous, report] }
@@ -1085,7 +1089,8 @@ export function useSurvey(
   const widerRadius =
     nextOutside && radii.find((r) => r >= nextOutside.distance)
   const tessTargets = ranked.filter(
-    (s) => hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname],
+    (s) =>
+      hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname]?.transit,
   )
   const matchTargets = matchingSystems.filter(
     (t) =>
@@ -1503,7 +1508,8 @@ export function useSurvey(
         async (lock) => {
           if (automatic) {
             if (!activeAuto.current || checkTime()) return
-            if (!lock || readLog()[target.hostname]) {
+            const saved = readLog()[target.hostname]
+            if (!lock || (automatic === "TESS" ? saved?.transit : saved)) {
               claimedElsewhere.current.add(target)
               remainingScans.current++
               return
@@ -4312,7 +4318,7 @@ export function Survey({
                     : scanMode === "Matches"
                       ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
                       : scanMode === "TESS"
-                        ? "Checks known transits across three TESS sectors per unvisited star. Results stay in Log."
+                        ? "Checks three TESS sectors for each system missing a transit measurement. Earlier catalog reports stay in Log."
                         : scanMode === "Planets"
                           ? "Screens unvisited catalog targets in priority order."
                           : scanMode === "Registry"
@@ -5229,9 +5235,12 @@ export function Survey({
               )}
               {!!report?.previous?.length && (
                 <details>
-                  <summary>Previous windows · {report.previous.length}</summary>
+                  <summary>
+                    {radio(s) ? "Previous windows" : "Previous observations"} ·{" "}
+                    {report.previous.length}
+                  </summary>
                   {report.previous.map((entry) => (
-                    <div key={entry.windowId}>
+                    <div key={entry.windowId ?? "catalog"}>
                       <p>{entry.summary}</p>
                       <RadioChecks id={entry.windowId} />
                       {entry.ai && (
@@ -5241,9 +5250,11 @@ export function Survey({
                         </p>
                       )}
                       <ReviewInput review={entry.review} />
-                      <button onClick={() => show("Inspect/" + entry.windowId)}>
-                        Evidence · #{entry.windowId! + 1}
-                      </button>
+                      {entry.windowId !== undefined && (
+                        <button onClick={() => show("Inspect/" + entry.windowId)}>
+                          Evidence · #{entry.windowId + 1}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </details>

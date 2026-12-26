@@ -5258,6 +5258,16 @@ test(
       "TESS scans stay local until opt-in and replay paired controls without private log text",
       async () => {
         const p = await page(1440, 900)
+        const catalog = {
+          summary: "PRIVATE catalog screen",
+          ai: "PRIVATE catalog review",
+          model: "Earlier model",
+          tokens: 123,
+        }
+        await p.addInitScript((catalog) => {
+          if (!localStorage.getItem("survey1"))
+            localStorage.setItem("survey1", JSON.stringify({ "HD 39091": catalog }))
+        }, catalog)
         const writes = []
         p.on("request", (r) => {
           if (r.method() !== "GET") writes.push(r.url())
@@ -5280,6 +5290,8 @@ test(
             ),
           )
         }
+        assert.deepEqual(records["HD 39091"].previous, [catalog])
+        assert.equal(records["HD 39091"].ai, undefined)
         await p.reload()
         await mode.selectOption("TESS")
         assert.ok(await start.isDisabled())
@@ -5382,6 +5394,7 @@ test(
         )
         assert.equal(saved["HD 39091"].summary, "PRIVATE note")
         assert.equal(saved["HD 39091"].ai, "Simulated review")
+        assert.deepEqual(saved["HD 39091"].previous, [catalog])
         assert.equal(saved["LHS 3844"].ai, undefined)
         assert.equal(
           await p.getByText("Stop reviews", { exact: true }).count(),

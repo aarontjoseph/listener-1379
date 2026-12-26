@@ -74,6 +74,8 @@ Choose **Matches** in the star cloud to highlight and automatically screen only 
 
 Open **Scan preset** to save one autonomous setup per network in this browser. You can reuse a search center and radius, a radio campaign and system, filters, speed, stop conditions and scan and time limits. **Load scan settings** turns off automatic AI reviews in this tab. Check the settings and select **Auto scan** to launch. The preset excludes AI settings, credentials and observations. Saved planets uses your current bookmarks. For Team survey, reopen the plan file. **Forget scan settings** removes the preset and leaves the Log intact.
 
+Choose **TESS** under **Autonomous scan targets** to measure known transits in three sectors per system. A previous catalog screen does not count as a transit measurement. Listener keeps that report and its private AI review under **Previous observations**. Once a system has a transit measurement, later TESS runs skip it.
+
 Enable **Rapid catalog scans** before **Auto scan** to shorten the minimum flight time from 1.15 seconds to 0.28 seconds. Probes still arc from Sol and complete the same catalog checks. Manual launches, radio work and TESS measurements keep their usual timing. Changing speed clears the automatic AI checkbox. Opting in again can use your token allocation sooner.
 
 Choose **Pause auto** to hold new automatic launches while assigned probes finish. **Resume auto** keeps the same targets, progress and remaining scan count. The original time limit still applies while paused. If reviews are enabled, **Pause auto + stop AI** also cancels pending reviews in this tab. Sent requests may still use tokens. Resuming runs numerical checks only. Stop the run and opt in again to use AI.
