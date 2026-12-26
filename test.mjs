@@ -1640,6 +1640,43 @@ test("leased window, validation, verification, session recovery and concurrency"
         r.host === "HIP 35136" && r.key.startsWith("hip35136-v1/persistent-1/"),
     ),
   )
+  // Simulate restarting the CLI while a previous process still owns leases.
+  const saved = readFileSync(exact.sessionFile, "utf8")
+  const { cookie, player } = JSON.parse(saved)
+  const sibling = client()
+  const leases = []
+  for (let i = 0; i < 3; i++) {
+    const lease = await sibling(
+      "claim",
+      { next: true, expectedPlayer: player, probe: "Existing " + i },
+      () => cookie,
+    )
+    assert.equal(lease.player, player)
+    leases.push(lease)
+  }
+  const resumed = {
+    ...recorder,
+    sessionFile: exact.sessionFile,
+    slots: 3,
+    limit: 2,
+  }
+  assert.equal((await work({ ...resumed, plan: true })).launchableNow, 0)
+  assert.equal(await work(resumed), 0)
+  assert.equal(logs.at(-1).availableProbes, 0)
+  const released = leases.pop()
+  await sibling("stop", { id: released.id }, () => cookie)
+  assert.equal((await work({ ...resumed, plan: true })).launchableNow, 1)
+  assert.equal(await work(resumed), 2)
+  const remaining = (await a("state")).active
+  assert.equal(remaining.length, 2)
+  for (const lease of leases) {
+    assert.ok(remaining.some((r) =>
+      r.id === lease.id && r.player === player && r.expires === lease.expires,
+    ))
+    await sibling("stop", { id: lease.id }, () => cookie)
+  }
+  assert.equal(readFileSync(exact.sessionFile, "utf8"), saved)
+  assert.equal((await a("state")).active.length, 0)
 })
 import {
   claimWindow,
@@ -1861,7 +1898,7 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
   t.after(() => clearTimeout(timer))
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const [, , action, index] = new URL(url).pathname.split("/")
-    if (action === "state") return Response.json({ player })
+    if (action === "state") return Response.json({ player, active: [] })
     if (action === "pilot")
       return Response.json(
         { player },
@@ -2763,7 +2800,7 @@ test("expired or reassigned CPU sessions cannot register a replacement or verify
     const action = new URL(url).pathname.split("/")[2]
     actions.push(action)
     assert.equal(options.headers.cookie, cookie)
-    if (action === "state") return Response.json({ player })
+    if (action === "state") return Response.json({ player, active: [] })
     if (action === "claim") {
       assert.equal(JSON.parse(options.body).expectedPlayer, player)
       return Response.json({ id: null })

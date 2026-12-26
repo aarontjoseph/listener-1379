@@ -288,6 +288,12 @@ export async function work({
     throw Error(
       "Worker session expired or pilot changed. Check WORKER_SESSION. No replacement pilot was created.",
     )
+  function freeProbes(state) {
+    if (!Array.isArray(state.active))
+      throw Error("Cannot confirm active probes. Check the network snapshot.")
+    const busy = state.active.filter((r) => r.player === state.player).length
+    return Math.max(0, Math.min(slots, 3 - busy))
+  }
   if (plan) {
     // Read once without joining as a guest or changing the saved session.
     const state = resumed ?? (await request("state"))
@@ -298,8 +304,7 @@ export async function work({
       for (let id = range.start; id < range.end; id++)
         if (!occupied.has(id) && (!host || hostFor(id) === host)) firstPasses++
     const available = firstPasses + repeats.length
-    const busy = state.active.filter((r) => r.player === state.player).length
-    const freeSlots = Math.max(0, Math.min(slots, 3 - busy))
+    const freeSlots = freeProbes(state)
     const next = repeats[0] ??
       (firstPasses ? nextPrimary(occupied, host || undefined, range) : undefined)
     return {
@@ -315,6 +320,13 @@ export async function work({
         task: repeats.length ? "repeat" : "first pass",
       },
     }
+  }
+  // Earlier processes can still hold leases for this pilot. Never take over
+  // or release those probes, even when this process uses the same session.
+  let capacity = resumed ? freeProbes(resumed) : slots
+  if (!capacity && !continuous) {
+    log({ availableProbes: 0, reason: "All three pilot probes are busy." })
+    return 0
   }
   const pilot = resumed
     ? { player: resumed.player }
@@ -615,7 +627,7 @@ export async function work({
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
-      Array.from({ length: Math.min(slots, limit - completed) }, probeLoop),
+      Array.from({ length: Math.min(capacity, limit - completed) }, probeLoop),
     )
     failedProbe = outcomes.find((item) => item.status === "rejected")
     // All sibling probes have settled. Preserve their confirmed results
@@ -624,6 +636,18 @@ export async function work({
     if (halted || !continuous || completed >= limit || !remainingMs()) break
     // All slots are now idle. Share one wake-up across the fleet.
     await waitForLaunch(60000)
+    if (capacity < slots && remainingMs()) {
+      try {
+        const state = await request("state")
+        if (state.player !== pilot.player)
+          throw Error("Pilot changed while waiting for a free probe.")
+        capacity = freeProbes(state)
+      } catch (reason) {
+        // Preserve the evidence export path for earlier completed probes.
+        failedProbe = { reason }
+        break
+      }
+    }
     // A competing lease can expire. Keep our own completed IDs excluded.
     for (const id of contested) picked.delete(id)
     contested.clear()
