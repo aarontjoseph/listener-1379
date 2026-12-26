@@ -1660,7 +1660,10 @@ test("leased window, validation, verification, session recovery and concurrency"
     slots: 3,
     limit: 2,
   }
-  assert.equal((await work({ ...resumed, plan: true })).launchableNow, 0)
+  const busyPlan = await work({ ...resumed, plan: true })
+  assert.equal(busyPlan.launchableNow, 0)
+  assert.deepEqual(busyPlan.firstWave, [])
+  assert.ok(busyPlan.next)
   assert.equal(await work(resumed), 0)
   assert.equal(logs.at(-1).availableProbes, 0)
   const released = leases.pop()
@@ -2241,6 +2244,11 @@ test("worker plans predict scoped work without creating pilots, taking leases or
       firstPasses: 4,
       repeatChecks: 2,
       launchableNow: 3,
+      firstWave: [
+        { window: 263, host: "51 Peg", task: "repeat" },
+        { window: 264, host: "51 Peg", task: "repeat" },
+        { window: 259, host: "51 Peg", task: "first pass" },
+      ],
       eligibleWithinLimit: 4,
       next: { window: 263, host: "51 Peg", task: "repeat" },
     })
@@ -2251,9 +2259,11 @@ test("worker plans predict scoped work without creating pilots, taking leases or
     assert.equal(returning.repeatChecks, 1)
     assert.equal(returning.launchableNow, 1)
     assert.equal(returning.next.window, 264)
+    assert.deepEqual(returning.firstWave, [returning.next])
     assert.doesNotMatch(JSON.stringify(returning), /PrivatePilot|listener=|Another/)
     const exact = await work({ ...config, verify: true, verifyWindow: 263, limit: 1 })
     assert.equal(exact.next, null)
+    assert.deepEqual(exact.firstWave, [])
     assert.equal(exact.eligibleWithinLimit, 0)
     const first = await work({ ...config, verify: false })
     assert.deepEqual(first.next, { window: 259, host: "51 Peg", task: "first pass" })

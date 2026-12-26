@@ -44,6 +44,9 @@ try {
   const initial = await preview()
   assert.equal(initial.firstPasses, windows)
   assert.equal(initial.launchableNow, 3)
+  assert.deepEqual(initial.firstWave.map((r) => r.window), [257, 266, 275])
+  assert.equal(new Set(initial.firstWave.map((r) => r.host)).size, 3)
+  assert.ok(initial.firstWave.every((r) => r.task === "first pass"))
   assert.deepEqual(readdirSync(directory), [])
   async function phase(verify, filter = "all", selection) {
     const outcomes = await Promise.allSettled(
@@ -93,6 +96,18 @@ try {
     )
   const flags = first.filter((r) => r.result.hits).length
   assert.ok(flags > 0)
+  const repeats = await preview()
+  const eligible = first.filter((r) => r.result.hits && r.team !== "FLEET-0")
+  const waveSize = Math.min(3, eligible.length)
+  assert.equal(repeats.repeatChecks, eligible.length)
+  assert.equal(repeats.firstWave.length, waveSize)
+  assert.equal(new Set(repeats.firstWave.map((r) => r.window)).size, waveSize)
+  for (const { window, task } of repeats.firstWave) {
+    assert.equal(task, "repeat")
+    const row = first.find((r) => r.id === window - 1)
+    assert.ok(row.result.hits)
+    assert.notEqual(row.team, "FLEET-0")
+  }
   const unmatched = first.filter(
     (r) => archiveMatch(r.id, r.result) === "unmatched",
   )
@@ -130,6 +145,7 @@ try {
   assert.equal(finished.session, "resumed")
   assert.equal(finished.eligibleWithinLimit, 0)
   assert.equal(finished.next, null)
+  assert.deepEqual(finished.firstWave, [])
   console.log(
     JSON.stringify({
       processes,

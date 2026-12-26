@@ -305,20 +305,30 @@ export async function work({
         if (!occupied.has(id) && (!host || hostFor(id) === host)) firstPasses++
     const available = firstPasses + repeats.length
     const freeSlots = freeProbes(state)
-    const next = repeats[0] ??
-      (firstPasses ? nextPrimary(occupied, host || undefined, range) : undefined)
+    const launchableNow = Math.min(freeSlots, limit, available)
+    // Simulate the first wave against this snapshot only. Each predicted
+    // first pass counts toward host coverage before selecting the next one.
+    // Keep the legacy next suggestion even when all pilot slots are busy.
+    const forecast = []
+    for (let i = 0; i < Math.min(available, Math.max(1, launchableNow)); i++) {
+      const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range)
+      if (id === undefined) throw Error("Inconsistent campaign coverage.")
+      occupied.add(id)
+      forecast.push({
+        window: id + 1,
+        host: hostFor(id),
+        task: i < repeats.length ? "repeat" : "first pass",
+      })
+    }
     return {
       mode: "read-only",
       session: cookie ? "resumed" : "new guest",
       firstPasses,
       repeatChecks: repeats.length,
-      launchableNow: Math.min(freeSlots, limit, available),
+      launchableNow,
+      firstWave: forecast.slice(0, launchableNow),
       eligibleWithinLimit: Math.min(limit, available),
-      next: next === undefined ? null : {
-        window: next + 1,
-        host: hostFor(next),
-        task: repeats.length ? "repeat" : "first pass",
-      },
+      next: forecast[0] ?? null,
     }
   }
   // Earlier processes can still hold leases for this pilot. Never take over
