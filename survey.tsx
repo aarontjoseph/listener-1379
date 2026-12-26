@@ -62,6 +62,7 @@ function separation(target: Star, center: Star | null) {
   return Math.hypot(x - cx, y - cy, z - cz)
 }
 type SavedMode = "radio" | "published" | "estimated" | "tess"
+type SavedTarget = { kind: Exclude<SavedMode, "radio">; host: string }
 const radioScopes = {
   all: "All windows",
   flags: "Flags only",
@@ -600,13 +601,22 @@ function takeSignInReturn() {
     sessionStorage.removeItem(returnKey)
     const outcome = new URLSearchParams(location.search).get("discovery")
     if (!raw || !outcome) return
-    const { at, plan, windows, preset } = JSON.parse(raw)
+    const { at, plan, windows, preset, target } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
     // Only a successful return may restore a selection for saved AI reviews.
     if (preset && typeof preset === "object") return { preset }
     if (outcome !== "connected") return
+    if (target !== undefined) {
+      const { kind, host } = target
+      if (
+        !["published", "estimated", "tess"].includes(kind) ||
+        !planetCatalog.includes(host)
+      )
+        return
+      return { target: { kind, host } as SavedTarget }
+    }
     if (windows !== undefined) {
       const range = scope(undefined)!
       if (
@@ -1322,6 +1332,7 @@ export function useSurvey(
   const [returnedWindows, setReturnedWindows] = useState<Set<number>>()
   const [runReview, setRunReview] = useState(false)
   const [returnedHosts, setReturnedHosts] = useState<Set<string>>()
+  const [returnedTarget, setReturnedTarget] = useState<SavedTarget>()
   const pendingRadio = useMemo(() => {
     const { player, runs } = network.network
     if (!player || network.offline) return []
@@ -1358,8 +1369,11 @@ export function useSurvey(
           : runMatches.current.has(s))),
   )
   const catalogOnly = teamReview || runReview
+  const inSelection = (s: Star, kind: SavedTarget["kind"]) =>
+    !returnedTarget ||
+    (returnedTarget.kind === kind && returnedTarget.host === s.hostname)
   const savedQueues = {
-    radio: catalogOnly ? [] : scopedRadio,
+    radio: catalogOnly || returnedTarget ? [] : scopedRadio,
     tess: useMemo(
       () =>
         catalogOnly
@@ -1367,16 +1381,21 @@ export function useSurvey(
           : ranked.filter((s) => {
               const saved = records[s.hostname]
               return (
+                inSelection(s, "tess") &&
                 hasLightCurve(s.hostname) &&
                 saved?.transit &&
                 !saved.ai &&
                 saved.windowId === undefined
               )
             }),
-      [records, catalogOnly],
+      [records, catalogOnly, returnedTarget],
     ),
-    published: reviewMatches.filter((s) => published.has(s)),
-    estimated: reviewMatches.filter((s) => !published.has(s)),
+    published: reviewMatches.filter(
+      (s) => published.has(s) && inSelection(s, "published"),
+    ),
+    estimated: reviewMatches.filter(
+      (s) => !published.has(s) && inSelection(s, "estimated"),
+    ),
   }
   const stopSaved = () => savedBatch.current?.abort()
   useEffect(() => stopSaved, [network.network.player])
@@ -2508,6 +2527,7 @@ export function useSurvey(
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
       setReturnedHosts(undefined)
+      setReturnedTarget(undefined)
       setRunReview(false)
       radioReceipts.current.clear()
       publishedStop.current = false
@@ -2569,6 +2589,8 @@ export function useSurvey(
     runReview,
     returnedHosts,
     setReturnedHosts,
+    returnedTarget,
+    setReturnedTarget,
     setRunReview,
     reviewMatches,
     teamReview,
@@ -3239,7 +3261,7 @@ export function Survey({
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
       try {
         sessionStorage.removeItem(returnKey)
-        if (a.runReview || a.teamReview) {
+        if (!a.returnedTarget && (a.runReview || a.teamReview)) {
           const names = selectedHost
             ? [selectedHost]
             : a.reviewMatches.map((t) => t.hostname)
@@ -3247,6 +3269,12 @@ export function Survey({
           sessionStorage.setItem(
             returnKey,
             JSON.stringify({ at: Date.now(), plan }),
+          )
+        } else if (a.returnedTarget || (selectedHost && savedMode !== "radio")) {
+          const target = a.returnedTarget ?? { kind: savedMode, host: selectedHost }
+          sessionStorage.setItem(
+            returnKey,
+            JSON.stringify({ at: Date.now(), target }),
           )
         } else if (selectedRun || a.radioScope !== "all") {
           const windows = selectedRun
@@ -3336,6 +3364,9 @@ export function Survey({
       } catch {
         // Ignore expired or incompatible controls without blocking sign-in.
       }
+    } else if (restored?.target) {
+      a.setReturnedTarget(restored.target)
+      chooseSaved(restored.target.kind)
     } else if (restored?.hosts) {
       a.setReturnedHosts(restored.hosts)
       a.setRunReview(true)
@@ -4645,6 +4676,24 @@ export function Survey({
       {mode === "AI" ? (
         <>
           <h2>AI discovery</h2>
+          {a.returnedTarget && !a.auto && (
+            <>
+              <p role="status">
+                Selected before sign-in · {a.returnedTarget.host} ·{" "}
+                {savedTitles[a.returnedTarget.kind]}.{" "}
+                {!nextSaved && "No pending review for this target."}
+              </p>
+              <button
+                disabled={a.reviewing}
+                onClick={() => {
+                  a.setReturnedTarget(undefined)
+                  changeBatch(1)
+                }}
+              >
+                Show all review targets
+              </button>
+            </>
+          )}
           {!a.auto &&
             !a.credits &&
             !a.reviewing &&
@@ -4965,10 +5014,18 @@ export function Survey({
                     c.provider === "ChatGPT" &&
                     !a.runReview &&
                     !a.auto &&
-                    (a.teamReview || selectedRun || a.radioScope !== "all") && (
+                    (a.teamReview ||
+                      selectedHost ||
+                      a.returnedTarget ||
+                      selectedRun ||
+                      a.radioScope !== "all") && (
                       <p>
                         This tab keeps the selected{" "}
-                        {a.teamReview ? "planet names" : "radio window numbers"}{" "}
+                        {a.teamReview && !a.returnedTarget
+                          ? "planet names"
+                          : selectedHost || a.returnedTarget
+                            ? "system name and review type"
+                            : "radio window numbers"}{" "}
                         for up to 10 minutes during sign-in. Reviews stay off.
                       </p>
                     )}
@@ -4984,6 +5041,7 @@ export function Survey({
                   {!a.auto &&
                     !a.teamReview &&
                     !a.runReview &&
+                    !a.returnedTarget &&
                     (a.hasPendingRadio || a.radioScope !== "all") && (
                       <>
                         <label>
@@ -5311,6 +5369,7 @@ export function Survey({
                     className="primary"
                     disabled={
                       a.runReview ||
+                      !!a.returnedTarget ||
                       a.radioScope === "returned" ||
                       unavailable ||
                       remaining < minimum

@@ -5760,6 +5760,19 @@ test(
         assert.ok(await submit.isDisabled())
         assert.equal(reviews.length, before)
         await choice.selectOption("HD 39091")
+        await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
+        await p.route("**/api/chat/start", (r) => r.fulfill({
+          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+        }))
+        await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/Selected before sign-in · HD 39091 · TESS transits/).waitFor()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(await choice.count(), 0)
+        assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+        assert.ok(await p.getByText("Enable automatic reviews", { exact: true }).isDisabled())
+        assert.equal(reviews.length, before)
         await p.getByText(/Preview next prompt/).click()
         await p.getByPlaceholder("Enter your total").fill("100")
         await p.getByText(/The next review needs/).waitFor()
@@ -5792,6 +5805,10 @@ test(
         assert.equal(saved["HD 39091"].ai, "Simulated review")
         assert.deepEqual(saved["HD 39091"].previous, [catalog])
         assert.equal(saved["LHS 3844"].ai, undefined)
+        await p.getByText(/No pending review for this target/).waitFor()
+        assert.equal(await submit.count(), 0)
+        await p.getByText("Show all review targets").click()
+        await p.getByText(/Saved TESS measurements differ/).waitFor()
         assert.equal(
           await p.getByText("Stop reviews", { exact: true }).count(),
           0,
@@ -6223,6 +6240,42 @@ test(
             (path) => path.startsWith("/api/chat/") || path.endsWith(".zip"),
           ),
         )
+        await p.close()
+      },
+    )
+    await t.test(
+      "individual catalog sign-in returns keep an unavailable selection empty until released",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.evaluate(() => {
+          localStorage.setItem("survey1", JSON.stringify({
+            "TRAPPIST-1": { summary: "PRIVATE" },
+            "Gliese 12": { summary: "PRIVATE" },
+            "Proxima Cen": { summary: "PRIVATE" },
+          }))
+          sessionStorage.setItem("review-return", JSON.stringify({
+            at: Date.now(), target: { kind: "estimated", host: "Gliese 12" },
+          }))
+        })
+        await p.goto(origin + "/?discovery=connected")
+        await p.getByText(/No pending review for this target/).waitFor()
+        assert.equal(await p.getByText("Review planet matches", { exact: true }).count(), 0)
+        await p.getByText("Show all review targets").click()
+        await p.getByLabel("Review targets").selectOption("published")
+        await p.getByLabel("Saved planet system").selectOption("Gliese 12")
+        await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
+        await p.route("**/api/chat/start", (r) => r.fulfill({
+          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+        }))
+        await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/Selected before sign-in · Gliese 12 · Published radii/).waitFor()
+        await p.getByText(/1 unreviewed system .*Next is Gliese 12/).waitFor()
+        assert.equal(await p.getByLabel("Review targets").count(), 0)
+        assert.equal(reviews.length, before)
         await p.close()
       },
     )
