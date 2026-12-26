@@ -133,6 +133,8 @@ export function AllocationPanel({
         {used.toLocaleString()} reported · {held.toLocaleString()} reserved
         <br />
         This browser only · resets at local midnight
+        <br />
+        Your share stays saved. Automatic reviews need fresh approval each day.
       </p>
       {provider === "ChatGPT" && (
         <p>

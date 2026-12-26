@@ -2556,6 +2556,54 @@ test(
         },
       )
     await t.test(
+      "local midnight ends AI consent, preserves the last receipt and lets numerical scans finish",
+      async () => {
+        const p = await page(1440, 900)
+        const now = new Date(2026, 11, 15, 12).getTime()
+        const tomorrow = now + 86400000
+        await p.clock.setFixedTime(new Date(now))
+        const pending = Promise.withResolvers()
+        let calls = 0
+        await p.route("**/api/chat/review", (route) => {
+          calls++
+          pending.resolve(route)
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await enable.click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByText("Auto scan", { exact: true }).click()
+        const route = await pending.promise
+        const ledger = () => p.evaluate(() =>
+          JSON.parse(localStorage.getItem("ledger:ChatGPT")),
+        )
+        const previous = await ledger()
+        assert.ok(previous.held > 0)
+        await p.clock.setFixedTime(new Date(tomorrow))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await route.fulfill({ json: { ai: "Simulated review", tokens: 123 } })
+        const notice = p.getByText(/The local date changed/)
+        await notice.waitFor()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.deepEqual(await ledger(), { ...previous, held: 0, used: 123 })
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/10,000 of 10,000 tokens left/).waitFor()
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await enable.click()
+        await p.getByText(/AI · 10,000 tokens/).waitFor()
+        await p.clock.setFixedTime(new Date(tomorrow + 86400000))
+        await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+        await notice.waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").count(), 0)
+        assert.equal(calls, 1)
+        await p.close()
+      },
+    )
+    await t.test(
       "timed scans finish assigned work and skip AI even when a budget lock delays dispatch",
       async () => {
         const p = await page(1440, 900)

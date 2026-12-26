@@ -545,6 +545,7 @@ function LifeSearch({ target }: { target: Star }) {
 import { AllocationPanel } from "./AllocationPanel"
 import {
   approve,
+  dayKey,
   stopProviderReviews,
   budgetUnsaved,
   available,
@@ -1518,19 +1519,36 @@ export function useSurvey(
     warn("")
     return true
   }
+  function endPreviousDay() {
+    if (!budget.current || budget.current.day === dayKey()) return false
+    stopAI()
+    warn("The local date changed. Enable AI reviews again for today. Numerical scans can continue.")
+    return true
+  }
   useEffect(() => {
     if (!credits) return
     function refreshBudget() {
+      // An already sent review can still supply yesterday's receipt.
+      // Dispatch checks the approval date again inside the budget lock.
       if (!budget.current || controller.current) return
+      if (endPreviousDay()) return
       const left = available(budget.current)
       if (left < minimumReserve(budget.current.provider)) stopAI()
       else arm(left)
     }
     window.addEventListener("storage", refreshBudget)
     window.addEventListener("listener-budget", refreshBudget)
+    window.addEventListener("focus", refreshBudget)
+    document.addEventListener("visibilitychange", refreshBudget)
+    const now = new Date()
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const boundary = setTimeout(refreshBudget, midnight.getTime() - now.getTime())
     const timer = setInterval(refreshBudget, 15000)
     return () => {
+      clearTimeout(boundary)
       clearInterval(timer)
+      window.removeEventListener("focus", refreshBudget)
+      document.removeEventListener("visibilitychange", refreshBudget)
       window.removeEventListener("storage", refreshBudget)
       window.removeEventListener("listener-budget", refreshBudget)
     }
@@ -1944,7 +1962,7 @@ export function useSurvey(
             }
             if (!reportedTokens(reviewed.tokens))
               throw Error("Provider did not report usage. Reserve retained.")
-            if (budget.current) {
+            if (budget.current && !endPreviousDay()) {
               const remaining = available(budget.current)
               if (remaining >= minimumReserve(approval.provider)) arm(remaining)
               else {
