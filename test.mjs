@@ -3561,6 +3561,23 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     assert.equal((await call("/api/chat/status")).connected, false)
     assert.equal(await call(callbackPath()), "/?discovery=expired")
   }
+  for (const [failure, expected] of [
+    [{ cause: { code: "ENOTFOUND" } }, "exchange-dns"],
+    [{ name: "TimeoutError" }, "exchange-timeout"],
+    [{ cause: { code: "UND_ERR_BODY_TIMEOUT" } }, "exchange-timeout"],
+    [{ code: "CERT_NOT_YET_VALID" }, "exchange-clock"],
+    [{ cause: { code: "SELF_SIGNED_CERT_IN_CHAIN" } }, "exchange-trust"],
+    [{ code: "ECONNRESET" }, "exchange-connection"],
+    [{ code: "PRIVATE" }, "exchange"],
+  ]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    duringExchange = () => {
+      throw Object.assign(new Error("PRIVATE"), failure)
+    }
+    assert.equal(await call(callbackPath()), "/?discovery=" + expected)
+    assert.equal((await call("/api/chat/status")).connected, false)
+    assert.equal(await call(callbackPath()), "/?discovery=expired")
+  }
   duringExchange = undefined
   auth = new URL((await call("/api/chat/start", { newAccount: true })).url)
     .searchParams

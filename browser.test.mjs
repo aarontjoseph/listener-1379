@@ -396,6 +396,11 @@ test(
         for (const [code, notice] of [
           ["signingkeys", /node listener.mjs --check-auth/],
           ["identityexpired", /signed ChatGPT identity expired/],
+          ["exchange-dns", /Could not resolve auth.openai.com/],
+          ["exchange-timeout", /sign-in code exchange timed out/],
+          ["exchange-clock", /certificate date check failed during sign-in/],
+          ["exchange-trust", /Keep certificate checks enabled/],
+          ["exchange-connection", /connection closed or failed during sign-in/],
         ]) {
           await p.goto(origin + "/?discovery=" + code)
           await p.getByText(notice).waitFor()

@@ -3333,6 +3333,16 @@ export function Survey({
           "The sign-in cookie did not match. Allow cookies for 127.0.0.1 and start again in the same browser profile. Use only the newest sign-in tab.",
         exchange:
           "Could not exchange the sign-in code. Check this computer's network and reconnect.",
+        "exchange-dns":
+          "Could not resolve auth.openai.com to finish sign-in. Check DNS and your internet connection, then start a new sign-in.",
+        "exchange-timeout":
+          "The sign-in code exchange timed out. Check connectivity to auth.openai.com and start a new sign-in.",
+        "exchange-clock":
+          "The certificate date check failed during sign-in. Verify your device clock and time zone, then start a new sign-in.",
+        "exchange-trust":
+          "Could not verify the HTTPS certificate during sign-in. Check trusted certificates with your network administrator. Keep certificate checks enabled.",
+        "exchange-connection":
+          "The connection closed or failed during sign-in. Check firewall and proxy access to auth.openai.com, then start a new sign-in.",
         identity:
           "Could not verify the ChatGPT identity. Check this computer's clock and connection.",
         signingkeys:
