@@ -3928,6 +3928,51 @@ test(
       })
     }
     await t.test(
+      "two anonymous tabs starting radio scans share the first pilot cookie",
+      async () => {
+        const before = reviews.length
+        const first = await page(1440, 900, true)
+        const second = await first.context().newPage()
+        const held = Promise.withResolvers()
+        const players = []
+        let joins = 0
+        for (const tab of [first, second]) {
+          await tab.route(origin + "/api/pilot", (route) => {
+            joins++
+            return joins === 1 ? held.resolve(route) : route.continue()
+          })
+          await tab.route(origin + "/api/claim", (route) => {
+            players.push(route.request().postDataJSON().expectedPlayer)
+            return route.fulfill({
+              status: 400,
+              json: { error: "Test reservation declined" },
+            })
+          })
+          await tab.goto(origin)
+          await tab.getByLabel("Autonomous scan targets").selectOption("Radio")
+          await tab.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        }
+        await first.getByText("Auto scan", { exact: true }).click()
+        const registration = await held.promise
+        await second.getByText("Auto scan", { exact: true }).click()
+        await second.waitForFunction(async () =>
+          (await navigator.locks.query()).pending.some(
+            (l) => l.name === "listener-pilot-cookie",
+          ),
+        )
+        assert.equal(joins, 1)
+        await registration.continue()
+        for (const tab of [first, second])
+          await tab.getByText(/Test reservation declined/).waitFor()
+        assert.equal(joins, 2)
+        assert.equal(players.length, 2)
+        assert.match(players[0], /^Pilot-/)
+        assert.equal(players[0], players[1])
+        assert.equal(reviews.length, before)
+        await first.context().close()
+      },
+    )
+    await t.test(
       "pausing during guest registration and claim conflicts defers work until resume",
       async () => {
         const p = await page(390, 844)

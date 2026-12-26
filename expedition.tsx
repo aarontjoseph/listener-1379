@@ -143,6 +143,41 @@ export async function api(
   signal?: AbortSignal,
   canRetryClaim?: () => boolean,
 ) {
+  // Serialize cookie changes across tabs. A second guest launch must send
+  // the cookie from the first response, even if both tabs opened anonymously.
+  if (navigator.locks && ["pilot", "account", "logout"].includes(action)) {
+    const deadline = AbortSignal.timeout(30000)
+    const changed = new AbortController()
+    const unsubscribe =
+      action === "pilot"
+        ? onPilotChange(() =>
+            changed.abort(Error("Pilot changed during launch.")),
+          )
+        : undefined
+    try {
+      const guard = AbortSignal.any([
+        deadline,
+        changed.signal,
+        ...(signal ? [signal] : []),
+      ])
+      return await navigator.locks.request(
+        workspaceKey("listener-pilot-cookie"),
+        { signal: guard },
+        () => requestApi(action, body, guard),
+      )
+    } finally {
+      unsubscribe?.()
+    }
+  }
+  return requestApi(action, body, signal, canRetryClaim)
+}
+
+async function requestApi(
+  action: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  canRetryClaim?: () => boolean,
+) {
   const path = networkPath(action)
   const options = body
     ? {
@@ -152,14 +187,17 @@ export async function api(
       }
     : {}
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(path, {
-      ...options,
-      signal: ["state", "submit", "stop", "claim", "pilot"].includes(action)
-        ? AbortSignal.timeout(
-            ["submit", "claim"].includes(action) ? 30000 : 15000,
-          )
-        : signal,
-    })
+    let requestSignal = signal
+    if (["state", "submit", "stop", "claim", "pilot"].includes(action)) {
+      const timeout = AbortSignal.timeout(
+        ["submit", "claim"].includes(action) ? 30000 : 15000,
+      )
+      requestSignal =
+        action === "pilot" && signal
+          ? AbortSignal.any([signal, timeout])
+          : timeout
+    }
+    const res = await fetch(path, { ...options, signal: requestSignal })
     if (
       res.status >= 400 &&
       res.status < 500 &&
