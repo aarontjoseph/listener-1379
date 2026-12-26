@@ -2671,6 +2671,92 @@ test("graceful CPU stop drains concurrent claims and writes a checked registry w
   assert.equal(await work(config), 0)
   assert.equal(claims, 2)
 })
+test("continuous CPU workers wait out a competing pilot claim and retry the same filtered flag", async (t) => {
+  const { syncBuiltinESMExports } = await import("node:module")
+  const timers = (await import("node:timers/promises")).default
+  const waits = []
+  const clock = t.mock.method(timers, "setTimeout", async (ms) => {
+    waits.push(ms)
+    assert.ok(waits.length <= 2)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    clock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const dir = mkdtempSync(join(tmpdir(), "listener-slot-"))
+  const sessionFile = join(dir, "pilot.session")
+  const player = "Returning"
+  const origin = "http://127.0.0.1:5190"
+  const session = JSON.stringify({
+    origin,
+    player,
+    cookie: "listener=" + "a".repeat(48),
+  })
+  writeFileSync(sessionFile, session)
+  t.after(() => {
+    unlinkSync(sessionFile)
+    rmdirSync(dir)
+  })
+  const id = 262
+  const result = compare(section(cadences, id), id)
+  const runs = [{ id, player: "Original", result, at: 1 }]
+  const active = [256, 257, 258].map((id) => ({ id, player, probe: "Other" }))
+  const logs = []
+  let claims = 0,
+    submits = 0,
+    scenario = "busy"
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname
+    if (action === "/api/state")
+      return Response.json({
+        player: claims && scenario === "changed" ? "Other pilot" : player,
+        runs,
+        active:
+          claims && waits.length < 2 && scenario !== "invalid" ? active : [],
+      })
+    if (action === "/api/claim") {
+      const body = JSON.parse(options.body)
+      assert.equal(body.id, id)
+      assert.equal(body.verify, true)
+      if (++claims === 1) return new Response("PRIVATE", { status: 400 })
+      assert.equal(waits.length, 2)
+      return Response.json({ ...body, player, expires: Date.now() + 60000 })
+    }
+    if (action === "/api/cadence/262")
+      return Response.json(section(cadences, id))
+    if (action === "/api/submit") {
+      submits++
+      return Response.json({ result, points: 25 })
+    }
+    throw Error("Unexpected action " + action)
+  })
+  const config = {
+    origin,
+    sessionFile,
+    continuous: true,
+    verify: "priority",
+    verifyFilter: "unmatched",
+    log: (item) => logs.push(item),
+  }
+  assert.equal(await work(config), 1)
+  assert.deepEqual(waits, [60000, 60000])
+  assert.equal(claims, 2)
+  assert.equal(submits, 1)
+  assert.equal(logs[0].availableProbes, 0)
+  assert.equal(logs[1].window, 263)
+  for (scenario of ["changed", "invalid"]) {
+    claims = 0
+    waits.length = 0
+    await assert.rejects(
+      work(config),
+      scenario === "changed" ? /Pilot changed/ : /rejected claim/,
+    )
+    assert.equal(claims, 1)
+    assert.deepEqual(waits, [])
+  }
+  assert.equal(readFileSync(sessionFile, "utf8"), session)
+})
 test("CPU CLI graceful signal wakes idle polling and a second signal cancels", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "listener-idle-"))
   t.after(() => {

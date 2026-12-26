@@ -205,9 +205,11 @@ export async function work({
     savedPlayer = saved.player
   }
   let halted = false
+  let capacity = slots
   async function attempt(action, body, cleanup) {
     // Finish leases already held, including any necessary receipt recovery.
-    if (action === "claim" && (halted || !remainingMs())) return { id: null }
+    if (action === "claim" && (halted || !capacity || !remainingMs()))
+      return { id: null }
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
     const res = await fetch(target.origin + "/api/" + action, {
       method: body ? "POST" : "GET",
@@ -333,7 +335,7 @@ export async function work({
   }
   // Earlier processes can still hold leases for this pilot. Never take over
   // or release those probes, even when this process uses the same session.
-  let capacity = resumed ? freeProbes(resumed) : slots
+  if (resumed) capacity = freeProbes(resumed)
   if (!capacity && !continuous) {
     log({ availableProbes: 0, reason: "All three pilot probes are busy." })
     return 0
@@ -438,7 +440,9 @@ export async function work({
       if (state.player !== pilot.player) throw error
       return state
     }
+    let rejectedState
     const claim = async (repeat) => {
+      rejectedState = undefined
       try {
         if (repeat && repeatId !== undefined)
           return await request("claim", {
@@ -480,6 +484,22 @@ export async function work({
           }
           throw error
         }
+        // A sibling process can fill the last pilot slot between the
+        // startup snapshot and a claim, including a priority fallback.
+        if (continuous && error instanceof Rejection && error.status === 400) {
+          rejectedState = await request("state")
+          if (rejectedState.player !== pilot.player)
+            throw Error("Pilot changed while checking probe capacity.")
+          if (!freeProbes(rejectedState) && !rejectedState.active.some(mine)) {
+            if (capacity)
+              log({
+                availableProbes: 0,
+                reason: "Pilot busy. Waiting for a free probe.",
+              })
+            capacity = 0
+            return { id: null }
+          }
+        }
         const matches = (await reconcile(error)).active.filter(mine)
         if (matches.length !== 1) throw error
         return matches[0]
@@ -500,14 +520,25 @@ export async function work({
           !remainingMs()
         )
           throw error
-        repeatId = selectRepeat(await request("state"), { id: repeatId, error })
+        repeatId = selectRepeat(rejectedState ?? (await request("state")), {
+          id: repeatId,
+          error,
+        })
       }
     }
-    if (lease.id === null && verify === "priority" && repeatId === undefined)
+    if (
+      lease.id === null &&
+      capacity &&
+      verify === "priority" &&
+      repeatId === undefined
+    )
       lease = await claim(false)
     const { id } = lease
     const reservation = { id, probe, expires: lease.expires }
-    if (id === null) return false
+    if (id === null) {
+      if (!capacity && repeatId !== undefined) contested.add(repeatId)
+      return false
+    }
     if (!Number.isInteger(id) || id < 0 || id >= total)
       throw Error("Invalid assignment.")
     let committed = false
@@ -618,7 +649,7 @@ export async function work({
   let reserved = 0
   async function probeLoop() {
     try {
-      while (!halted && reserved < limit && remainingMs()) {
+      while (!halted && capacity && reserved < limit && remainingMs()) {
         signal?.throwIfAborted()
         reserved++
         if (!(await windowTask())) {
