@@ -1118,6 +1118,7 @@ export function useSurvey(
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
+  const [firstRepeatOnly, setFirstRepeatOnly] = useState(false)
   const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
   const shortlist = selection?.flags
   const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "before sign-in">()
@@ -1839,6 +1840,7 @@ export function useSurvey(
           return
         }
         let refreshedConflict = false
+        const strictRepeat = automatic === "Registry" && firstRepeatOnly
         const reservation = await claimWindow(
           automatic
             ? (action, body) =>
@@ -1852,7 +1854,9 @@ export function useSurvey(
           player,
           vessel,
           task.repeatId !== undefined
-            ? { id: task.repeatId, verify: true }
+            ? strictRepeat
+              ? { firstRepeatId: task.repeatId, verify: true }
+              : { id: task.repeatId, verify: true }
             : {
                 host: s.hostname,
                 campaign: automatic && campaign ? campaign : undefined,
@@ -1878,7 +1882,7 @@ export function useSurvey(
             if (
               latest.player === player &&
               task.repeatId !== undefined &&
-              !verificationWindows(latest).includes(task.repeatId)
+              !verificationWindows(latest, strictRepeat).includes(task.repeatId)
             ) {
               refreshedConflict = true
               return null
@@ -2252,7 +2256,10 @@ export function useSurvey(
   const scopedChecks = useMemo(() => {
     const fresh = scanMode === "Watch" && newFlagsOnly
     if (fresh && (auto !== "Watch" || !watchBaseline)) return []
-    const inCampaign = verificationIds.filter(
+    const eligible = scanMode === "Registry" && firstRepeatOnly
+      ? verificationWindows(network.network, true)
+      : verificationIds
+    const inCampaign = eligible.filter(
       (id) =>
         contains(range, id) &&
         (!fresh || !watchBaseline?.has(id)) &&
@@ -2273,6 +2280,7 @@ export function useSurvey(
     auto,
     watchBaseline,
     newFlagsOnly,
+    firstRepeatOnly,
     scanMode,
     shortlist,
     registryConflict,
@@ -2716,6 +2724,8 @@ export function useSurvey(
     registryConflict,
     repeatFilter,
     setRepeatFilter,
+    firstRepeatOnly,
+    setFirstRepeatOnly,
     newFlagsOnly,
     setNewFlagsOnly,
     campaign,
@@ -2977,6 +2987,7 @@ function scanPreset(a: Controls) {
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
+    firstRepeatOnly: mode === "Registry" && a.firstRepeatOnly,
     flag,
     unmatched: flag && a.requireUnmatched,
     wideStop: flag && a.requireUnmatched && a.wideStop,
@@ -3011,6 +3022,7 @@ function applyScanPreset(
     !Object.hasOwn(repeatFilters, p.repeat) ||
     typeof p.nearby !== "string" ||
     (p.newFlagsOnly !== undefined && typeof p.newFlagsOnly !== "boolean") ||
+    (p.firstRepeatOnly !== undefined && typeof p.firstRepeatOnly !== "boolean") ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
     (p.wideStop !== undefined && typeof p.wideStop !== "boolean") ||
     typeof p.repeat !== "string" ||
@@ -3040,6 +3052,7 @@ function applyScanPreset(
     a.setRadioFocus(focus ?? null)
     a.setRepeatFilter(p.repeat)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
+    a.setFirstRepeatOnly(p.mode === "Registry" && !!p.firstRepeatOnly)
     a.setStopOnFlag(p.flag)
     a.setRequireUnmatched(p.unmatched)
     a.setWideStop(p.flag && p.unmatched && !!p.wideStop)
@@ -3179,8 +3192,8 @@ function FirstRepeatPlan({
       </button>
       <p>
         {a.offline ? "Reconnect to update availability. " : ""}
-        Open in Verify registry on the same network. The plan reserves no work.
-        Others may repeat these windows before launch. Rechecking the same
+        Open in Verify registry on the same network and select First repeats only.
+        The plan reserves no work. Rechecking the same
         observation cannot identify the signal source.
       </p>
     </details>
@@ -4830,6 +4843,24 @@ export function Survey({
                   }}
                 />
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={!!a.queue.length}
+                  checked={a.firstRepeatOnly}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setFirstRepeatOnly(e.target.checked)
+                  }}
+                />
+                First repeats only
+              </label>
+              {a.firstRepeatOnly && (
+                <p>
+                  Skip flags with an active or completed repeat. The server
+                  checks again when each probe requests a window.
+                </p>
+              )}
               <p role="status">
                 {a.registryStatus ||
                   (a.registryConflict

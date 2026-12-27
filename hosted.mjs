@@ -1,6 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
-import { scope, contains } from "./campaigns.mjs"
+import { scope, contains, claimId } from "./campaigns.mjs"
 const digest = (value) => createHash("sha256").update(value).digest("hex")
 const random = () => randomBytes(24).toString("hex")
 class InputError extends Error {}
@@ -227,6 +227,7 @@ export async function respond(client, req, action, references, ip) {
       )
       return send({})
     }
+    if (action === "claim") id = claimId(body)
     const automatic =
       action === "claim" &&
       id === undefined &&
@@ -353,6 +354,10 @@ export async function respond(client, req, action, references, ip) {
     let response
     if (action === "claim") {
       check(body.verify !== true || prior.length > 0, "No flagged result to verify.")
+      check(
+        body.firstRepeatId === undefined || (prior.length === 1 && !leases.length),
+        "First repeat already assigned or complete.",
+      )
       check(
         !lease &&
           (prior.length

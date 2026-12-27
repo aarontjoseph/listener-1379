@@ -33,6 +33,14 @@ export function scope(name) {
 export function contains(range, id) {
   return Number.isInteger(id) && id >= range.start && id < range.end
 }
+// Omit id, next and host on a strict first repeat. Older servers must reject
+// the request instead of silently assigning a later repeat or another window.
+export function claimId(body) {
+  if (body.firstRepeatId === undefined) return body.id
+  return body.verify === true && body.id === undefined &&
+    body.next === undefined && body.host === undefined &&
+    Number.isInteger(body.firstRepeatId) ? body.firstRepeatId : null
+}
 export function identity(id) {
   const c = campaigns.find((c) => contains(c, id))
   if (!c) throw Error("Unknown campaign window")

@@ -19,6 +19,7 @@ export async function claimWindow(
   name: string,
   request:
     | { id: number; verify?: true }
+    | { firstRepeatId: number; verify: true }
     | { host: string; campaign?: string; next?: boolean; verify?: boolean },
 ): Promise<Lease | null> {
   if (!player) throw Error("Missing pilot. Reconnect to the network.")
@@ -53,6 +54,8 @@ export async function claimWindow(
     !contains(range, reply.id) ||
     ("id" in request
       ? reply.id !== request.id
+      : "firstRepeatId" in request
+        ? reply.id !== request.firstRepeatId
       : hostFor(reply.id) !== request.host)
   )
     throw Error("Reservation does not match this pilot, campaign or target.")

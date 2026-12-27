@@ -54,6 +54,7 @@ export async function work({
   team,
   continuous = false,
   newFlagsOnly = false,
+  firstRepeatOnly = false,
   minutes,
   host,
   campaign,
@@ -127,6 +128,9 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  if (typeof firstRepeatOnly !== "boolean" || (firstRepeatOnly && verify !== true))
+    throw Error("FIRST_REPEAT_ONLY=1 requires VERIFY=1. Set 0 to disable.")
+  const maxAssignments = firstRepeatOnly ? 2 : 4
   if (
     typeof newFlagsOnly !== "boolean" ||
     (newFlagsOnly && (!continuous || verify !== true || !(minutes >= 2) ||
@@ -144,7 +148,7 @@ export async function work({
     verifyRegistry === undefined
       ? null
       : readSelection(verifyRegistry, range, host)
-  const scoped = newFlagsOnly || filtered || selection !== null
+  const scoped = firstRepeatOnly || newFlagsOnly || filtered || selection !== null
   if (
     filtered &&
     (!verify ||
@@ -322,7 +326,7 @@ export async function work({
     const watch = newFlagsOnly ? startWatch(state) : undefined
     const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
     const { rows, checks } = campaignCoverage(state, range)
-    const repeats = verify ? repeatCandidates(state, checks) : []
+    const repeats = verify ? repeatCandidates(state, firstRepeatOnly ? undefined : checks) : []
     // Keep coverage visible even when a filter leaves this pilot no work.
     const systems = systemPlan(rows, repeats, verify !== true).filter(
       (row) => !host || row.host === host,
@@ -386,7 +390,7 @@ export async function work({
     const assigned = [...prior, ...state.active.filter(matches)]
     if (
       !prior.some((r) => r.result?.hits > 0) ||
-      assigned.length >= 4 ||
+      assigned.length >= maxAssignments ||
       assigned.some((r) => r.player === pilot.player)
     )
       return 0
@@ -406,7 +410,7 @@ export async function work({
     })
     return reading
   }
-  function repeatCandidates(state, checks = verificationWindows(state)) {
+  function repeatCandidates(state, checks = verificationWindows(state, firstRepeatOnly)) {
     if (selection) {
       for (const row of state.runs) {
         const matches = selection.get(row.id)
@@ -441,7 +445,7 @@ export async function work({
       if (
         eligible.includes(id) ||
         !state.runs.some((r) => r.id === id && r.result.hits) ||
-        assigned.length < 4 ||
+        assigned.length < maxAssignments ||
         assigned.some((r) => r.player === pilot.player)
       )
         throw rejected.error
@@ -478,7 +482,7 @@ export async function work({
       try {
         if (repeat && repeatId !== undefined)
           return await request("claim", {
-            id: repeatId,
+            ...(firstRepeatOnly ? { firstRepeatId: repeatId } : { id: repeatId }),
             expectedPlayer: pilot.player,
             verify: true,
             campaign,
@@ -544,7 +548,7 @@ export async function work({
         break
       } catch (error) {
         if (
-          !scoped ||
+          !scoped || exact ||
           !(error instanceof Rejection) ||
           error.status !== 400 ||
           retries >= 2 ||
@@ -821,6 +825,12 @@ if (
           ? undefined
           : Number(process.env.RUN_MINUTES),
       continuous: process.env.WAIT_FOR_WORK === "1",
+      firstRepeatOnly:
+        process.env.FIRST_REPEAT_ONLY === "1"
+          ? true
+          : (process.env.FIRST_REPEAT_ONLY ?? "0") === "0"
+            ? false
+            : process.env.FIRST_REPEAT_ONLY,
       newFlagsOnly:
         process.env.NEW_FLAGS_ONLY === "1"
           ? true

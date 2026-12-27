@@ -109,7 +109,7 @@ export function fleetSummary(row: Coverage) {
   )
 }
 // Only server-validated threshold crossings are eligible for another pilot's check.
-export function verificationWindows(network: Snapshot) {
+export function verificationWindows(network: Snapshot, firstOnly = false) {
   const slots = new Map<
     number,
     { id: number; count: number; own: boolean; at: number }
@@ -135,7 +135,7 @@ export function verificationWindows(network: Snapshot) {
     }
   }
   return [...slots.values()]
-    .filter((s) => !s.own && s.count < 4)
+    .filter((s) => !s.own && (firstOnly ? s.count === 1 : s.count < 4))
     .sort((a, b) => a.count - b.count || a.at - b.at || a.id - b.id)
     .map((s) => s.id)
 }

@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { setTimeout as wait } from "node:timers/promises"
 import { nextPrimary } from "./cadence.mjs"
-import { scope, contains } from "./campaigns.mjs"
+import { scope, contains, claimId } from "./campaigns.mjs"
 const digest = (v) => createHash("sha256").update(v).digest("hex")
 const random = () => randomBytes(24).toString("hex")
 const valid = (value, regex) => typeof value === "string" && regex.test(value)
@@ -195,6 +195,7 @@ function applyWork(data, pilot, action, body, refs) {
       (r) => !mine(r) || (id !== undefined && id !== r.id) || !matches(r),
     )
   } else if (action === "claim") {
+    id = claimId(body)
     check(
       body.expectedPlayer === undefined || body.expectedPlayer === player,
       "Pilot changed. Refresh before launching.",
@@ -246,6 +247,10 @@ function applyWork(data, pilot, action, body, refs) {
       )
       const c = candidates.get(id)
       check(body.verify !== true || c?.hits, "No flagged result to verify.")
+      check(
+        body.firstRepeatId === undefined || c?.count === 1,
+        "First repeat already assigned or complete.",
+      )
       check(
         !c || (!c.mine && c.hits && c.count < 4),
         "Window already assigned or complete.",

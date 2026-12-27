@@ -7660,6 +7660,15 @@ test(
         await q.getByLabel("Autonomous scan targets").selectOption("Registry")
         await q.getByLabel("Registry for automatic repeats").setInputFiles(file)
         await q.getByText(/1 flag in file · 1 eligible/).waitFor()
+        await q.getByLabel("First repeats only").check()
+        const competing = async () => {
+          const response = await fetch(origin + "/api/claim", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ firstRepeatId: 288, probe: "Other", verify: true }),
+          })
+          assert.match((await response.json()).error, /First repeat/)
+        }
         assert.deepEqual(claims, [])
         const refresh = () => p.evaluate(() =>
           document.dispatchEvent(new Event("visibilitychange")),
@@ -7668,6 +7677,7 @@ test(
           const submit = q.waitForRequest(origin + "/api/submit")
           await q.getByText("Auto scan", { exact: true }).click()
           await submit
+          await competing()
           await refresh()
           await p.getByText(/First repeat plan · 0 of 2 flags/).waitFor()
           assert.ok(await save.isDisabled())
@@ -7676,7 +7686,8 @@ test(
         }
         await q.getByText(/This run · 0 first passes · 1 repeat check/).waitFor()
         assert.equal(await q.getByText(/First repeat plan ·/).count(), 0)
-        assert.deepEqual(claims.map((r) => [r.id, r.verify]), [[288, true]])
+        assert.deepEqual(claims.map((r) => [r.firstRepeatId, r.verify, r.id]), [[288, true, undefined]])
+        await competing()
         await refresh()
         await p.getByText(/Mission patches from this run · 2/).waitFor()
         assert.ok(await save.isDisabled())

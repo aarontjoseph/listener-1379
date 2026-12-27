@@ -15,7 +15,7 @@ if (
   throw Error("Radio dataset mismatch")
 const cadences = JSON.parse(archiveData)
 import { connection } from "./chatgpt.mjs"
-import { identity, scope, contains } from "./campaigns.mjs"
+import { identity, scope, contains, claimId } from "./campaigns.mjs"
 import { community } from "./community.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
@@ -361,6 +361,7 @@ export const server = createServer(async (req, res) => {
       return send({})
     }
     let { id, probe } = body
+    if (path === "/api/claim") id = claimId(body)
     const automatic =
       path === "/api/claim" &&
       (typeof body.host === "string" || body.next === true) &&
@@ -441,6 +442,10 @@ export const server = createServer(async (req, res) => {
           "Window complete",
         )
         const busy = sql("SELECT count(*) n FROM leases WHERE id=?").get(id).n
+        check(
+          body.firstRepeatId === undefined || (prior.length === 1 && !busy),
+          "First repeat already assigned or complete.",
+        )
         check(
           prior.length + busy < (prior.length ? 4 : 1),
           "Window already assigned or verified. Choose another.",

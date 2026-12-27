@@ -148,7 +148,11 @@ Expand **Flagged windows** on the map to inspect flagged windows from that run, 
 
 To ask another pilot to check your new flags, expand **First repeat plan** after the run. Choose an archive comparison filter and select **Download first repeat plan**. This exports only flagged first passes from your run with no completed repeat or active probe in the latest network update. The list updates as other pilots claim and finish work. A released reservation can make a window available again.
 
-Share the file with a different pilot on the same network. They can open it in **Verify registry** or use `VERIFY_REGISTRY` with `VERIFY=1` on a CPU worker. Downloading the file makes no reservation and sends no messages. Each file is a snapshot. Other pilots can repeat a window before launch, and the network can still accept additional checks. A repeat checks the same archived data.
+Share the file with a different pilot on the same network. They can open it in **Verify registry** or use `VERIFY_REGISTRY` with `VERIFY=1` on a CPU worker. Downloading the file makes no reservation and sends no messages. Each file is a snapshot.
+
+Select **First repeats only** in Verify registry or set `FIRST_REPEAT_ONLY=1` with `VERIFY=1` on a CPU worker to skip windows with any active or completed repeat. The server checks again as it reserves each window. If two pilots request the first repeat at once, only one can claim it. An abandoned lease becomes eligible again after release or expiry. Ordinary verification still allows up to three independent repeats. Rechecking the same recording cannot establish a signal’s origin.
+
+Use matching client and server versions for this option. Older servers reject the special claim instead of assigning an ordinary repeat. On the worker, `--plan` respects the filter. A worker can move to another eligible flag after losing a race unless you specified a single `VERIFY_WINDOW`. Set `FIRST_REPEAT_ONLY=0` to resume ordinary verification.
 
 For **Radio** or **Verify + radio**, enable **Stop on first new radio flag** to stop launching probes as soon as the server validates a new first-pass threshold crossing in your run. Already assigned probes finish, including any reviews you enabled. Repeating an existing flag does not trigger the stop. Open the numbered evidence link to inspect the first flag before starting another run. A threshold crossing can be interference.
 

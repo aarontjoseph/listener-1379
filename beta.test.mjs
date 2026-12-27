@@ -755,7 +755,12 @@ test("release manifest binds every input to a stable campaign and frozen measure
   raw[2].host = "51 Peg"
   await assert.rejects(verifyCampaigns(raw), /metadata/)
 })
+const firstRepeat = { firstRepeatId: 262, probe: "FirstCheck", verify: true }
 async function campaignClaims(client) {
+  for (const invalid of [
+    { id: 262 }, { next: true }, { host: "51 Peg" }, { verify: false },
+    { firstRepeatId: 399 }, { firstRepeatId: "262" },
+  ]) assert.ok((await client("claim", { ...firstRepeat, ...invalid })).error)
   const probe = "Scoped"
   assert.match(
     (await client("claim", { id: 399, probe, expectedPlayer: "Former" })).error,
@@ -1517,11 +1522,21 @@ test("atomic shared store retries collisions and never returns pilot credentials
   const record = { id: 262, result: references[262].measurement }
   assert.equal((await winner("submit", record)).points, 10)
   await campaignClaims(other)
+  const challenger = localPilot(store)
+  await challenger("pilot", {})
+  const racers = [other, challenger]
+  const race = await Promise.all(racers.map((c) => c("claim", firstRepeat)))
+  assert.equal(race.filter((r) => r.id === 262).length, 1)
+  assert.equal(race.filter((r) => r.error).length, 1)
+  await racers[race.findIndex((r) => r.id === 262)]("stop", { id: 262 })
+  assert.equal((await challenger("claim", firstRepeat)).id, 262)
+  await challenger("stop", { id: 262 })
   assert.equal(
     (await other("claim", { probe: "Probe", next: true, verify: true })).id,
     262,
   )
   assert.equal((await other("submit", record)).points, 25)
+  assert.match((await challenger("claim", firstRepeat)).error, /First repeat/)
   const data = await b("state")
   const beforeIdle = version
   assert.equal(
@@ -1685,11 +1700,17 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   )
   assert.ok((await a("claim", job)).error)
   await campaignClaims(b)
+  const third = client()
+  await third("pilot", {})
+  assert.equal((await b("claim", firstRepeat)).id, 262)
+  assert.match((await third("claim", firstRepeat)).error, /First repeat/)
+  await b("stop", { id: 262 })
   assert.equal(
     (await b("claim", { probe: "test", verify: true, next: true })).id,
     262,
   )
   assert.equal((await b("submit", record)).points, 25)
+  assert.match((await third("claim", firstRepeat)).error, /First repeat/)
   const state = await a("state")
   assert.equal(state.team, "TEAM1")
   assert.equal(state.runs[0].team, "TEAM1")

@@ -2711,6 +2711,47 @@ test("graceful CPU stop drains concurrent claims and writes a checked registry w
   assert.equal(await work(config), 0)
   assert.equal(claims, 2)
 })
+test("strict CPU repeats skip competing leases and never redirect an exact request", async (t) => {
+  const player = "Second"
+  const runs = [262, 288].map((id) => ({
+    id, player: "Original", result: compare(section(cadences, id), id), at: id,
+  }))
+  const active = []
+  const claims = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname
+    if (path === "/api/pilot")
+      return Response.json({ player }, { headers: { "set-cookie": "listener=" + "a".repeat(48) } })
+    if (path === "/api/state") return Response.json({ player, runs, active })
+    if (path === "/api/claim") {
+      const body = JSON.parse(options.body)
+      assert.equal(body.id, undefined)
+      assert.equal(body.verify, true)
+      const id = body.firstRepeatId
+      claims.push(id)
+      if (id === 262) {
+        active.push({ id, player: "Competing" })
+        return new Response(null, { status: 400 })
+      }
+      return Response.json({ id, player, probe: body.probe, expires: Date.now() + 60000 })
+    }
+    if (path === "/api/cadence/288") return Response.json(section(cadences, 288))
+    if (path === "/api/submit") return Response.json({ result: runs[1].result, points: 25 })
+    throw Error("Unexpected request")
+  })
+  const config = { firstRepeatOnly: true, verify: true, log: () => {} }
+  await assert.rejects(work({ ...config, verify: "priority" }), /FIRST_REPEAT_ONLY/)
+  await assert.rejects(work({ ...config, firstRepeatOnly: "bad" }), /FIRST_REPEAT_ONLY/)
+  const exact = { ...config, verifyWindow: 263 }
+  await assert.rejects(work(exact), /rejected claim/)
+  assert.equal(await work(exact), 0)
+  const preview = await work({ ...config, plan: true })
+  assert.equal(preview.repeatChecks, 1)
+  assert.equal(preview.next.window, 289)
+  active.length = 0
+  assert.equal(await work(config), 1)
+  assert.deepEqual(claims, [262, 262, 288])
+})
 test("new flag CPU watch excludes existing measurements and claims only later flags", async (t) => {
   const { syncBuiltinESMExports } = await import("node:module")
   const timers = (await import("node:timers/promises")).default
