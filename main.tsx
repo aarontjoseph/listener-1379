@@ -379,15 +379,6 @@ function App() {
               </button>
             </div>
           )}
-          {!system && (
-            <Survey
-              actions={actions}
-              selected={s}
-              choose={choose}
-              show={show}
-              visit={visit}
-            />
-          )}
           {s && system && (
             <aside className="box intel">
               <div className="cap">
@@ -468,6 +459,14 @@ function App() {
           )}
         </>
       )}
+      <Survey
+        actions={actions}
+        selected={s}
+        choose={choose}
+        show={show}
+        visit={visit}
+        compact={tour || system}
+      />
       <div className="scale" hidden={tour || system}>
         <div id="scale" />
         ├──────────┤

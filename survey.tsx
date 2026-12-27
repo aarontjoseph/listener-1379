@@ -3039,12 +3039,14 @@ export function Survey({
   choose,
   show,
   visit,
+  compact,
 }: {
   actions: Controls
   selected: Star | null
   choose: (s: Star | null) => void
   show: (p: string) => void
   visit: () => void
+  compact: boolean
 }) {
   const [mode, open] = useState(
       location.search.includes("discovery=") ||
@@ -3688,11 +3690,34 @@ export function Survey({
     toggle(false)
   }
   useEffect(() => {
-    if (s) {
+    if (s || compact) {
       open("")
       document.querySelector(".survey")?.scrollTo(0, 0)
     }
-  }, [s])
+  }, [s, compact])
+  // Keep the session expiry timer and cross-tab sign-out listener alive
+  // while looking at a planetary system or taking the observatory tour.
+  if (compact) {
+    if (!a.auto && !a.queue.length && !a.credits && !a.reviewing) return null
+    return (
+      <div className="flightControls box" role="group" aria-label="Scan controls">
+        <span>
+          {a.auto
+            ? (a.paused ? "Paused" : "Auto") + " · " + a.scanned + " scanned"
+            : a.queue.length
+              ? a.active + " active"
+              : "AI enabled"}
+        </span>
+        {(!!a.credits || a.reviewing) && (
+          <button onClick={a.stopAI}>Stop AI</button>
+        )}
+        {a.auto && <button onClick={a.stopAuto}>Stop auto</button>}
+        {!a.auto && a.queue.length > a.active && (
+          <button onClick={a.clear}>Clear next</button>
+        )}
+      </div>
+    )
+  }
   const completedMatches = matchingSystems.filter((s) => a.records[s.hostname])
   const followUpTargets = mode === "AI" ? a.reviewMatches : a.pendingMatches
   const followUp = followUpTargets.length > 0 && (

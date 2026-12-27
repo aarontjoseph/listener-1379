@@ -453,11 +453,10 @@ test(
               null,
             )
           }
-          assert.ok(
-            await p
-              .getByText("Continue with ChatGPT", { exact: true })
-              .isEnabled(),
-          )
+          // The callback notice can render before the local status check
+          // finishes. Wait for the control without starting a sign-in.
+          await p.getByText("Continue with ChatGPT", { exact: true })
+            .click({ trial: true })
           assert.equal(
             await p.getByLabel("Share for Listener").inputValue(),
             "20",
@@ -2244,6 +2243,55 @@ test(
         })
         assert.equal(reviews.length, before)
         await p.close()
+      },
+    )
+    await t.test(
+      "planet view and cinematic keep scan controls and honor ChatGPT revocation",
+      async () => {
+        for (const planets of [true, false]) {
+          const p = planets ? await page(390, 844) : await page(1440, 900)
+          const before = reviews.length
+          await p.goto(origin + "/?setup=ai")
+          await p.getByText(/ChatGPT connected/).waitFor()
+          await p.getByPlaceholder("Enter your total").fill("50000")
+          await p.getByText("Enable automatic reviews", { exact: true }).click()
+          await p.getByLabel("1 parallel probes").click()
+          if (planets) {
+            await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+            await p.getByLabel("Search center").selectOption("Proxima Cen")
+            await p.getByLabel("Search radius").selectOption("80")
+          }
+          await p.getByLabel("Include enabled AI reviews").check()
+          const pending = Promise.withResolvers()
+          await p.route("**/api/chat/review", (r) => pending.resolve(r), { times: 1 })
+          await p.getByText("Auto scan", { exact: true }).click()
+          const route = await pending.promise
+          await p.getByText(planets ? "View planets" : "Cinematic", { exact: true }).click()
+          const controls = p.getByRole("group", { name: "Scan controls" })
+          const stop = controls.getByText("Stop AI", { exact: true })
+          await stop.waitFor()
+          const failed = p.waitForEvent("requestfailed", (r) =>
+            r.url().endsWith("/api/chat/review"),
+          )
+          if (planets) {
+            await p.evaluate(() => {
+              const channel = new BroadcastChannel("listener-chat-session")
+              channel.postMessage(null)
+              channel.close()
+            })
+          } else await stop.click()
+          await failed
+          await route.abort().catch(() => {})
+          await stop.waitFor({ state: "detached" })
+          await controls.getByText("Stop auto", { exact: true }).click()
+          await controls.waitFor({ state: "detached" })
+          await p.getByText(planets ? "Return to map" : "Exit cinematic", { exact: true }).click()
+          await p.getByText("AI setup", { exact: true }).waitFor()
+          assert.equal(await p.getByLabel("Include enabled AI reviews").count(), 0)
+          assert.equal(reviews.length, before)
+          assert.ok(await p.evaluate(() => JSON.parse(localStorage.getItem("ledger:ChatGPT")).held > 0))
+          await p.close()
+        }
       },
     )
     await t.test(
@@ -5206,6 +5254,7 @@ test(
         await p.getByText(/Full catalog run ·/).click()
         const planet = p.getByLabel("Inspect a planet from this run")
         const detail = p.getByLabel("Planet screen details")
+        await planet.waitFor()
         assert.equal(await planet.locator("option").count(), 12)
         await planet.selectOption("TRAPPIST-1 e")
         assert.match(await detail.textContent(), /Published radius · 0.92 × Earth · within/)
