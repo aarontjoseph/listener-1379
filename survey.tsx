@@ -3783,6 +3783,10 @@ export function Survey({
   const focusedChecks = scanMode === "Radio" ? focusedRadio?.eligible : a.checks
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
+  const [planning, setPlanning] = useState(false)
+  useEffect(() => {
+    if (mode !== "AI") setPlanning(false)
+  }, [mode])
   useEffect(() => {
     if (!a.fromInvestigations || !a.shortlist) return
     setAutoAI(false)
@@ -3909,7 +3913,17 @@ export function Survey({
             : scanMode === "TESS"
               ? a.tessTargets.filter((t) => !a.queue.includes(t))
               : a.suggestions
-  const previewPlanets = includeAI && !a.auto && !usesRadio(scanMode)
+  const planBeforeApproval =
+    mode === "AI" &&
+    !a.credits &&
+    !a.reviewing &&
+    !a.auto &&
+    !a.queue.length &&
+    !a.runReview &&
+    !a.returnedTarget &&
+    a.radioScope !== "returned"
+  const showPlan = includeAI || (planBeforeApproval && planning)
+  const previewPlanets = showPlan && !a.auto && !usesRadio(scanMode)
   const reviewCandidates = previewPlanets
     ? targets
         .filter((t) => !radio(t))
@@ -3922,7 +3936,10 @@ export function Survey({
               : true,
         )
     : []
-  const runBalance = Math.min(a.credits, a.runTokenLimit || Infinity)
+  const runBalance = Math.min(
+    planBeforeApproval ? remaining : a.credits,
+    a.runTokenLimit || Infinity,
+  )
   // Parallel probes can finish in any order. Budget for the largest eligible
   // prompts up to the review cap, not just the first probes to launch.
   const reserves = reviewCandidates
@@ -3935,6 +3952,147 @@ export function Survey({
   const estimatedRun = reserves.slice(0, a.reviewLimit || undefined)
   const runTotal = estimatedRun.reduce((sum, item) => sum + item.reserve, 0)
   const runFits = fittingReviews(estimatedRun, runBalance, 0)
+  const reviewPlan = showPlan && (
+    <>
+      {options.length > 1 && (
+        <label>
+          Review
+          <select
+            aria-label="AI review targets"
+            style={{ flex: 1, minWidth: 0 }}
+            value={selectedFilter}
+            onChange={(e) => setReviewFilter(e.target.value as ReviewFilter)}
+          >
+            {options.map((key) => (
+              <option key={key} value={key}>
+                {reviewFilters[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {selectedFilter !== "all" && (
+        <p>
+          {selectedFilter === "no-control-100"
+            ? widerCheck
+            : selectedFilter === "unmatched"
+              ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
+              : selectedFilter === "flags"
+                ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
+                : "Only systems matching the size and starlight screen go to the model. " +
+                  (selectedFilter === "published"
+                    ? "Requires a published radius."
+                    : "Includes estimated radii.")}{" "}
+          Other results stay out of the AI queue and use no tokens.
+        </p>
+      )}
+      <label>
+        AI review limit
+        <select
+          aria-label="AI review limit"
+          style={{ flex: 1 }}
+          value={a.reviewLimit}
+          onChange={(e) => a.setReviewLimit(Number(e.target.value))}
+        >
+          {reviewLimits.map((n) => (
+            <option key={n} value={n}>
+              {n ? n + (n === 1 ? " review" : " reviews") : "No count limit"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Run token budget
+        <select
+          aria-label="Run token budget"
+          style={{ flex: 1, minWidth: 0 }}
+          value={a.runTokenLimit}
+          onChange={(e) => a.setRunTokenLimit(Number(e.target.value))}
+        >
+          {runTokenLimits.map((n) => (
+            <option key={n} value={n}>
+              {n ? n.toLocaleString() + " tokens" : "Daily allocation only"}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>
+        All auto probes share these limits. Numerical scans continue after
+        reviews stop.
+        {a.runTokenLimit > 0 && (
+          <>
+            {" "}
+            Up to {runBalance.toLocaleString()} tokens available from today's
+            allocation. Reviews stop if the next reserve won't fit. Actual usage
+            can exceed the estimate.
+          </>
+        )}
+      </p>
+      {usesRadio(scanMode) && (!a.ready || a.offline) && (
+        <p>Waiting for network data to estimate radio reviews.</p>
+      )}
+      {usesRadio(scanMode) && a.ready && !a.offline && (
+        <RadioReviewEstimate
+          a={a}
+          filter={selectedFilter}
+          balance={runBalance}
+        />
+      )}
+      {previewPlanets &&
+        (reviewCandidates.length ? (
+          <div>
+            <p>
+              Upcoming AI review estimates in launch order. Parallel probes may
+              finish in a different order.
+            </p>
+            {unknownReserves > 0 && (
+              <p role="status">
+                {unknownReserves} TESS{" "}
+                {unknownReserves === 1 ? "target needs" : "targets need"}{" "}
+                measurements before estimating tokens.
+                {reserves.length > 0 &&
+                  " Catalog totals exclude these reviews."}
+              </p>
+            )}
+            {estimatedRun.length > 0 && (
+              <p role="status">
+                Up to {estimatedRun.length} catalog{" "}
+                {estimatedRun.length === 1 ? "review" : "reviews"} ·{" "}
+                {runTotal.toLocaleString()} tokens estimated using the largest
+                prompts first.
+                {runFits < estimatedRun.length && (
+                  <>
+                    {" "}
+                    Only {runFits} fit in that order. Actual usage and
+                    completion order can change the count.
+                  </>
+                )}
+              </p>
+            )}
+            {reviewCandidates.slice(0, a.slots).map((target) => {
+              const reserve = catalogReserve(target, c.provider)
+              if (reserve === undefined)
+                return (
+                  <p key={target.hostname}>
+                    {target.hostname} · Pending TESS analysis
+                  </p>
+                )
+              return (
+                <p key={target.hostname}>
+                  {target.hostname} · {reserve.toLocaleString()} tokens to
+                  reserve
+                  {reserve > runBalance && " · Exceeds available budget"}
+                </p>
+              )
+            })}
+          </div>
+        ) : (
+          <p role="status">
+            No systems in this scan match the AI review filter.
+          </p>
+        ))}
+    </>
+  )
   const list =
     mode === "Log"
       ? Object.keys(a.records)
@@ -4684,155 +4842,7 @@ export function Survey({
               Include enabled AI reviews
             </label>
           )}
-          {a.credits > 0 && includeAI && (
-            <>
-              {options.length > 1 && (
-                <label>
-                  Review
-                  <select
-                    aria-label="AI review targets"
-                    style={{ flex: 1, minWidth: 0 }}
-                    value={selectedFilter}
-                    onChange={(e) =>
-                      setReviewFilter(e.target.value as ReviewFilter)
-                    }
-                  >
-                    {options.map((key) => (
-                      <option key={key} value={key}>
-                        {reviewFilters[key]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {selectedFilter !== "all" && (
-                <p>
-                  {selectedFilter === "no-control-100"
-                    ? widerCheck
-                    : selectedFilter === "unmatched"
-                      ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
-                      : selectedFilter === "flags"
-                        ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
-                        : "Only systems matching the size and starlight screen go to the model. " +
-                          (selectedFilter === "published"
-                            ? "Requires a published radius."
-                            : "Includes estimated radii.")}{" "}
-                  Other results stay out of the AI queue and use no tokens.
-                </p>
-              )}
-              <label>
-                AI review limit
-                <select
-                  aria-label="AI review limit"
-                  style={{ flex: 1 }}
-                  value={a.reviewLimit}
-                  onChange={(e) => a.setReviewLimit(Number(e.target.value))}
-                >
-                  {reviewLimits.map((n) => (
-                    <option key={n} value={n}>
-                      {n
-                        ? n + (n === 1 ? " review" : " reviews")
-                        : "No count limit"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Run token budget
-                <select
-                  aria-label="Run token budget"
-                  style={{ flex: 1, minWidth: 0 }}
-                  value={a.runTokenLimit}
-                  onChange={(e) => a.setRunTokenLimit(Number(e.target.value))}
-                >
-                  {runTokenLimits.map((n) => (
-                    <option key={n} value={n}>
-                      {n
-                        ? n.toLocaleString() + " tokens"
-                        : "Daily allocation only"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p>
-                All auto probes share these limits. Numerical scans continue
-                after reviews stop.
-                {a.runTokenLimit > 0 && (
-                  <>
-                    {" "}
-                    Up to{" "}
-                    {Math.min(a.runTokenLimit, a.credits).toLocaleString()}{" "}
-                    tokens available from today's allocation. Reviews stop if
-                    the next reserve won't fit. Actual usage can exceed the
-                    estimate.
-                  </>
-                )}
-              </p>
-              {usesRadio(scanMode) && a.ready && !a.offline && (
-                <RadioReviewEstimate
-                  a={a}
-                  filter={selectedFilter}
-                  balance={runBalance}
-                />
-              )}
-              {previewPlanets &&
-                (reviewCandidates.length ? (
-                  <div>
-                    <p>
-                      Upcoming AI review estimates in launch order. Parallel
-                      probes may finish in a different order.
-                    </p>
-                    {unknownReserves > 0 && (
-                      <p role="status">
-                        {unknownReserves} TESS{" "}
-                        {unknownReserves === 1
-                          ? "target needs"
-                          : "targets need"}{" "}
-                        measurements before estimating tokens.
-                        {reserves.length > 0 &&
-                          " Catalog totals exclude these reviews."}
-                      </p>
-                    )}
-                    {estimatedRun.length > 0 && (
-                      <p role="status">
-                        Up to {estimatedRun.length} catalog{" "}
-                        {estimatedRun.length === 1 ? "review" : "reviews"} ·{" "}
-                        {runTotal.toLocaleString()} tokens estimated using the
-                        largest prompts first.
-                        {runFits < estimatedRun.length && (
-                          <>
-                            {" "}
-                            Only {runFits} fit in that order. Actual usage and
-                            completion order can change the count.
-                          </>
-                        )}
-                      </p>
-                    )}
-                    {reviewCandidates.slice(0, a.slots).map((target) => {
-                      const reserve = catalogReserve(target, c.provider)
-                      if (reserve === undefined)
-                        return (
-                          <p key={target.hostname}>
-                            {target.hostname} · Pending TESS analysis
-                          </p>
-                        )
-                      return (
-                        <p key={target.hostname}>
-                          {target.hostname} · {reserve.toLocaleString()} tokens
-                          to reserve
-                          {reserve > runBalance &&
-                            " · Exceeds available budget"}
-                        </p>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <p role="status">
-                    No systems in this scan match the AI review filter.
-                  </p>
-                ))}
-            </>
-          )}
+          {a.credits > 0 && includeAI && reviewPlan}
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
@@ -5342,6 +5352,39 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {planBeforeApproval && (
+                    <details
+                      className="autoScan"
+                      onToggle={(event) => {
+                        if (event.target === event.currentTarget)
+                          setPlanning(event.currentTarget.open)
+                      }}
+                    >
+                      <summary>Plan automatic reviews</summary>
+                      {planning && (
+                        <>
+                          <p>
+                            {scanMode === "Priority" ? "Verify + radio" : scanMode}
+                            {" · "}
+                            {a.scanLimit ? "Scan limit " + a.scanLimit : "All available"}
+                            {" · "}
+                            {remaining.toLocaleString()} tokens left today
+                          </p>
+                          <p>
+                            Planning uses no tokens. These settings apply to
+                            Auto scan in this tab until reload or sign-in.
+                            These limits exclude manual reviews and saved
+                            batches. All share today's allocation.
+                          </p>
+                          {reviewPlan}
+                          <p>
+                            To use this plan, enable automatic reviews, then
+                            check Include enabled AI reviews before Auto scan.
+                          </p>
+                        </>
+                      )}
+                    </details>
+                  )}
                   {loopback &&
                     c.provider === "ChatGPT" &&
                     !a.runReview &&

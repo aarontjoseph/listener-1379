@@ -1483,6 +1483,63 @@ test(
       },
     )
     await t.test(
+      "plan automatic reviews before approval without spending or enabling probes",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const writes = []
+        p.on("request", (r) => {
+          const path = new URL(r.url()).pathname
+          if (r.method() === "POST" && path !== "/api/chat/status")
+            writes.push(path)
+        })
+        await p.goto(origin)
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("5")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const budget = p.getByPlaceholder("Enter your total")
+        const share = p.getByLabel("Share for Listener")
+        assert.equal(await share.inputValue(), "20")
+        const plan = p.getByText("Plan automatic reviews", { exact: true })
+        await plan.click()
+        await p
+          .getByText(/Planets · Scan limit 5 · 0 tokens left today/)
+          .waitFor()
+        const limit = p.getByLabel("AI review limit")
+        const cap = p.getByLabel("Run token budget", { exact: true })
+        const totals = p.getByText(/Up to 1 catalog review ·/)
+        await limit.selectOption("1")
+        await cap.selectOption("1000")
+        await budget.fill("50000")
+        await p.getByText(/Scan limit 5 · 10,000 tokens left today/).waitFor()
+        assert.match(await totals.innerText(), /Only 0 fit/)
+        await cap.selectOption("10000")
+        const estimate = await totals.innerText()
+        assert.doesNotMatch(estimate, /Only 0 fit/)
+        await share.fill("1")
+        await p.getByText(/Scan limit 5 · 500 tokens left today/).waitFor()
+        assert.match(await totals.innerText(), /Only 0 fit/)
+        await share.fill("20")
+        await plan.click()
+        await limit.waitFor({ state: "detached" })
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        assert.deepEqual(writes, [])
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const include = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await include.isChecked(), false)
+        await include.check()
+        assert.equal(await limit.inputValue(), "1")
+        assert.equal(await cap.inputValue(), "10000")
+        assert.equal(await totals.innerText(), estimate)
+        assert.equal(reviews.length, before)
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "parallel probes share one AI review limit and keep scanning when reviews stop",
       async () => {
         const p = await page(390, 844)
@@ -4034,15 +4091,24 @@ test(
           runs.push(row)
           return r.fulfill({ json: row })
         })
-        await p.goto(origin + "/?setup=ai")
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        await p.getByText("AI setup", { exact: true }).click()
         await p.getByText(/ChatGPT connected/).waitFor()
         await p.getByPlaceholder("Enter your total").fill("100000")
-        await p.getByText("Enable automatic reviews", { exact: true }).click()
-        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
-        const filter = p.getByLabel("Repeat checks", { exact: true })
         const estimate = p.getByRole("group", { name: "Radio review estimate" })
+        await p.getByText("Plan automatic reviews", { exact: true }).click()
+        await p.getByLabel("AI review targets").selectOption("no-control-100")
+        await estimate.getByText(/Up to 2 cadence repeat reviews/).waitFor()
+        assert.deepEqual(claims, [])
+        assert.equal(reviews.length, before)
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const filter = p.getByLabel("Repeat checks", { exact: true })
         const include = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await include.isChecked(), false)
         await include.check()
+        assert.equal(await p.getByLabel("AI review targets").inputValue(), "no-control-100")
+        await p.getByLabel("AI review targets").selectOption("all")
         await estimate
           .getByText(/1 HIP repeat check needs local timing/)
           .waitFor()
