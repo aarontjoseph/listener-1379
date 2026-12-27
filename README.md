@@ -372,6 +372,7 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 
 - WINDOWS sets a shared limit of 1 to 400 windows. PROBES sets 1–3 concurrent assignments under the same pilot. Each probe can take another window one second after its own validated result, even if another probe is still downloading. In-flight assignments count toward the limit. An empty claim releases its slot and the probe waits for the rest of the fleet to finish. On a failed task, new launches stop while existing reservations finish or are released. With multiple probes, each active window gets a Node worker thread for checksum verification and numerical analysis. Only the coordinator handles the pilot session. TEAM_CODE assigns future work to a public group. Use a separate private session path for each independent volunteer machine. Do not multiply identities to claim verification credit.
 - WAIT_FOR_WORK=1 polls an empty queue every 60 seconds until the window limit, time limit or Ctrl+C. It requires a persistent session. Otherwise the worker stops early when no windows are available.
+- Set `NEW_FLAGS_ONLY=1` with `VERIFY=1`, `WAIT_FOR_WORK=1` and `RUN_MINUTES` between 2 and 1440 to watch for new radio flags. The worker skips every window measured in its starting snapshot, even if an old flag later receives a repeat or a lease expires. The first poll is one minute later. Campaign, star and repeat filters still apply. Each launch requests an exact window. Fixed registries and individual window numbers are incompatible with this mode.
 - RUN_MINUTES optionally limits new assignments to 1–1440 minutes from worker startup. For example, WINDOWS=100 and RUN_MINUTES=30 allow up to 100 windows with no new claims after 30 minutes. Time asleep counts toward the limit. Moving the system clock backward cannot extend the elapsed-time limit. Already assigned windows finish and can take the run past the deadline.
 - Ctrl+C requests immediate cancellation by default. Set `FINISH_ON_STOP=1` to finish assigned windows and save requested exports before exiting. The first Ctrl+C or SIGTERM stops new claims and wakes an idle worker. Claims already sent can still complete and earn credit. Press Ctrl+C again to cancel immediately. Allow the worker to exit before closing the terminal or shutting down a container.
 - Set CAMPAIGN to `hip35136-v1` or `cadence-v1` to dedicate a machine to that dataset. Leave it unset to accept either. TARGET_STAR must belong to the selected campaign. The filter also applies to independent repeats and priority fallback. The worker checks the assignment before downloading data and logs the campaign key for each validated submission.
@@ -382,6 +383,21 @@ Use `npm run worker` to claim, analyze and submit one real observation on the lo
 - If another process fills the last pilot slot during a claim, a continuous worker checks the network snapshot before waiting. Once it confirms all three slots are busy, it finishes assigned work and checks capacity once a minute. A rejected assignment leaves the window budget available. After a slot opens, filtered repeats are reconsidered under the original selection rules. An unexpected pilot change stops the worker.
 
 When a worker restarts, it checks the saved session with a read-only request before joining a team or claiming work. An expired session or a different pilot in a newly saved session stops the worker and leaves the file intact. Older session files still work when the server recognizes the cookie. Check the server and session path before restarting. A new guest cannot recover an expired guest's identity and must never repeat that participant's own work.
+
+To keep two CPU probes available for up to five new flags over 15 minutes, use a fresh PowerShell terminal in the worker folder with your local Listener server running.
+
+```powershell
+$env:VERIFY = "1"
+$env:WAIT_FOR_WORK = "1"
+$env:NEW_FLAGS_ONLY = "1"
+$env:RUN_MINUTES = "15"
+$env:PROBES = "2"
+$env:WINDOWS = "5"
+node worker.mjs --plan
+node worker.mjs
+```
+
+The preview shows `excludedWindows` and an empty first wave. The actual run takes its own starting snapshot. Restarting excludes any flags that appeared while the worker was stopped. Set `NEW_FLAGS_ONLY=0` to include existing flags again. This numerical worker uses no model tokens.
 
 ### Select which flags to repeat
 

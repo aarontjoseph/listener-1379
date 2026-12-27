@@ -2711,6 +2711,81 @@ test("graceful CPU stop drains concurrent claims and writes a checked registry w
   assert.equal(await work(config), 0)
   assert.equal(claims, 2)
 })
+test("new flag CPU watch excludes existing measurements and claims only later flags", async (t) => {
+  const { syncBuiltinESMExports } = await import("node:module")
+  const timers = (await import("node:timers/promises")).default
+  const dir = mkdtempSync(join(tmpdir(), "listener-watch-"))
+  const sessionFile = join(dir, "pilot.session")
+  const player = "Returning"
+  const origin = "http://127.0.0.1:5190"
+  writeFileSync(sessionFile, JSON.stringify({
+    origin, player, cookie: "listener=" + "a".repeat(48),
+  }))
+  const waits = [], claims = [], logs = []
+  const row = (id, player = "Original") => ({
+    id, player, at: 1, result: compare(section(cadences, id), id),
+  })
+  const runs = [row(262)]
+  const finish = new AbortController()
+  const clock = t.mock.method(timers, "setTimeout", async (ms) => {
+    waits.push(ms)
+    assert.ok(waits.length <= 3)
+    if (waits.length === 1) runs.push(row(262, "Another"))
+    if (waits.length === 2) runs.push(row(288))
+    if (waits.length === 3) finish.abort()
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    clock.mock.restore()
+    syncBuiltinESMExports()
+    unlinkSync(sessionFile)
+    rmdirSync(dir)
+  })
+  let reads = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname
+    if (action === "/api/state") {
+      reads++
+      const active = waits.length ? [] : [{ id: 262, player }]
+      return Response.json({ player, runs, active })
+    }
+    if (action === "/api/claim") {
+      const body = JSON.parse(options.body)
+      claims.push(body.id)
+      assert.equal(waits.length, 2)
+      assert.equal(body.verify, true)
+      assert.equal(body.expectedPlayer, player)
+      assert.equal(body.id, 288)
+      return Response.json({ ...body, player, expires: Date.now() + 60000 })
+    }
+    if (action === "/api/cadence/288") return Response.json(section(cadences, 288))
+    if (action === "/api/submit") return Response.json({ result: row(288).result, points: 25 })
+    throw Error("Unexpected action " + action)
+  })
+  const config = {
+    origin, sessionFile, newFlagsOnly: true, continuous: true, verify: true,
+    minutes: 5, slots: 2, campaign: "cadence-v1", log: (row) => logs.push(row),
+  }
+  for (const invalid of [
+    { continuous: false }, { verify: "priority" }, { verify: false },
+    { minutes: undefined }, { minutes: 1 }, { verifyWindow: 263 },
+    { verifyRegistry: "file" }, { newFlagsOnly: "yes" },
+  ]) await assert.rejects(work({ ...config, ...invalid }), /NEW_FLAGS_ONLY/)
+  assert.equal(reads, 0)
+  const preview = await work({ ...config, plan: true })
+  assert.equal(preview.excludedWindows, 1)
+  assert.equal(preview.launchableNow, 0)
+  assert.equal(preview.next, null)
+  assert.deepEqual(waits, [])
+  assert.equal(await work(config), 1)
+  assert.deepEqual(waits, [60000, 60000])
+  assert.equal(reads, 4)
+  assert.deepEqual(claims, [288])
+  assert.equal(logs[1].window, 289)
+  assert.equal(await work({ ...config, finishSignal: finish.signal }), 0)
+  assert.equal(logs[2].excludedWindows, 2)
+  assert.deepEqual(claims, [288])
+})
 test("continuous CPU workers wait out a competing pilot claim and retry the same filtered flag", async (t) => {
   const { syncBuiltinESMExports } = await import("node:module")
   const timers = (await import("node:timers/promises")).default

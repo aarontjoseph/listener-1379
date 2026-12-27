@@ -53,6 +53,7 @@ export async function work({
   slots = 1,
   team,
   continuous = false,
+  newFlagsOnly = false,
   minutes,
   host,
   campaign,
@@ -126,6 +127,14 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  if (
+    typeof newFlagsOnly !== "boolean" ||
+    (newFlagsOnly && (!continuous || verify !== true || !(minutes >= 2) ||
+      exact || verifyRegistry !== undefined))
+  )
+    throw Error(
+      "NEW_FLAGS_ONLY=1 requires VERIFY=1, WAIT_FOR_WORK=1, RUN_MINUTES of at least 2 and no fixed window or registry. Set 0 to disable.",
+    )
   const filtered = verifyFilter !== "all"
   if (verifyRegistry !== undefined && (verify !== true || exact || continuous))
     throw Error(
@@ -135,7 +144,7 @@ export async function work({
     verifyRegistry === undefined
       ? null
       : readSelection(verifyRegistry, range, host)
-  const scoped = filtered || selection !== null
+  const scoped = newFlagsOnly || filtered || selection !== null
   if (
     filtered &&
     (!verify ||
@@ -296,9 +305,21 @@ export async function work({
     const busy = state.active.filter((r) => r.player === state.player).length
     return Math.max(0, Math.min(slots, 3 - busy))
   }
+  // Capture every measured window, including those temporarily unavailable
+  // to this pilot. A released lease or another repeat cannot make one new.
+  const baseline = new Set()
+  function startWatch(state) {
+    if (!Array.isArray(state.runs) || state.runs.some((r) =>
+      !Number.isInteger(r?.id) || r.id < 0 || r.id >= total))
+      throw Error("Cannot establish the initial window list. Check the network snapshot.")
+    for (const { id } of state.runs)
+      if (contains(range, id) && (!host || hostFor(id) === host)) baseline.add(id)
+    return { newFlagsOnly: true, excludedWindows: baseline.size, pollSeconds: 60 }
+  }
   if (plan) {
     // Read once without joining as a guest or changing the saved session.
     const state = resumed ?? (await request("state"))
+    const watch = newFlagsOnly ? startWatch(state) : undefined
     const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
     const { rows, checks } = campaignCoverage(state, range)
     const repeats = verify ? repeatCandidates(state, checks) : []
@@ -326,6 +347,7 @@ export async function work({
     }
     return {
       mode: "read-only",
+      ...watch,
       session: cookie ? "resumed" : "new guest",
       firstPasses,
       repeatChecks: repeats.length,
@@ -347,6 +369,12 @@ export async function work({
     ? { player: resumed.player }
     : await request("pilot", {})
   if (finishSignal?.aborted) return 0
+  if (newFlagsOnly) {
+    const state = resumed ?? (await request("state"))
+    if (state.player !== pilot.player)
+      throw Error("Pilot changed before starting watch.")
+    log(startWatch(state))
+  }
   if (exact) {
     // Check older servers too. Never silently turn a targeted repeat into
     // a first pass, a different investigation or a poll for future work.
@@ -391,6 +419,7 @@ export async function work({
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
     return checks.filter(
       (id) =>
+        !baseline.has(id) &&
         (!exact || id === verifyWindow - 1) &&
         (!selection || selection.has(id)) &&
         contains(range, id) &&
@@ -669,6 +698,9 @@ export async function work({
     }
   }
   let failedProbe
+  // The starting snapshot cannot contain any new work. Busy pilots already
+  // wait below before checking capacity, so avoid a second delay for them.
+  if (newFlagsOnly && capacity && remainingMs()) await waitForLaunch(60000)
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
@@ -789,6 +821,12 @@ if (
           ? undefined
           : Number(process.env.RUN_MINUTES),
       continuous: process.env.WAIT_FOR_WORK === "1",
+      newFlagsOnly:
+        process.env.NEW_FLAGS_ONLY === "1"
+          ? true
+          : (process.env.NEW_FLAGS_ONLY ?? "0") === "0"
+            ? false
+            : process.env.NEW_FLAGS_ONLY,
       stopOnFlag:
         process.env.STOP_ON_FLAG === "1"
           ? true
