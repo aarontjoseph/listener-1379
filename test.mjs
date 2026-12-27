@@ -4338,8 +4338,32 @@ test("team reports reproduce only assigned catalog screens, including partial an
     ),
   )
 })
+test("probe acceleration and exhaust spacing use distance along the projected arc", async () => {
+  const { measureArc, arcPose } = await import("./routes.ts")
+  for (const [length, bend, flare] of [
+    [0, 91.8, 54], [0.25, -55, 53.5], [20, 78.8, 21.4],
+    [53, -57, 0.018], [200, 80, 0], [3000, -340, 0],
+  ]) {
+    const arc = measureArc(length, bend, flare)
+    assert.deepEqual(arc.at(-1), arcPose(length, bend, 0, flare))
+    assert.deepEqual(arc.at(arc.total + 1), arcPose(length, bend, 1, flare))
+    // Compare sampled travel against an independent high-resolution walk.
+    let previous = arc.at(0), distance = 0
+    for (let i = 1; i <= 4096; i++) {
+      const point = arcPose(length, bend, i / 4096, flare)
+      distance += Math.hypot(point.x - previous.x, point.y - previous.y)
+      previous = point
+      if (i % 31 === 0) {
+        const actual = arc.at(distance)
+        assert.ok(Math.hypot(point.x - actual.x, point.y - actual.y) < 0.06)
+      }
+    }
+    assert.ok(Math.abs(arc.total - distance) < 0.05)
+  }
+})
 test("dotted paths appear only for the active target", async (t) => {
-  const { drawNetwork, paths, arcPose, launch } = await import("./routes.ts")
+  const { drawNetwork, paths, arcPose, launch, measureArc, flightDuration } =
+    await import("./routes.ts")
   assert.equal(arcPose(200, 80, 0).x, 0)
   assert.equal(arcPose(200, 80, 0.5).y, 40)
   assert.equal(arcPose(200, 80, 1).y, 0)
@@ -4354,12 +4378,16 @@ test("dotted paths appear only for the active target", async (t) => {
   })
   const bends = []
   const closeRoutes = []
+  const wake = []
+  let marker
   let dashes = 0,
     arcs = 0,
     clears = 0
   const context = new Proxy(
     {
       createRadialGradient: () => ({ addColorStop() {} }),
+      translate: (x, y) => { marker = { x, y } },
+      arc: (x, y) => wake.push({ x, y }),
       setLineDash: (pattern) => {
         if (pattern.length) dashes++
       },
@@ -4435,6 +4463,7 @@ test("dotted paths appear only for the active target", async (t) => {
   // The dotted path, heading and moving marker must still agree.
   const land = launch("b", ship)
   for (const length of [0, 0.25, 20, 53]) {
+    wake.length = 0
     assert.equal(draw(500, 400 + length), true)
     const [x1, y1, x2, y2, end, h] = closeRoutes.at(-1)
     assert.equal(end, length)
@@ -4443,6 +4472,17 @@ test("dotted paths appear only for the active target", async (t) => {
     const bend = y1 * 1.5
     const flare = length / 3 - x1
     assert.ok(Math.abs(bend) > 50)
+    const arc = measureArc(length, bend, flare)
+    const elapsed = 500 / flightDuration
+    const travelled = arc.total * elapsed * (0.55 + 0.45 * elapsed)
+    const close = (actual, point) =>
+      assert.ok(Math.hypot(actual.x - point.x, actual.y - point.y) < 1e-8)
+    close(marker, arc.at(travelled))
+    // First eight circles are the solar system. The wake begins behind
+    // the probe, never before its launch point.
+    const trail = wake.slice(8)
+    assert.equal(trail.length, Math.min(15, Math.floor((travelled - 9) / 3) + 1))
+    trail.forEach((dot, j) => close(dot, arc.at(travelled - 9 - j * 3)))
     for (const u of [0, 0.25, 0.5, 0.75, 1]) {
       const pose = arcPose(length, bend, u, flare)
       const v = 1 - u

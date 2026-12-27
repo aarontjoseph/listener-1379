@@ -44,6 +44,38 @@ export function arcPose(length: number, bend: number, t: number, flare = 0) {
     speed: Math.hypot(dx, dy),
   }
 }
+// Equal steps in the Bézier parameter cover very different distances,
+// especially where the projected route loops back near Sol. Measure the
+// curve once and use the same distance scale for the probe and its wake.
+export function measureArc(length: number, bend: number, flare = 0) {
+  const steps = 96
+  const distances = new Float64Array(steps + 1)
+  let x = 0,
+    y = 0
+  for (let i = 1; i <= steps; i++) {
+    const next = arcPose(length, bend, i / steps, flare)
+    distances[i] = distances[i - 1] + Math.hypot(next.x - x, next.y - y)
+    x = next.x
+    y = next.y
+  }
+  const total = distances[steps]
+  function at(distance: number) {
+    if (distance <= 0) return arcPose(length, bend, 0, flare)
+    if (distance >= total) return arcPose(length, bend, 1, flare)
+    let lo = 0,
+      hi = steps
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (distances[mid] <= distance) lo = mid
+      else hi = mid
+    }
+    const fraction =
+      (distance - distances[lo]) / (distances[hi] - distances[lo])
+    return arcPose(length, bend, (lo + fraction) / steps, flare)
+  }
+  return { length, bend, flare, total, at }
+}
+const flightArcs = new WeakMap<Flight, ReturnType<typeof measureArc>>()
 export function drawNetwork(
   canvas: HTMLCanvasElement,
   w: number,
@@ -122,7 +154,9 @@ export function drawNetwork(
       const bend =
         // Missions can share a target with the three survey probes.
         (flight.lane % 2 ? -1 : 1) *
-        (flight.lane < 2 ? 1 : (0.4 + 0.2 * near) / Math.floor(flight.lane / 2)) *
+        (flight.lane < 2
+          ? 1
+          : (0.4 + 0.2 * near) / Math.floor(flight.lane / 2)) *
         (i % 2 === 0 ? -1 : 1) *
         Math.min(
           Math.max(
@@ -160,17 +194,24 @@ export function drawNetwork(
           ),
         )
         if (t < 1) animating = true
-        const progress = t * (0.55 + 0.45 * t)
-        const pose = arcPose(length, bend, progress, flare)
+        let arc = flightArcs.get(flight)
+        if (
+          !arc ||
+          arc.length !== length ||
+          arc.bend !== bend ||
+          arc.flare !== flare
+        ) {
+          arc = measureArc(length, bend, flare)
+          flightArcs.set(flight, arc)
+        }
+        const progress = arc.total * t * (0.55 + 0.45 * t)
+        const pose = arc.at(progress)
         g.setLineDash([])
         g.fillStyle = flight.engine
-        let u = progress,
-          speed = pose.speed
         for (let j = 1; j <= 15; j++) {
-          u -= (j === 1 ? 9 : 3) / Math.max(1, speed)
-          if (u < 0) break
-          const dot = arcPose(length, bend, u, flare)
-          speed = dot.speed
+          const distance = progress - 9 - (j - 1) * 3
+          if (distance < 0) break
+          const dot = arc.at(distance)
           g.globalAlpha = 0.65 * (1 - j / 16)
           g.beginPath()
           g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)
