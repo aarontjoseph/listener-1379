@@ -2243,6 +2243,19 @@ test("worker plans predict scoped work without creating pilots, taking leases or
       session: "new guest",
       firstPasses: 4,
       repeatChecks: 2,
+      systems: [
+        {
+          host: "51 Peg",
+          windows: 9,
+          measured: 3,
+          activeFirstPasses: 2,
+          activeRepeatProbes: 0,
+          flagged: 2,
+          repeated: 0,
+          firstPasses: 4,
+          repeatChecks: 2,
+        },
+      ],
       launchableNow: 3,
       firstWave: [
         { window: 263, host: "51 Peg", task: "repeat" },
@@ -2257,6 +2270,9 @@ test("worker plans predict scoped work without creating pilots, taking leases or
     const returning = await work(config)
     assert.equal(reads, 2)
     assert.equal(returning.repeatChecks, 1)
+    assert.deepEqual(returning.systems, [
+      { ...guest.systems[0], repeatChecks: 1 },
+    ])
     assert.equal(returning.launchableNow, 1)
     assert.equal(returning.next.window, 264)
     assert.deepEqual(returning.firstWave, [returning.next])
@@ -2265,6 +2281,9 @@ test("worker plans predict scoped work without creating pilots, taking leases or
     assert.equal(exact.next, null)
     assert.deepEqual(exact.firstWave, [])
     assert.equal(exact.eligibleWithinLimit, 0)
+    assert.deepEqual(exact.systems, [
+      { ...guest.systems[0], firstPasses: 0, repeatChecks: 0 },
+    ])
     const first = await work({ ...config, verify: false })
     assert.deepEqual(first.next, { window: 259, host: "51 Peg", task: "first pass" })
     assert.equal(reads, 4)
@@ -2363,6 +2382,12 @@ test("filtered CPU probes share a snapshot and repeat only eligible archive clas
   const strict = { ...config, verifyFilter: "no-control-100", limit: 3 }
   const preview = await work({ ...strict, plan: true })
   assert.equal(preview.repeatChecks, 1)
+  assert.deepEqual(
+    preview.systems.filter((s) => s.repeatChecks).map((s) => s.host),
+    ["51 Peg"],
+  )
+  assert.ok(preview.systems.every((s) => s.firstPasses === 0))
+  assert.equal(preview.systems.reduce((n, s) => n + s.activeRepeatProbes, 0), 1)
   assert.equal(preview.next.window, 263)
   assert.equal(await work(strict), 1)
   assert.equal(claims.at(-1).id, 262)

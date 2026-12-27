@@ -42,6 +42,8 @@ try {
     return JSON.parse(stdout)
   }
   const initial = await preview()
+  assert.equal(initial.systems.length, windows / 9)
+  assert.ok(initial.systems.every((s) => s.measured === 0 && s.firstPasses === 9))
   assert.equal(initial.firstPasses, windows)
   assert.equal(initial.launchableNow, 3)
   assert.deepEqual(initial.firstWave.map((r) => r.window), [257, 266, 275])
@@ -98,6 +100,9 @@ try {
   assert.ok(flags > 0)
   const repeats = await preview()
   const eligible = first.filter((r) => r.result.hits && r.team !== "FLEET-0")
+  assert.ok(repeats.systems.every((s) => s.measured === 9 && !s.firstPasses))
+  assert.equal(repeats.systems.reduce((n, s) => n + s.flagged, 0), flags)
+  assert.equal(repeats.systems.reduce((n, s) => n + s.repeatChecks, 0), eligible.length)
   const waveSize = Math.min(3, eligible.length)
   assert.equal(repeats.repeatChecks, eligible.length)
   assert.equal(repeats.firstWave.length, waveSize)
@@ -146,6 +151,10 @@ try {
   assert.equal(finished.eligibleWithinLimit, 0)
   assert.equal(finished.next, null)
   assert.deepEqual(finished.firstWave, [])
+  assert.equal(finished.systems.reduce((n, s) => n + s.repeated, 0), flags)
+  assert.ok(finished.systems.every((s) =>
+    !s.activeFirstPasses && !s.activeRepeatProbes && !s.repeatChecks
+  ))
   console.log(
     JSON.stringify({
       processes,

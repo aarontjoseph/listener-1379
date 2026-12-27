@@ -17,7 +17,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch, matchesRepeat } from "./radio-review.ts"
-import { verificationWindows } from "./standings.ts"
+import { campaignCoverage, systemPlan, verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
 
 // Only use the validated window IDs and measurement predicates. The report
@@ -300,11 +300,13 @@ export async function work({
     // Read once without joining as a guest or changing the saved session.
     const state = resumed ?? (await request("state"))
     const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
-    const repeats = verify ? repeatCandidates(state) : []
-    let firstPasses = 0
-    if (verify !== true)
-      for (let id = range.start; id < range.end; id++)
-        if (!occupied.has(id) && (!host || hostFor(id) === host)) firstPasses++
+    const { rows, checks } = campaignCoverage(state, range)
+    const repeats = verify ? repeatCandidates(state, checks) : []
+    // Keep coverage visible even when a filter leaves this pilot no work.
+    const systems = systemPlan(rows, repeats, verify !== true).filter(
+      (row) => !host || row.host === host,
+    )
+    const firstPasses = systems.reduce((n, row) => n + row.firstPasses, 0)
     const available = firstPasses + repeats.length
     const freeSlots = freeProbes(state)
     const launchableNow = Math.min(freeSlots, limit, available)
@@ -327,6 +329,7 @@ export async function work({
       session: cookie ? "resumed" : "new guest",
       firstPasses,
       repeatChecks: repeats.length,
+      systems,
       launchableNow,
       firstWave: forecast.slice(0, launchableNow),
       eligibleWithinLimit: Math.min(limit, available),
@@ -375,7 +378,7 @@ export async function work({
     })
     return reading
   }
-  function repeatCandidates(state) {
+  function repeatCandidates(state, checks = verificationWindows(state)) {
     if (selection) {
       for (const row of state.runs) {
         const matches = selection.get(row.id)
@@ -386,7 +389,7 @@ export async function work({
       }
     }
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
-    return verificationWindows(state).filter(
+    return checks.filter(
       (id) =>
         (!exact || id === verifyWindow - 1) &&
         (!selection || selection.has(id)) &&

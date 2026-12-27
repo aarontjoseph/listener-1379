@@ -56,6 +56,20 @@
   line-height: 1.4;
   margin: 6px 0 0;
 }
+.survey .autoScan button.systemPlan {
+  display: grid;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 10px;
+  justify-content: start;
+  gap: 3px;
+  text-align: left;
+}
+.survey .autoScan .systemPlan span {
+  font-size: 12px;
+  font-weight: 400;
+  color: #c3dbdc;
+}
 .survey .autoScan label {
   display: flex;
   gap: 6px;

@@ -20,6 +20,7 @@ import { api, chatSetup, ClaimDeferred, useResearch } from "./expedition"
 import "./survey.css"
 import {
   campaignCoverage,
+  systemPlan,
   fleetSummary,
   verificationWindows,
 } from "./standings"
@@ -3813,6 +3814,36 @@ export function Survey({
   const { scanMode, scanType } = a
   const focusedRadio = a.radioFocus && a.coverage.get(a.radioFocus.hostname)
   const focusedChecks = scanMode === "Radio" ? focusedRadio?.eligible : a.checks
+  const systemChoices = useMemo(() => {
+    if (!usesRadio(scanMode) || a.radioFocus || !a.ready || a.offline) return []
+    return systemPlan(
+      a.coverage,
+      scanMode === "Radio" ? [] : a.plannedChecks,
+      scanMode === "Radio" || scanMode === "Priority",
+    )
+      .filter((r) => a.campaignHosts.has(r.host))
+      .sort(
+        (x, y) =>
+          y.repeatChecks - x.repeatChecks ||
+          Number(!!y.firstPasses) - Number(!!x.firstPasses) ||
+          x.measured + x.activeFirstPasses - y.measured - y.activeFirstPasses ||
+          x.host.localeCompare(y.host),
+      )
+  }, [
+    scanMode,
+    a.radioFocus,
+    a.ready,
+    a.offline,
+    a.coverage,
+    a.plannedChecks,
+    a.campaignHosts,
+  ])
+  function focusSystem(host: string) {
+    const target = stars.find((t) => t.hostname === host) ?? null
+    setAutoAI(false)
+    a.setRadioFocus(target)
+    choose(target)
+  }
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
   const [planning, setPlanning] = useState(false)
@@ -4632,13 +4663,7 @@ export function Survey({
                   style={{ flex: 1, minWidth: 0 }}
                   disabled={!!a.queue.length}
                   value={a.radioFocus?.hostname ?? ""}
-                  onChange={(e) => {
-                    const target =
-                      stars.find((t) => t.hostname === e.target.value) ?? null
-                    setAutoAI(false)
-                    a.setRadioFocus(target)
-                    choose(target)
-                  }}
+                  onChange={(e) => focusSystem(e.target.value)}
                 >
                   <option value="">All campaign systems</option>
                   {centers
@@ -4687,6 +4712,41 @@ export function Survey({
                     <p>Watching will wait for a matching flag.</p>
                   ) : (
                     <p>No available launches in this selection.</p>
+                  )}
+                  {systemChoices.length > 0 && (
+                    <details>
+                      <summary>
+                        Compare systems · {systemChoices.length}
+                      </summary>
+                      <p>
+                        Select a system to center the map and narrow the scan.
+                        Counts reflect current filters before the scan limit.
+                      </p>
+                      {systemChoices.map((r) => (
+                        <button
+                          className="systemPlan"
+                          key={r.host}
+                          onClick={() => focusSystem(r.host)}
+                        >
+                          <b>
+                            {r.host} · {r.measured}/{r.windows} measured
+                          </b>
+                          <span>
+                            {r.firstPasses} first{" "}
+                            {r.firstPasses === 1 ? "pass" : "passes"} ·{" "}
+                            {r.repeatChecks} repeat{" "}
+                            {r.repeatChecks === 1 ? "check" : "checks"}
+                          </span>
+                          <span>
+                            {r.flagged} flagged · {r.repeated} repeated ·{" "}
+                            {r.activeFirstPasses + r.activeRepeatProbes} active{" "}
+                            {r.activeFirstPasses + r.activeRepeatProbes === 1
+                              ? "probe"
+                              : "probes"}
+                          </span>
+                        </button>
+                      ))}
+                    </details>
                   )}
                 </div>
               )}
@@ -5406,17 +5466,21 @@ export function Survey({
                       {planning && (
                         <>
                           <p>
-                            {scanMode === "Priority" ? "Verify + radio" : scanMode}
+                            {scanMode === "Priority"
+                              ? "Verify + radio"
+                              : scanMode}
                             {" · "}
-                            {a.scanLimit ? "Scan limit " + a.scanLimit : "All available"}
+                            {a.scanLimit
+                              ? "Scan limit " + a.scanLimit
+                              : "All available"}
                             {" · "}
                             {remaining.toLocaleString()} tokens left today
                           </p>
                           <p>
                             Planning uses no tokens. These settings apply to
-                            Auto scan in this tab. Check them again after sign-in.
-                            These limits exclude manual reviews and saved
-                            batches. All share today's allocation.
+                            Auto scan in this tab. Check them again after
+                            sign-in. These limits exclude manual reviews and
+                            saved batches. All share today's allocation.
                           </p>
                           {reviewPlan}
                           <p>
@@ -5904,7 +5968,9 @@ export function Survey({
                       )}
                       <ReviewInput review={entry.review} />
                       {entry.windowId !== undefined && (
-                        <button onClick={() => show("Inspect/" + entry.windowId)}>
+                        <button
+                          onClick={() => show("Inspect/" + entry.windowId)}
+                        >
                           Evidence · #{entry.windowId + 1}
                         </button>
                       )}

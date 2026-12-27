@@ -19,9 +19,12 @@ export type Coverage = {
   evidence?: number
 }
 // Leased repeats consume verification slots but never increase sky coverage.
-export function campaignCoverage(network: Snapshot) {
+export function campaignCoverage(
+  network: Snapshot,
+  range = { start: 0, end: total },
+) {
   const rows = new Map<string, Coverage>()
-  const checks = verificationWindows(network)
+  const checks = verificationWindows(network).filter((id) => contains(range, id))
   const eligible = new Set(checks)
   const live = new Map<number, number>()
   for (const r of network.active) live.set(r.id, (live.get(r.id) ?? 0) + 1)
@@ -33,7 +36,7 @@ export function campaignCoverage(network: Snapshot) {
     measured.set(run.id, pilots)
     if (run.result.hits) flagged.add(run.id)
   }
-  for (let id = 0; id < total; id++) {
+  for (let id = range.start; id < range.end; id++) {
     const host = hostFor(id)
     const row: Coverage = rows.get(host) ?? {
       windows: 0,
@@ -67,6 +70,32 @@ export function campaignCoverage(network: Snapshot) {
   }
   return { rows, checks }
 }
+
+// Coverage counts distinct windows. Only the last two counts depend on
+// the pilot, review filters and selected task type.
+export function systemPlan(
+  rows: ReadonlyMap<string, Coverage>,
+  checks: readonly number[],
+  allowFirst: boolean,
+) {
+  const eligible = new Map<string, number>()
+  for (const id of new Set(checks)) {
+    const host = hostFor(id)
+    eligible.set(host, (eligible.get(host) ?? 0) + 1)
+  }
+  return Array.from(rows, ([host, row]) => ({
+    host,
+    windows: row.windows,
+    measured: row.measured,
+    activeFirstPasses: row.windows - row.measured - row.free,
+    activeRepeatProbes: row.repeatProbes,
+    flagged: row.flagged,
+    repeated: row.repeated,
+    firstPasses: allowFirst ? row.free : 0,
+    repeatChecks: eligible.get(host) ?? 0,
+  }))
+}
+
 export function fleetSummary(row: Coverage) {
   return (
     row.probes +
