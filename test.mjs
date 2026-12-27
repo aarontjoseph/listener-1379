@@ -2995,6 +2995,64 @@ test("CPU time budget drains assigned windows and prevents late priority fallbac
   assert.deepEqual([claims, submits], [2, 1])
 })
 import { connection, readReview, modelChoices } from "./chatgpt.mjs"
+test("split provider receipts reconcile both review paths without counting token details twice", async () => {
+  const { receiptTokens, readProviderReview } = await import("./allocation.ts")
+  const responses = {
+    input_tokens: 125,
+    output_tokens: 25,
+    input_tokens_details: { cached_tokens: 40 },
+    output_tokens_details: { reasoning_tokens: 14 },
+  }
+  const chat = { prompt_tokens: 100, completion_tokens: 50 }
+  assert.equal(receiptTokens({ ...responses, total_tokens: 177 }), 177)
+  assert.equal(receiptTokens({ ...responses, ...chat }), 150)
+  assert.equal(receiptTokens({ ...responses, output_tokens: 0 }), 125)
+  for (const usage of [
+    null,
+    [],
+    {},
+    { input_tokens: 1 },
+    { completion_tokens: 1 },
+    { ...responses, output_tokens: "2" },
+    { ...chat, prompt_tokens: -1 },
+    { ...chat, completion_tokens: 0.5 },
+    { ...responses, total_tokens: null },
+    { ...chat, total_tokens: 0 },
+    { ...responses, input_tokens: Number.MAX_SAFE_INTEGER },
+    { ...responses, ...chat, prompt_tokens: 99 },
+    { input_tokens: 0, output_tokens: 0 },
+  ])
+    assert.equal(receiptTokens(usage), undefined)
+  const stream = (type) =>
+    readReview(
+      new Response(
+        'data: {"type":"response.output_text.delta","delta":"Repeat"}\n\n' +
+          "data: " +
+          JSON.stringify({ type, response: { usage: responses } }) +
+          "\n\n",
+      ).body,
+    )
+  assert.deepEqual(await stream("response.completed"), {
+    ai: "Repeat",
+    tokens: 150,
+  })
+  for (const type of ["response.failed", "response.incomplete", "error"])
+    await assert.rejects(stream(type), {
+      tokens: 150,
+      message: "Incomplete review",
+    })
+  const choices = [{ message: { content: "Repeat" } }]
+  assert.deepEqual(
+    await readProviderReview(Response.json({ choices, usage: chat })),
+    { ai: "Repeat", tokens: 150 },
+  )
+  await assert.rejects(
+    readProviderReview(
+      Response.json({ usage: chat, error: "PRIVATE" }, { status: 429 }),
+    ),
+    { tokens: 150 },
+  )
+})
 test("ChatGPT assembles split stream events and retains receipts without accepting partial reviews", async () => {
   const read = (wire) =>
     readReview(

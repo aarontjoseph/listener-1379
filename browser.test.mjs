@@ -124,7 +124,7 @@ test(
               return new Response(
                 'data: {"type":"response.output_text.delta","delta":"Repeat observation"}\r\n\r\n' +
                   'data: {"type":"response.completed",\r\n' +
-                  'data: "response":{"usage":{"total_tokens":91}}}',
+                  'data: "response":{"usage":{"input_tokens":71,"output_tokens":20,"output_tokens_details":{"reasoning_tokens":10}}}}',
               )
             }
             if (!url.endsWith("/token")) {

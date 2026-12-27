@@ -179,6 +179,30 @@ export function reportedTokens(tokens: unknown): tokens is number {
     typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
   )
 }
+// Only add complete, non-overlapping counters from a single provider receipt.
+// Cached and reasoning tokens are breakdowns, never additional line items.
+export function receiptTokens(usage: unknown): number | undefined {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return
+  const fields = usage as Record<string, unknown>
+  if (Object.hasOwn(fields, "total_tokens"))
+    return reportedTokens(fields.total_tokens) ? fields.total_tokens : undefined
+  let total: number | undefined
+  for (const [input, output] of [
+    ["input_tokens", "output_tokens"],
+    ["prompt_tokens", "completion_tokens"],
+  ]) {
+    if (!Object.hasOwn(fields, input) && !Object.hasOwn(fields, output))
+      continue
+    const a = fields[input],
+      b = fields[output]
+    if (!(a === 0 || reportedTokens(a)) || !(b === 0 || reportedTokens(b)))
+      return
+    const sum = a + b
+    if (!reportedTokens(sum) || (total !== undefined && total !== sum)) return
+    total = sum
+  }
+  return total
+}
 export class RunBudgetError extends Error {}
 export class IncompleteReview extends Error {
   readonly tokens?: number
@@ -202,14 +226,13 @@ export function completedReview(
       finish_reason?: unknown
       message?: { content?: unknown; refusal?: unknown }
     }[]
-    usage?: { total_tokens?: unknown }
+    usage?: unknown
     error?: unknown
   } | null,
 ) {
   const choice = Array.isArray(data?.choices) ? data.choices[0] : undefined
   const ai = choice?.message?.content
-  const total = data?.usage?.total_tokens
-  const tokens = reportedTokens(total) ? total : undefined
+  const tokens = receiptTokens(data?.usage)
   if (
     data?.error ||
     choice?.message?.refusal ||
@@ -256,11 +279,7 @@ export async function readProviderReview(response: Response, chat = false) {
   if (chat && !response.ok) return chatFailure(response)
   const data = await response.json().catch(() => null)
   if (!response.ok) {
-    const total = data?.usage?.total_tokens
-    throw new IncompleteReview(
-      reportedTokens(total) ? total : undefined,
-      response.status,
-    )
+    throw new IncompleteReview(receiptTokens(data?.usage), response.status)
   }
   return completedReview(
     chat

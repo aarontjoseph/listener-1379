@@ -85,7 +85,7 @@ test("portable backup captures committed WAL research, skips access records and 
   const zip = unzipSync(readFileSync("dist/listener-local.zip"))
   for (const [name, bytes] of Object.entries(zip)) {
     if (
-      !/^Listener\/[\w.-]+\.(mjs|json)$/.test(name) &&
+      !/^Listener\/[\w.-]+\.(mjs|ts|json)$/.test(name) &&
       !name.startsWith("Listener/node_modules/jose/")
     )
       continue

@@ -9,7 +9,7 @@ function add(file, name = file) {
   entries["Listener/" + name] = readFileSync(file)
 }
 for (const file of `
-listener.mjs server.mjs local-schema.mjs backup.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs
+listener.mjs server.mjs local-schema.mjs backup.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs allocation.ts
 worker.mjs standings.ts compute.mjs replay.mjs crosscheck.mjs verify-evidence.mjs registry.mjs verify-registry.mjs radio-audit.mjs radio-cluster.mjs radio-fingerprints.json benchmark-fleet.mjs
 timing-cluster.mjs cluster-hashes.json methods.ts data.mjs calibration.mjs calibrate-radio.mjs interval.mjs
 detector-check.mjs detector-trial.mjs channel-check.mjs CONTRIBUTING.md

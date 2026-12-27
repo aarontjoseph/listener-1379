@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto"
 import { createRemoteJWKSet, jwtVerify } from "jose"
+import { receiptTokens } from "./allocation.ts"
 
 const issuer = "https://auth.openai.com",
   resource = "https://api.openai.com/v1"
@@ -214,9 +215,7 @@ export async function readReview(stream) {
         event.type,
       )
     ) {
-      const total = event.response?.usage?.total_tokens
-      const tokens =
-        Number.isSafeInteger(total) && total > 0 ? total : undefined
+      const tokens = receiptTokens(event.response?.usage)
       if (!unusable && event.type === "response.completed") {
         const ai = finalReview(event.response, text)
         if (ai.trim()) return { ai, tokens }
@@ -225,7 +224,7 @@ export async function readReview(stream) {
     }
     if (event.type === "error")
       throw new UnusableReview(
-        event.response?.usage?.total_tokens ?? event.usage?.total_tokens,
+        receiptTokens(event.response?.usage ?? event.usage),
       )
   }
   throw Error("Incomplete review")
@@ -682,9 +681,7 @@ export function connection(db, request = fetch, jwks = keys) {
         // can contain private provider diagnostics or unfinished text.
         const failure = await response.json().catch(() => null)
         if (replaced()) return interrupted()
-        const total = failure?.usage?.total_tokens
-        const tokens =
-          Number.isSafeInteger(total) && total > 0 ? total : undefined
+        const tokens = receiptTokens(failure?.usage)
         let error =
           "ChatGPT review unavailable (" +
           response.status +
