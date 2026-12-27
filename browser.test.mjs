@@ -2760,6 +2760,10 @@ test(
       "mobile active fleet centers on a busy star without claiming work or overcounting repeat windows",
       async () => {
         const p = await page(390, 844)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
         const writes = []
         const scans = await (await fetch(origin + "/api/cadence/262")).json()
         const runs = [
@@ -2875,6 +2879,11 @@ test(
         })
         await mode.selectOption("Priority")
         await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        const preview = p.getByRole("group", { name: "Radio launch preview" })
+        await preview.getByText("First launches · 2").click()
+        await preview.getByText("1. 51 Peg · Repeat check").waitFor()
+        await preview.getByText("2. 51 Peg · First pass").waitFor()
+        assert.equal(claims.length, 0)
         await p.getByText("Auto scan", { exact: true }).click()
         await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
         assert.equal(claims.length, 2)
@@ -3770,6 +3779,64 @@ test(
       },
     )
     await t.test(
+      "radio launch preview scopes map markers and never claims a busy campaign",
+      async () => {
+        const p = await page(390, 844)
+        const active = Array.from({ length: 256 }, (_, id) => ({
+          id,
+          player: "Other" + id,
+          probe: "Radio",
+          expires: Date.now() + 120000,
+        }))
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+        })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: {
+              player: "Preview",
+              active,
+              runs: [],
+              reviews: [],
+              leaderboard: [],
+            },
+          }),
+        )
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        const campaign = p.getByLabel("Radio campaign")
+        const preview = p.getByRole("group", { name: "Radio launch preview" })
+        const start = p.getByText("Auto scan", { exact: true })
+        await campaign.selectOption("hip35136-v1")
+        await preview.getByText("0 unassigned windows").waitFor()
+        assert.ok(await start.isDisabled())
+        await p.waitForFunction(
+          () => !document.querySelector(".markers .promising"),
+        )
+        await campaign.selectOption("cadence-v1")
+        await preview.getByText("144 unassigned windows").waitFor()
+        await p.waitForFunction(
+          () =>
+            document.querySelectorAll(".markers .promising.radioNode")
+              .length === 5,
+        )
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await preview.getByText("First launches · 1").click()
+        assert.ok(await start.isEnabled())
+        const next = await preview.getByText(/1\. .* · First pass/).innerText()
+        const names = await p
+          .locator(".markers .promising")
+          .evaluateAll((nodes) =>
+            nodes.map((n) => n.getAttribute("aria-label")),
+          )
+        assert.ok(names.includes(next.slice(3).split(" ·")[0]))
+        assert.ok(!names.includes("HIP 35136"))
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "strict cadence stops survive preset reload and record earlier flags without AI",
       async () => {
         const p = await page(390, 844)
@@ -4295,6 +4362,7 @@ test(
         await p.getByLabel("Autonomous scan targets").selectOption("Radio")
         await p.getByLabel("Radio campaign").selectOption("cadence-v1")
         await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByText(/All three pilot slots are busy/).waitFor()
         await p.getByText("Auto scan", { exact: true }).click()
         const waiting = p.getByText(/Waiting for a free slot/)
         await waiting.waitFor()

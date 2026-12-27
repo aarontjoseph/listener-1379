@@ -2248,6 +2248,82 @@ export function useSurvey(
   const verifyChoices = verifyHosts
     .map((host) => stars.find((s) => s.hostname === host))
     .filter((s): s is Star => !!s)
+  const firstPassPool = radioPool.filter(
+    (s) => campaignHosts.has(s.hostname) && (!radioFocus || s === radioFocus),
+  )
+  const freeWindows = firstPassPool.reduce(
+    (sum, star) => sum + coverage.get(star.hostname)!.free,
+    0,
+  )
+  function planLaunches(
+    mode: AutoMode,
+    room: number,
+    pending: ScanTask[],
+    skipped: Set<Star>,
+  ) {
+    const next: ScanTask[] = []
+    // Prefer different hosts within each tier, then fill idle probes with
+    // distinct windows. The server grants the actual window leases.
+    function fill(pool: Star[], verify = false) {
+      for (let round = 0; round < slots && next.length < room; round++) {
+        for (const target of pool) {
+          if (next.length >= room) return
+          const radioTarget = radio(target)
+          if (!radioTarget && skipped.has(target)) continue
+          const row = coverage.get(target.hostname)
+          const available = radioTarget
+            ? verify
+              ? row?.eligible
+              : row?.free
+            : 1
+          const reserved = [...pending, ...next].filter(
+            (q) => q.target === target && q.verify === verify,
+          ).length
+          if (reserved !== round || reserved >= (available ?? 0)) continue
+          if (verify && (repeatFilter !== "all" || mode === "Registry")) {
+            // A host can have several flags in different categories. Reserve
+            // the exact window so a new claim cannot silently change scope.
+            const repeatId = scopedChecks.find(
+              (id) =>
+                hostFor(id) === target.hostname &&
+                ![...pending, ...next].some((q) => q.repeatId === id),
+            )
+            if (repeatId === undefined) continue
+            next.push({ target, automatic: mode, verify, repeatId })
+          } else next.push({ target, automatic: mode, verify })
+        }
+        if (!usesRadio(mode)) break
+      }
+    }
+    if (
+      mode === "Verify" ||
+      mode === "Registry" ||
+      mode === "Priority" ||
+      mode === "Watch"
+    )
+      fill(verifyChoices, true)
+    if (mode === "Radio" || mode === "Priority") fill(firstPassPool)
+    if (mode === "Matches") fill(matchTargets)
+    if (mode === "TESS") fill(tessTargets)
+    if (mode === "Planets") fill(suggestions.filter((t) => !radio(t)))
+    if (mode === "Nearby") fill(nearby)
+    if (mode === "Saved") fill(savedTargets)
+    if (mode === "Team") fill(teamTargets)
+    return next
+  }
+  const firstWave =
+    usesRadio(scanMode) &&
+    !auto &&
+    !queue.length &&
+    network.ready &&
+    !network.offline
+      ? planLaunches(
+          scanMode,
+          Math.min(slots, 3 - pilotLeases.length, scanLimit || Infinity),
+          [],
+          new Set(),
+        )
+      : []
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
     if (usesRadio(auto)) {
@@ -2312,56 +2388,12 @@ export function useSurvey(
       remainingScans.current,
     )
     if (room < 1) return
-    const next: ScanTask[] = []
-    // Prefer different hosts within each tier, then fill idle probes with
-    // distinct windows. The server grants the actual window leases.
-    function fill(pool: Star[], verify = false) {
-      for (let round = 0; round < slots && next.length < room; round++) {
-        for (const target of pool) {
-          if (next.length >= room) return
-          const radioTarget = radio(target)
-          if (!radioTarget && claimedElsewhere.current.has(target)) continue
-          if (radioTarget && !campaignHosts.has(target.hostname)) continue
-          if (radioTarget && radioFocus && target !== radioFocus) continue
-          const row = coverage.get(target.hostname)
-          const available = radioTarget
-            ? verify
-              ? row?.eligible
-              : row?.free
-            : 1
-          const reserved = [...waiting.current, ...next].filter(
-            (q) => q.target === target && q.verify === verify,
-          ).length
-          if (reserved !== round || reserved >= (available ?? 0)) continue
-          if (verify && (repeatFilter !== "all" || auto === "Registry")) {
-            // A host can have several flags in different categories. Reserve
-            // the exact window so a new claim cannot silently change scope.
-            const repeatId = scopedChecks.find(
-              (id) =>
-                hostFor(id) === target.hostname &&
-                ![...waiting.current, ...next].some((q) => q.repeatId === id),
-            )
-            if (repeatId === undefined) continue
-            next.push({ target, automatic: auto!, verify, repeatId })
-          } else next.push({ target, automatic: auto!, verify })
-        }
-        if (!usesRadio(auto!)) break
-      }
-    }
-    if (
-      auto === "Verify" ||
-      auto === "Registry" ||
-      auto === "Priority" ||
-      auto === "Watch"
+    const next = planLaunches(
+      auto,
+      room,
+      waiting.current,
+      claimedElsewhere.current,
     )
-      fill(verifyChoices, true)
-    if (auto === "Radio" || auto === "Priority") fill(radioPool)
-    if (auto === "Matches") fill(matchTargets)
-    if (auto === "TESS") fill(tessTargets)
-    if (auto === "Planets") fill(suggestions.filter((t) => !radio(t)))
-    if (auto === "Nearby") fill(nearby)
-    if (auto === "Saved") fill(savedTargets)
-    if (auto === "Team") fill(teamTargets)
     if (!next.length) {
       // Watch uses the existing network poll. An empty queue must not
       // register a guest, send a claim or schedule its own retry timer.
@@ -2403,24 +2435,27 @@ export function useSurvey(
           .map((r) => hostFor(r.id)),
       ]),
     ]
-    const highlighted =
-      usesRadio(scanMode) && radioFocus
-        ? [radioFocus]
-        : scanMode === "Verify" ||
-            scanMode === "Registry" ||
-            scanMode === "Watch"
-          ? verifyChoices.slice(0, 5)
-          : scanMode === "Team"
-            ? teamTargets.slice(0, 5)
-            : scanMode === "Saved"
-              ? savedTargets.slice(0, 5)
-              : scanMode === "Nearby"
-                ? nearby.slice(0, 5)
-                : scanMode === "Matches"
-                  ? matchTargets.slice(0, 5)
-                  : scanMode === "TESS"
-                    ? tessTargets.filter((s) => !queue.includes(s))
-                    : [initial, ...suggestions.slice(0, 5)]
+    const radioHighlights =
+      scanMode === "Radio"
+        ? firstPassPool
+        : scanMode === "Priority"
+          ? [...new Set([...verifyChoices, ...firstPassPool])]
+          : verifyChoices
+    const highlighted = usesRadio(scanMode)
+      ? network.ready && !network.offline
+        ? radioHighlights.slice(0, 5)
+        : []
+      : scanMode === "Team"
+        ? teamTargets.slice(0, 5)
+        : scanMode === "Saved"
+          ? savedTargets.slice(0, 5)
+          : scanMode === "Nearby"
+            ? nearby.slice(0, 5)
+            : scanMode === "Matches"
+              ? matchTargets.slice(0, 5)
+              : scanMode === "TESS"
+                ? tessTargets.filter((s) => !queue.includes(s))
+                : [initial, ...suggestions.slice(0, 5)]
     paths.top = highlighted.map((s) => s.hostname)
   }, [
     records,
@@ -2428,6 +2463,9 @@ export function useSurvey(
     network.network,
     scanMode,
     radioFocus,
+    campaignHosts,
+    network.ready,
+    network.offline,
     scopedChecks,
     includeEstimates,
     vicinity,
@@ -2551,6 +2589,8 @@ export function useSurvey(
     scanned,
     outcome,
     radioChoices,
+    firstWave,
+    freeWindows,
     openHosts,
     checks: scopedChecks.length,
     shortlist,
@@ -3913,8 +3953,7 @@ export function Survey({
                 !!a.queue.length ||
                 ((scanMode === "Verify" || scanMode === "Registry") &&
                   !a.checks) ||
-                (!!a.radioFocus &&
-                  !a.openHosts.has(a.radioFocus.hostname) &&
+                (!a.freeWindows &&
                   (scanMode === "Radio" ||
                     (scanMode === "Priority" && !a.checks))) ||
                 (scanMode === "Nearby" && !a.nearby.length) ||
@@ -4324,6 +4363,38 @@ export function Survey({
                   {focusedChecks} eligible{" "}
                   {focusedChecks === 1 ? "check" : "checks"}.
                 </p>
+              )}
+              {a.ready && !a.offline && !a.queue.length && (
+                <div aria-label="Radio launch preview" role="group">
+                  {!a.radioFocus &&
+                    (scanMode === "Radio" || scanMode === "Priority") && (
+                      <p>
+                        {a.freeWindows} unassigned{" "}
+                        {a.freeWindows === 1 ? "window" : "windows"}
+                        {scanMode === "Priority" &&
+                          " · " + a.checks + " eligible repeat checks"}
+                      </p>
+                    )}
+                  {a.firstWave.length ? (
+                    <details>
+                      <summary>First launches · {a.firstWave.length}</summary>
+                      {a.firstWave.map(({ target, verify, repeatId }, i) => (
+                        <p key={i}>
+                          {i + 1}. {name(target)} ·{" "}
+                          {verify ? "Repeat check" : "First pass"}
+                          {repeatId !== undefined && " #" + (repeatId + 1)}
+                        </p>
+                      ))}
+                      <p>Availability can change. No windows reserved yet.</p>
+                    </details>
+                  ) : a.pilotBusy ? (
+                    <p>All three pilot slots are busy. New probes will wait.</p>
+                  ) : scanMode === "Watch" ? (
+                    <p>Watching will wait for a matching flag.</p>
+                  ) : (
+                    <p>No available launches in this selection.</p>
+                  )}
+                </div>
               )}
             </>
           )}
