@@ -4540,6 +4540,37 @@ test(
           claims.slice(2).map((c) => c.id),
           [14, 18],
         )
+        // New-only Watch must pin the new window even with no category
+        // filter and an older eligible flag at the same star.
+        await filter.selectOption("all")
+        const fresh = p.getByLabel("New flags only")
+        await fresh.check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await fresh.uncheck()
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.ok(await fresh.isChecked())
+        await start.click()
+        const watching = p.getByText(/Watching for new flags/)
+        await watching.waitFor()
+        const refresh = () =>
+          p.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          )
+        runs.push({ ...original(2), player: "Second", points: 25 })
+        runs.push(original(22))
+        await refresh()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims.slice(4).map((c) => c.id), [22])
+        runs.push(original(26))
+        const updated = p.waitForResponse(origin + "/api/state")
+        await refresh()
+        await (await updated).finished()
+        await start.click()
+        await watching.waitFor()
+        await p.getByText("Stop auto", { exact: true }).click()
+        assert.equal(claims.length, 5)
         assert.ok(
           claims.every(
             (c) => c.verify === true && !c.next && c.expectedPlayer === player,

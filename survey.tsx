@@ -1162,6 +1162,8 @@ export function useSurvey(
   const flaggedWindow = useRef<number | null>(null)
   const [runMinutes, setRunMinutes] = useState(0)
   const [watchMinutes, setWatchMinutes] = useState(15)
+  const [newFlagsOnly, setNewFlagsOnly] = useState(false)
+  const [watchBaseline, setWatchBaseline] = useState<Set<number> | null>(null)
   const minutes = scanMode === "Watch" ? watchMinutes : runMinutes
   const runPilot = useRef("")
   const awaitingGuest = useRef(false)
@@ -2229,9 +2231,12 @@ export function useSurvey(
     [network.network, scanMode, shortlist, range.start, range.end, radioFocus],
   )
   const scopedChecks = useMemo(() => {
+    const fresh = scanMode === "Watch" && newFlagsOnly
+    if (fresh && (auto !== "Watch" || !watchBaseline)) return []
     const inCampaign = verificationIds.filter(
       (id) =>
         contains(range, id) &&
+        (!fresh || !watchBaseline?.has(id)) &&
         (scanMode !== "Registry" ||
           (!registryConflict && shortlist?.has(id))) &&
         (!radioFocus || hostFor(id) === radioFocus.hostname),
@@ -2246,6 +2251,9 @@ export function useSurvey(
     })
   }, [
     verificationIds,
+    auto,
+    watchBaseline,
+    newFlagsOnly,
     scanMode,
     shortlist,
     registryConflict,
@@ -2291,7 +2299,12 @@ export function useSurvey(
             (q) => q.target === target && q.verify === verify,
           ).length
           if (reserved !== round || reserved >= (available ?? 0)) continue
-          if (verify && (repeatFilter !== "all" || mode === "Registry")) {
+          if (
+            verify &&
+            (repeatFilter !== "all" ||
+              mode === "Registry" ||
+              (mode === "Watch" && newFlagsOnly))
+          ) {
             // A host can have several flags in different categories. Reserve
             // the exact window so a new claim cannot silently change scope.
             const repeatId = scopedChecks.find(
@@ -2667,6 +2680,8 @@ export function useSurvey(
     registryConflict,
     repeatFilter,
     setRepeatFilter,
+    newFlagsOnly,
+    setNewFlagsOnly,
     campaign,
     campaignHosts,
     radioFocus,
@@ -2715,6 +2730,12 @@ export function useSurvey(
         scanLimit > 400
       )
         return
+      // Include measured windows temporarily unavailable due to other pilots.
+      setWatchBaseline(
+        mode === "Watch" && newFlagsOnly
+          ? new Set(network.network.runs.map((row) => row.id))
+          : null,
+      )
       remainingScans.current = scanLimit || Infinity
       claimedElsewhere.current.clear()
       flaggedWindow.current = null
@@ -2919,6 +2940,7 @@ function scanPreset(a: Controls) {
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
+    newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
     flag,
     unmatched: flag && a.requireUnmatched,
     wideStop: flag && a.requireUnmatched && a.wideStop,
@@ -2940,6 +2962,7 @@ function applyScanPreset(a: Controls, raw: string) {
     !Object.hasOwn(nearbyFilters, p.nearby) ||
     !Object.hasOwn(repeatFilters, p.repeat) ||
     typeof p.nearby !== "string" ||
+    (p.newFlagsOnly !== undefined && typeof p.newFlagsOnly !== "boolean") ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
     (p.wideStop !== undefined && typeof p.wideStop !== "boolean") ||
     typeof p.repeat !== "string" ||
@@ -2965,6 +2988,7 @@ function applyScanPreset(a: Controls, raw: string) {
     a.setCampaign(p.campaign)
     a.setRadioFocus(focus ?? null)
     a.setRepeatFilter(p.repeat)
+    a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
     a.setStopOnFlag(p.flag)
     a.setRequireUnmatched(p.unmatched)
     a.setWideStop(p.flag && p.unmatched && !!p.wideStop)
@@ -4832,6 +4856,28 @@ export function Survey({
                   ))}
                 </select>
               </label>
+              {scanMode === "Watch" && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={!!a.queue.length}
+                      checked={a.newFlagsOnly}
+                      onChange={(e) => {
+                        setAutoAI(false)
+                        a.setNewFlagsOnly(e.target.checked)
+                      }}
+                    />
+                    New flags only
+                  </label>
+                  {a.newFlagsOnly && (
+                    <p>
+                      Skip all windows already measured in the latest network
+                      update when you start. Wait for new flags to arrive.
+                    </p>
+                  )}
+                </>
+              )}
               {a.repeatFilter !== "all" && (
                 <p>
                   {a.checks} eligible for repeat.{" "}
@@ -5110,7 +5156,9 @@ export function Survey({
                 : usesRadio(a.auto) && a.pilotBusy
                   ? "All three pilot probes are busy. Waiting for a free slot on the next network check."
                   : a.auto === "Watch"
-                    ? "Watching for eligible flags · checks about every 18 seconds while visible."
+                    ? a.newFlagsOnly
+                      ? "Watching for new flags · checks about every 18 seconds while visible."
+                      : "Watching for eligible flags · checks about every 18 seconds while visible."
                     : "Finding targets…")}
           </p>
         </div>
