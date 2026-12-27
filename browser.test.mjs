@@ -7623,6 +7623,75 @@ test(
       },
     )
     await t.test(
+      "a first repeat plan sends an unclaimed flag to another pilot and tracks live coverage",
+      async () => {
+        const p = await page(390, 844)
+        const q = await page(1440, 900)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio system").selectOption("HIP 23311")
+        await p.getByText("Auto scan", { exact: true }).click()
+        const plan = p.getByText(/First repeat plan · 2 of 2 flags/)
+        await plan.click({ timeout: 30000 })
+        const filter = p.getByLabel("First repeat plan filter")
+        await filter.selectOption("no-control-100")
+        await p.getByText(/First repeat plan · 1 of 2 flags/).waitFor()
+        const download = p.waitForEvent("download")
+        const save = p.getByText("Download first repeat plan", { exact: true })
+        await save.click()
+        const file = await (await download).path()
+        const raw = readFileSync(file, "utf8")
+        assert.doesNotMatch(raw, /"player"|"probe"|"reviews"|"team"|"ai"/)
+        const { registryFlags } = await import("./registry.mjs")
+        assert.deepEqual([...registryFlags(JSON.parse(raw)).keys()], [288])
+        const claims = []
+        let release
+        const gate = new Promise((resolve) => { release = resolve })
+        await q.route(origin + "/api/claim", (r) => {
+          claims.push(r.request().postDataJSON())
+          return r.continue()
+        })
+        await q.route(origin + "/api/submit", async (r) => {
+          await gate
+          await r.continue()
+        })
+        await q.goto(origin)
+        await q.getByLabel("Autonomous scan targets").selectOption("Registry")
+        await q.getByLabel("Registry for automatic repeats").setInputFiles(file)
+        await q.getByText(/1 flag in file · 1 eligible/).waitFor()
+        assert.deepEqual(claims, [])
+        const refresh = () => p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        try {
+          const submit = q.waitForRequest(origin + "/api/submit")
+          await q.getByText("Auto scan", { exact: true }).click()
+          await submit
+          await refresh()
+          await p.getByText(/First repeat plan · 0 of 2 flags/).waitFor()
+          assert.ok(await save.isDisabled())
+        } finally {
+          release()
+        }
+        await q.getByText(/This run · 0 first passes · 1 repeat check/).waitFor()
+        assert.equal(await q.getByText(/First repeat plan ·/).count(), 0)
+        assert.deepEqual(claims.map((r) => [r.id, r.verify]), [[288, true]])
+        await refresh()
+        await p.getByText(/Mission patches from this run · 2/).waitFor()
+        assert.ok(await save.isDisabled())
+        await filter.selectOption("all")
+        await p.getByText(/First repeat plan · 1 of 2 flags/).waitFor()
+        const remaining = p.waitForEvent("download")
+        await save.click()
+        const packet = JSON.parse(readFileSync(await (await remaining).path(), "utf8"))
+        assert.deepEqual(packet.results.map((r) => r.id), [285])
+        assert.equal(reviews.length, before)
+        await q.close()
+        await p.close()
+      },
+    )
+    await t.test(
       "three simultaneous HIP probes reconcile lost requests and replies without duplicate credit",
       async () => {
         const p = await page(1440, 900)

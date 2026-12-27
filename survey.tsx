@@ -2545,6 +2545,7 @@ export function useSurvey(
     setRadioScope,
     hasPendingRadio: pendingRadio.length > 0,
     networkRuns: network.network.runs,
+    networkLeases: network.network.active,
     runPlayer: runPilot.current,
     savedTargets,
     savedPlanets,
@@ -3123,6 +3124,68 @@ function ScanPreset({
     </details>
   )
 }
+function FirstRepeatPlan({
+  actions: a,
+  history,
+}: {
+  actions: Controls
+  history: Controls["networkRuns"]
+}) {
+  const [filter, setFilter] = useState<RepeatFilter>("all")
+  // The original pilot cannot claim their own flags. Share only windows
+  // without a completed repeat or a probe already assigned to check them.
+  const occupied = new Set([
+    ...a.networkLeases.map((row) => row.id),
+    ...history.filter((row) => row.points === 25).map((row) => row.id),
+  ])
+  const first = history.filter((row) =>
+    row.player === a.runPlayer && row.points === 10 && row.result.hits > 0,
+  )
+  if (!first.length) return null
+  const selected = first.filter((row) =>
+    !occupied.has(row.id) &&
+    (filter === "all" || matchesRepeat(filter, row.id, row.result)),
+  )
+  return (
+    <details>
+      <summary>First repeat plan · {selected.length} of {first.length} flags</summary>
+      <p>
+        Give another pilot the flagged first passes from this run that have
+        no repeat or active probe in the latest update. The file contains
+        measurements and window numbers without pilot names or AI reviews.
+      </p>
+      <label>
+        Include
+        <select
+          aria-label="First repeat plan filter"
+          style={{ flex: 1, minWidth: 0 }}
+          value={filter}
+          onChange={(event) => setFilter(event.target.value as RepeatFilter)}
+        >
+          {Object.entries(repeatFilters).map(([key, label]) => (
+            <option key={key} value={key}>{label}</option>
+          ))}
+        </select>
+      </label>
+      {filter === "no-control-100" && <p>{widerCheck}</p>}
+      {selected.map(({ id }) => (
+        <p key={id}>{hostFor(id)} · #{id + 1}</p>
+      ))}
+      <button
+        disabled={!selected.length || !!a.offline}
+        onClick={() => downloadJSON(registry(selected), "listener-first-repeats.json")}
+      >
+        Download first repeat plan
+      </button>
+      <p>
+        {a.offline ? "Reconnect to update availability. " : ""}
+        Open in Verify registry on the same network. The plan reserves no work.
+        Others may repeat these windows before launch. Rechecking the same
+        observation cannot identify the signal source.
+      </p>
+    </details>
+  )
+}
 function RadioResults({
   actions: a,
   show,
@@ -3222,6 +3285,7 @@ function RadioResults({
       )}
       {!a.auto && !a.queue.length && complete && (
         <>
+          <FirstRepeatPlan actions={a} history={history} />
           <button
             onClick={() =>
               downloadJSON(registry(history), "listener-run-registry.json")
