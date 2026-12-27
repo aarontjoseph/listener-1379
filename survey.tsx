@@ -5,7 +5,7 @@ const radio = (star: Star) =>
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch, matchesRepeat } from "./radio-review"
-import { registry, registryFlags } from "./registry.mjs"
+import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -701,14 +701,14 @@ function takeSignInReturn() {
     sessionStorage.removeItem(returnKey)
     const outcome = new URLSearchParams(location.search).get("discovery")
     if (!raw || !outcome) return
-    const { at, plan, windows, preset, target, limits } = JSON.parse(raw)
+    const { at, plan, windows, preset, target, limits, repeats } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
     // Keep the selection narrow across a rejected registration so a fresh
     // sign-in cannot unexpectedly default to reviewing the entire history.
     // A cancelled grant still discards the saved selection.
-    if (preset && typeof preset === "object") return { preset, limits }
+    if (preset && typeof preset === "object") return { preset, limits, repeats }
     if (outcome !== "connected" && outcome !== "registration") return
     if (target !== undefined) {
       const { kind, host } = target
@@ -1108,21 +1108,22 @@ export function useSurvey(
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
-  const [shortlist, setShortlist] = useState<ReturnType<typeof registryFlags>>()
-  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts">()
+  const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
+  const shortlist = selection?.flags
+  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "before sign-in">()
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
     const attempt = ++readingRegistry.current
     setRegistrySource(undefined)
-    setShortlist(undefined)
+    setSelection(undefined)
     reportRegistry(file ? "Checking radio registry…" : "")
     if (!file) return
     try {
       if (file.size > 2 * 1024 * 1024) throw Error()
-      const flags = registryFlags(JSON.parse(await file.text()))
+      const selected = repeatSelection(JSON.parse(await file.text()))
       if (attempt !== readingRegistry.current) return
-      setShortlist(flags)
+      setSelection(selected)
       reportRegistry("")
     } catch {
       if (attempt === readingRegistry.current)
@@ -1131,8 +1132,13 @@ export function useSurvey(
         )
     }
   }
+  // The child can restore a sign-in selection before the parent's first
+  // effect. Only clear files when leaving Registry, never on initial mount.
+  const previousScanMode = useRef(scanMode)
   useEffect(() => {
-    if (scanMode !== "Registry") void loadRegistry()
+    if (previousScanMode.current === "Registry" && scanMode !== "Registry")
+      void loadRegistry()
+    previousScanMode.current = scanMode
   }, [scanMode])
   const range = scope(campaign || undefined)!
   const campaignHosts = useMemo(
@@ -2501,12 +2507,13 @@ export function useSurvey(
     source: "Investigations" | "alerts" = "Investigations",
   ) {
     if (waiting.current.length || activeAuto.current || reviewing) return
-    const flags = registryFlags(packet)
+    const selected = repeatSelection(packet)
+    const { flags } = selected
     const first = verificationIds.find((id) => flags.has(id))
     if (first === undefined) throw Error("No open flags")
     // A file still being read must not replace this explicit selection.
     readingRegistry.current++
-    setShortlist(flags)
+    setSelection(selected)
     setRegistrySource(source)
     reportRegistry("")
     setCampaign("")
@@ -2639,6 +2646,13 @@ export function useSurvey(
     checks: scopedChecks.length,
     shortlist,
     loadRegistry,
+    repeatPacket: selection?.packet,
+    restoreRepeats(selected: ReturnType<typeof repeatSelection>) {
+      readingRegistry.current++
+      setSelection(selected)
+      setRegistrySource("before sign-in")
+      reportRegistry("")
+    },
     registrySource,
     plannedChecks: scopedChecks,
     planRepeats,
@@ -2946,15 +2960,21 @@ function scanPreset(a: Controls) {
     wideStop: flag && a.requireUnmatched && a.wideStop,
   } as const
 }
-function applyScanPreset(a: Controls, raw: string) {
+function repeatSelection(input: ReturnType<typeof registry>) {
+  // Rebuild release fields and keep only flagged measurements in this tab.
+  const { packet } = mergeRegistries([input])
+  const flags = registryFlags(packet)
+  packet.results = packet.results.filter((row) => flags.has((row as { id: number }).id))
+  return { packet, flags }
+}
+function applyScanPreset(a: Controls, raw: string, repeats?: ReturnType<typeof registry>) {
   const p: ReturnType<typeof scanPreset> = JSON.parse(raw)
   const center = centers.find((s) => s.hostname === p.center)
   const focus = centers.find((s) => s.hostname === p.focus)
   const range = scope(p.campaign === "" ? undefined : p.campaign)
   if (
     p.mode === "Team" ||
-    p.mode === "Registry" ||
-    !presetModes.includes(p.mode) ||
+    (p.mode === "Registry" ? !repeats : !presetModes.includes(p.mode)) ||
     !scanLimits.includes(p.limit) ||
     !scanMinutes.includes(p.minutes) ||
     (p.mode === "Watch" && !p.minutes) ||
@@ -2979,6 +2999,7 @@ function applyScanPreset(a: Controls, raw: string) {
         ).includes(focus.hostname)))
   )
     throw Error()
+  if (p.mode === "Registry" && repeats) a.restoreRepeats(repeatSelection(repeats))
   if (a.credits) a.stopAI()
   a.scanType(p.mode)
   a.setPresetTime(p.mode, p.minutes)
@@ -3044,7 +3065,7 @@ function ScanPreset({
       </p>
       {a.scanMode === "Team" && <p>Team assignments stay in your plan file.</p>}
       {a.scanMode === "Registry" && (
-        <p>Reopen the registry file for each selection.</p>
+        <p>Registry selections stay out of saved scan settings.</p>
       )}
       <button
         disabled={
@@ -3604,12 +3625,13 @@ export function Survey({
             returnKey,
             JSON.stringify({ at: Date.now(), windows }),
           )
-        } else if (a.scanMode !== "Team" && a.scanMode !== "Registry") {
+        } else if (a.scanMode !== "Team") {
           sessionStorage.setItem(
             returnKey,
             JSON.stringify({
               at: Date.now(),
               preset: scanPreset(a),
+              repeats: a.scanMode === "Registry" ? a.repeatPacket : undefined,
               // Temporary constraints only. Never carry approval, keys,
               // model choice or the daily allowance through the redirect.
               limits: {
@@ -3689,7 +3711,7 @@ export function Survey({
     const restored = loopback ? takeSignInReturn() : undefined
     if (restored?.preset) {
       try {
-        const target = applyScanPreset(a, JSON.stringify(restored.preset))
+        const target = applyScanPreset(a, JSON.stringify(restored.preset), restored.repeats)
         if (target) {
           restoringFocus.current = target
           choose(target)
@@ -3917,7 +3939,7 @@ export function Survey({
     }
   }, [mode])
   useEffect(() => {
-    if (!a.registrySource || !a.shortlist) return
+    if (!a.registrySource || a.registrySource === "before sign-in" || !a.shortlist) return
     setAutoAI(false)
     open("")
     document.querySelector(".survey")?.scrollTo(0, 0)
@@ -5281,6 +5303,13 @@ export function Survey({
                 </button>
               )}
             </>
+          )}
+          {c.provider === "ChatGPT" && loopback && a.scanMode === "Registry" && a.shortlist && (
+            <p>
+              This tab can restore flagged measurements and scan limits on
+              return from sign-in within 10 minutes. Listener checks live
+              availability again. Reviews and probes stay off until you start.
+            </p>
           )}
           {c.provider === "ChatGPT" &&
             loopback &&

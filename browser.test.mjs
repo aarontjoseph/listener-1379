@@ -3966,6 +3966,19 @@ test(
           submitted.push(row.id)
           return r.fulfill({ json: row })
         })
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }), { times: 1 })
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({
+            json: {
+              url: origin + "/?discovery=connected&state=test",
+              checkCookie: true,
+            },
+          }),
+        )
+        await p.route("**/api/chat/ready", (r) =>
+          r.fulfill({ json: { ready: true } }),
+        )
         await p.goto(origin)
         const mode = p.getByLabel("Autonomous scan targets")
         await mode.selectOption("Registry")
@@ -3994,13 +4007,35 @@ test(
           .getByLabel("Repeat checks", { exact: true })
           .selectOption("unmatched")
         await p.getByText(/3 flags in file · 1 eligible/).waitFor()
+        await p.addInitScript(() => {
+          const raw = sessionStorage.getItem("review-return")
+          if (!raw) return
+          window.returnSummary = {
+            ids: JSON.parse(raw).repeats.results.map((r) => r.id),
+            privateData: /Volunteer|Original|25000|ChatGPT|flags\.json|authorization/i.test(raw),
+          }
+        })
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByPlaceholder("Enter your total").fill("25000")
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.deepEqual(await p.evaluate(() => window.returnSummary), {
+          ids: [2, 6, 10],
+          privateData: false,
+        })
+        assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+        assert.equal(await p.evaluate(() => localStorage.getItem("scan-preset-1")), null)
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await mode.inputValue(), "Registry")
+        await p.getByText(/3 flags from before sign-in · 1 eligible/).waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").isChecked(), false)
         assert.deepEqual(claims, [])
         await start.click()
         await p.getByText(/No available targets left · 1 scanned/).waitFor()
         assert.ok(await start.isDisabled())
         await p.getByLabel("Repeat checks", { exact: true }).selectOption("all")
         await start.click()
-        await p.getByText(/3 flags in file · 0 eligible/).waitFor()
+        await p.getByText(/3 flags from before sign-in · 0 eligible/).waitFor()
         assert.deepEqual(submitted, [6, 2])
         assert.deepEqual(
           claims.map((c) => c.id),
