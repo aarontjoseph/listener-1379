@@ -3718,6 +3718,124 @@ test(
       },
     )
     await t.test(
+      "mobile alert plan sends two probes only to the selected alerts and clears run AI consent",
+      async () => {
+        const p = await page(360, 780)
+        const before = reviews.length
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "2")
+        })
+        const player = "Visitor"
+        const original = (id) => ({
+          id,
+          player: "Other",
+          at: id,
+          points: 10,
+          probe: "Scout",
+          result: compare(
+            JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")),
+            id,
+          ),
+        })
+        const runs = [original(297)]
+        const claims = [],
+          submitted = []
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          return r.fulfill({
+            json: { ...body, player, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 25,
+            at: Date.now(),
+          }
+          runs.push(row)
+          submitted.push(row.id)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("5")
+        const include = p.getByLabel("Include enabled AI reviews")
+        await include.check()
+        const refresh = () =>
+          p.evaluate(() =>
+            document.dispatchEvent(new Event("visibilitychange")),
+          )
+        runs.push(original(262), original(288))
+        await refresh()
+        const plan = p.getByText("Plan these alerts", { exact: true })
+        await plan.waitFor()
+        assert.ok(
+          await p
+            .locator(".alertActions")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth),
+        )
+        await plan.click()
+        await p.getByText(/2 flags from alerts · 2 eligible/).waitFor()
+        assert.equal(await mode.inputValue(), "Registry")
+        assert.equal(await include.isChecked(), false)
+        assert.equal(await p.getByLabel("Radio campaign").inputValue(), "")
+        assert.equal(
+          await p.getByLabel("Scan limit", { exact: true }).inputValue(),
+          "5",
+        )
+        await p.getByText("Eligible windows · 2").click()
+        await p.getByText("51 Peg · #263", { exact: true }).waitFor()
+        await p.getByText("HIP 23311 · #289", { exact: true }).waitFor()
+        runs.push(original(370))
+        await refresh()
+        await p.getByText("Inspect #371", { exact: true }).waitFor()
+        const { prepareRegistry } = await import("./registry.mjs")
+        const exportPlan = async () => {
+          const pending = p.waitForEvent("download")
+          await p.getByText("Download repeat plan", { exact: true }).click()
+          const file = await pending
+          assert.equal(file.suggestedFilename(), "listener-repeat-plan.json")
+          const raw = readFileSync(await file.path(), "utf8")
+          assert.doesNotMatch(
+            raw,
+            /Visitor|Other|Scout|mock-model|test-session|ledger|review-return/,
+          )
+          return prepareRegistry(JSON.parse(raw)).map((r) => r.id)
+        }
+        assert.deepEqual(await exportPlan(), [262, 288])
+        const focus = p.getByLabel("Radio system", { exact: true })
+        await focus.selectOption("51 Peg")
+        assert.deepEqual(await exportPlan(), [262])
+        await focus.selectOption("")
+        assert.equal(claims.length, 0)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        assert.deepEqual(claims.map((c) => c.id).sort(), [262, 288])
+        assert.ok(claims.every((c) => c.verify))
+        assert.deepEqual(submitted.sort(), [262, 288])
+        assert.equal(reviews.length, before)
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        await p.getByText("Repeat #371", { exact: true }).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile flag alerts inspect and repeat only the chosen window",
       async () => {
         const p = await page(390, 844)

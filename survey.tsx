@@ -1109,12 +1109,12 @@ export function useSurvey(
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const [shortlist, setShortlist] = useState<ReturnType<typeof registryFlags>>()
-  const [fromInvestigations, setFromInvestigations] = useState(false)
+  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts">()
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
     const attempt = ++readingRegistry.current
-    setFromInvestigations(false)
+    setRegistrySource(undefined)
     setShortlist(undefined)
     reportRegistry(file ? "Checking radio registry…" : "")
     if (!file) return
@@ -2483,6 +2483,26 @@ export function useSurvey(
     savedPool,
     teamPool,
   ])
+  function planRepeats(
+    packet: ReturnType<typeof registry>,
+    source: "Investigations" | "alerts" = "Investigations",
+  ) {
+    if (waiting.current.length || activeAuto.current || reviewing) return
+    const flags = registryFlags(packet)
+    const first = verificationIds.find((id) => flags.has(id))
+    if (first === undefined) throw Error("No open flags")
+    // A file still being read must not replace this explicit selection.
+    readingRegistry.current++
+    setShortlist(flags)
+    setRegistrySource(source)
+    reportRegistry("")
+    setCampaign("")
+    setRadioFocus(null)
+    setRepeatFilter("all")
+    scanType("Registry")
+    choose(stars.find((star) => star.hostname === hostFor(first)) ?? null)
+    return flags
+  }
   return {
     records,
     radioReceipts: currentRun,
@@ -2606,23 +2626,42 @@ export function useSurvey(
     checks: scopedChecks.length,
     shortlist,
     loadRegistry,
-    fromInvestigations,
+    registrySource,
     plannedChecks: scopedChecks,
-    planRepeats(packet: ReturnType<typeof registry>) {
-      if (waiting.current.length || activeAuto.current || reviewing) return
-      const flags = registryFlags(packet)
-      const first = verificationIds.find((id) => flags.has(id))
-      if (first === undefined) throw Error("No open flags")
-      // A file still being read must not replace this explicit selection.
-      readingRegistry.current++
-      setShortlist(flags)
-      setFromInvestigations(true)
-      reportRegistry("")
-      setCampaign("")
-      setRadioFocus(null)
-      setRepeatFilter("all")
-      scanType("Registry")
-      choose(stars.find((star) => star.hostname === hostFor(first)) ?? null)
+    planRepeats,
+    downloadPlannedChecks() {
+      if (
+        scanMode !== "Registry" ||
+        !network.ready ||
+        network.offline ||
+        !scopedChecks.length ||
+        registryConflict
+      )
+        return
+      try {
+        const ids = new Set(scopedChecks)
+        const rows = network.network.runs.filter((r) => ids.has(r.id))
+        const packet = registry(rows)
+        if (registryFlags(packet).size !== ids.size) throw Error()
+        downloadJSON(packet, "listener-repeat-plan.json")
+      } catch {
+        warn("Could not export this repeat plan. Check Network and try again.")
+      }
+    },
+    planAlertRepeats() {
+      if (!network.ready || network.offline) return
+      // Capture only alerts visible and eligible at the time of selection.
+      // Later polls can remove eligibility but cannot add targets to this run.
+      const selected = new Set(alerts.filter((id) => verificationIds.includes(id)))
+      try {
+        const packet = registry(network.network.runs.filter((r) => selected.has(r.id)))
+        const flags = planRepeats(packet, "alerts")
+        if (!flags) return
+        warn("")
+        setAlerts((old) => old.filter((id) => !flags.has(id)))
+      } catch {
+        warn("Could not prepare these alerts. Refresh Network and try again.")
+      }
     },
     registryStatus,
     registryConflict,
@@ -3854,11 +3893,11 @@ export function Survey({
     }
   }, [mode])
   useEffect(() => {
-    if (!a.fromInvestigations || !a.shortlist) return
+    if (!a.registrySource || !a.shortlist) return
     setAutoAI(false)
     open("")
     document.querySelector(".survey")?.scrollTo(0, 0)
-  }, [a.shortlist, a.fromInvestigations])
+  }, [a.shortlist, a.registrySource])
   const stats = a.autoReviews
   const reviewSummary = stats && (
     <p role="status">
@@ -4210,7 +4249,7 @@ export function Survey({
               " Repeat checks this window’s archived data without AI."}
             {!localOnly && " Results are public."}
           </p>
-          <div className="bar">
+          <div className="alertActions">
             <button onClick={() => show("Inspect/" + a.alerts[0])}>
               Inspect #{a.alerts[0] + 1}
             </button>
@@ -4229,6 +4268,15 @@ export function Survey({
             )}
             {!a.auto && (
               <button
+                disabled={!a.ready || !!a.offline || !!a.queue.length || a.reviewing}
+                onClick={a.planAlertRepeats}
+              >
+                Plan these alerts
+              </button>
+            )}
+            {!a.auto && (
+              <button
+                disabled={!a.ready || !!a.offline || !!a.queue.length || a.reviewing}
                 onClick={() => {
                   scanType("Verify")
                   a.setCampaign("")
@@ -4601,14 +4649,14 @@ export function Survey({
                     : a.shortlist
                       ? a.shortlist.size +
                         (a.shortlist.size === 1 ? " flag" : " flags") +
-                        (a.fromInvestigations
-                          ? " from Investigations · "
+                        (a.registrySource
+                          ? " from " + a.registrySource + " · "
                           : " in file · ") +
                         a.checks +
                         " eligible with current filters."
                       : "Choose a radio registry from Network history or an investigation. The file stays in this tab.")}
               </p>
-              {a.shortlist && a.checks > 0 && (
+              {a.shortlist && a.checks > 0 && a.ready && !a.offline && (
                 <details>
                   <summary>Eligible windows · {a.checks}</summary>
                   {a.plannedChecks.map((id) => (
@@ -4616,6 +4664,14 @@ export function Survey({
                       {hostFor(id)} · #{id + 1}
                     </p>
                   ))}
+                  <button onClick={a.downloadPlannedChecks}>
+                    Download repeat plan
+                  </button>
+                  <p>
+                    Includes all eligible windows above, before the scan limit.
+                    Open in Verify registry or use VERIFY_REGISTRY on a CPU
+                    worker. No pilot names or AI reviews.
+                  </p>
                 </details>
               )}
               {a.shortlist && (

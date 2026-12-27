@@ -36,6 +36,17 @@
   border: 0;
   gap: 8px;
 }
+.survey .alertActions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.survey .alertActions button {
+  white-space: normal;
+  min-width: 0;
+  padding: 8px;
+}
 .survey .autoScan select {
   width: 46%;
   margin: 0;
