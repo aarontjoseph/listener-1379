@@ -2431,6 +2431,14 @@ test("selective CPU stops preserve matched and unknown flags and stop only on a 
     logs.map((r) => r.points),
     [25, 10, 10, 10, 10],
   )
+  // A strict stop ignores even a qualifying repeat, a HIP flag and
+  // a cadence flag with a control between 10 and 100 Hz.
+  windows.splice(0, windows.length, 262, 6, 297, 288, 370)
+  claims = submitted.length = logs.length = 0
+  assert.equal(await work({ ...config, stopOnFlag: "no-control-100" }), 4)
+  assert.deepEqual(submitted, [262, 6, 297, 288])
+  assert.ok(logs.every((r) => r.archiveMatch === "unmatched"))
+  assert.deepEqual(logs.filter((r) => r.stoppedOnFlag).map((r) => r.window), [289])
 })
 test("a free CPU probe refills before a slow sibling finishes and shares its window cap", async (t) => {
   const player = "Parallel"

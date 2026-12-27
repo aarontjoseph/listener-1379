@@ -3770,6 +3770,63 @@ test(
       },
     )
     await t.test(
+      "strict cadence stops survive preset reload and record earlier flags without AI",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "WidePilot"
+        await p.addInitScript(() => localStorage.setItem("probes", "1"))
+        const runs = []
+        let claims = 0
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const { probe } = r.request().postDataJSON()
+          const id = [285, 288, 289][claims++]
+          return r.fulfill({
+            json: { player, id, probe, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 10,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio system").selectOption("HIP 23311")
+        await p.getByLabel("Stop on first new radio flag").check()
+        await p.getByLabel("Only stop on flags without close matches").check()
+        const wide = p.getByLabel(/Only stop on cadence hits/)
+        assert.equal(await wide.isChecked(), false)
+        await wide.check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("5")
+        const preset = p.getByText("Scan preset", { exact: true })
+        await preset.click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await p.reload()
+        await preset.click()
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.ok(await wide.isChecked())
+        assert.equal(claims, 0)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Stopped on a new radio flag · 2 scanned/).waitFor()
+        await p.getByText("Inspect flagged window #289", { exact: true }).waitFor()
+        assert.equal(claims, 2)
+        assert.deepEqual(runs.map((row) => row.id), [285, 288])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "cadence control distance filters repeat launches separately from AI reviews",
       async () => {
         const p = await page(390, 844)

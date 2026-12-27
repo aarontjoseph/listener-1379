@@ -158,11 +158,11 @@ export async function work({
       "VERIFY_WINDOW needs a window number in the selected campaign and target, VERIFY=1, WINDOWS=1 and WAIT_FOR_WORK off.",
     )
   if (
-    ![false, true, "unmatched"].includes(stopOnFlag) ||
+    ![false, true, "unmatched", "no-control-100"].includes(stopOnFlag) ||
     (stopOnFlag && verify === true)
   )
     throw Error(
-      "Use STOP_ON_FLAG=1 or unmatched with first passes or priority, or 0 to disable.",
+      "Use STOP_ON_FLAG=1, unmatched or no-control-100 with first passes or priority, or 0 to disable.",
     )
   for (const [setting, directory] of [
     ["FLAG_REPLAY_DIR", replayDir],
@@ -565,7 +565,7 @@ export async function work({
           "Recomputed measurement differs from VERIFY_REGISTRY. Check the observation.",
         )
       const comparison =
-        stopOnFlag === "unmatched" || scoped
+        typeof stopOnFlag === "string" || scoped
           ? archiveMatch(id, result)
           : undefined
       if (filtered && repeatId !== undefined && !matchesRepeat(verifyFilter, id, result))
@@ -600,7 +600,8 @@ export async function work({
         points === 10 &&
         result.hits > 0 &&
         (stopOnFlag === true ||
-          (stopOnFlag === "unmatched" && comparison === "unmatched"))
+          (stopOnFlag === "unmatched" && comparison === "unmatched") ||
+          (stopOnFlag === "no-control-100" && matchesRepeat(stopOnFlag, id, result)))
       if (trigger) halted = true
       let replayFile
       if (replayDir && result.hits > 0) {

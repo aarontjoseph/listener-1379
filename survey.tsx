@@ -1144,6 +1144,7 @@ export function useSurvey(
   const [scanLimit, setScanLimit] = useState(0)
   const [stopOnFlag, setStopOnFlag] = useState(false)
   const [requireUnmatched, setRequireUnmatched] = useState(false)
+  const [wideStop, setWideStop] = useState(false)
   const [stopOnPublished, setStopOnPublished] = useState(false)
   const [rapid, setRapid] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
@@ -1913,7 +1914,11 @@ export function useSurvey(
             points === 10 &&
             measurement.result.hits > 0 &&
             (!requireUnmatched ||
-              archiveMatch(id, measurement.result) === "unmatched")
+              matchesRepeat(
+                wideStop ? "no-control-100" : "unmatched",
+                id,
+                measurement.result,
+              ))
           ) {
             flaggedWindow.current ??= id
           }
@@ -2513,6 +2518,8 @@ export function useSurvey(
     stopOnFlag,
     requireUnmatched,
     setRequireUnmatched,
+    wideStop,
+    setWideStop,
     stopOnPublished,
     rapid,
     setRapid,
@@ -2735,6 +2742,7 @@ function scanPreset(a: Controls) {
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     flag,
     unmatched: flag && a.requireUnmatched,
+    wideStop: flag && a.requireUnmatched && a.wideStop,
   } as const
 }
 function applyScanPreset(a: Controls, raw: string) {
@@ -2754,6 +2762,7 @@ function applyScanPreset(a: Controls, raw: string) {
     !Object.hasOwn(repeatFilters, p.repeat) ||
     typeof p.nearby !== "string" ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
+    (p.wideStop !== undefined && typeof p.wideStop !== "boolean") ||
     typeof p.repeat !== "string" ||
     [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
       (v) => typeof v !== "boolean",
@@ -2779,6 +2788,7 @@ function applyScanPreset(a: Controls, raw: string) {
     a.setRepeatFilter(p.repeat)
     a.setStopOnFlag(p.flag)
     a.setRequireUnmatched(p.unmatched)
+    a.setWideStop(p.flag && p.unmatched && !!p.wideStop)
   } else if (p.mode !== "TESS") {
     a.setRapid(p.rapid)
     a.setStopOnPublished(p.published)
@@ -4392,7 +4402,10 @@ export function Survey({
                 disabled={!!a.queue.length}
                 onChange={(e) => {
                   a.setStopOnFlag(e.target.checked)
-                  if (!e.target.checked) a.setRequireUnmatched(false)
+                  if (!e.target.checked) {
+                    a.setRequireUnmatched(false)
+                    a.setWideStop(false)
+                  }
                 }}
               />
               Stop on first new radio flag
@@ -4406,17 +4419,31 @@ export function Survey({
                     type="checkbox"
                     checked={a.requireUnmatched}
                     disabled={!!a.queue.length}
-                    onChange={(e) => a.setRequireUnmatched(e.target.checked)}
+                    onChange={(e) => {
+                      a.setRequireUnmatched(e.target.checked)
+                      if (!e.target.checked) a.setWideStop(false)
+                    }}
                   />
                   Only stop on flags without close matches
                 </label>
                 {a.requireUnmatched && (
-                  <p>
-                    Continue past missing comparisons and HIP peaks seen in
-                    either HIP 28267 pointing. For cadence, stop when at least
-                    one hit has no other control within ±10 Hz. All flags are
-                    recorded. AI review settings are separate.
-                  </p>
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={a.wideStop}
+                        disabled={!!a.queue.length}
+                        onChange={(e) => a.setWideStop(e.target.checked)}
+                      />
+                      Only stop on cadence hits clear within ±100 Hz
+                    </label>
+                    <p>
+                      {a.wideStop
+                        ? widerCheck + " HIP windows cannot stop this run."
+                        : "Continue past missing comparisons and HIP peaks seen in either HIP 28267 pointing. For cadence, stop when at least one hit has no other control within ±10 Hz."}{" "}
+                      All flags are recorded. AI review settings are separate.
+                    </p>
+                  </>
                 )}
               </>
             )}

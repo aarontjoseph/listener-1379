@@ -91,7 +91,9 @@ in this directory. Run node worker.mjs to process one window. The worker uses
 a separate pilot. Keep listener-worker.session private. See README.md for
 bounded batches and explicit public participation. Set STOP_ON_FLAG=1 to
 end new launches on a first-pass flag or STOP_ON_FLAG=unmatched to wait for
-a flag without close archive matches. Set FLAG_REPLAY_DIR to an existing
+a flag without close archive matches. STOP_ON_FLAG=no-control-100 waits
+for a new cadence flag with a hit free of control matches within 100 Hz.
+Set FLAG_REPLAY_DIR to an existing
 folder to save checked replay files. Open them in Research lab > Replay file.
 Keep listener.sqlite, its side files and your browser profile private.
 The first HIP 35136 power request retrieves a 72 MB telescope file.

@@ -58,7 +58,7 @@ export function archiveMatch(
 }
 
 // A stricter follow-up selection for cadence data only. Keep the standard
-// 10 Hz archive label unchanged for reports, scoring and stop conditions.
+// 10 Hz archive label unchanged for reports, scoring and default comparisons.
 export function matchesRepeat(
   filter: "matched" | "unmatched" | "unknown" | "no-control-100",
   id: number,
