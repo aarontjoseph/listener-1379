@@ -563,10 +563,12 @@ export function connection(db, request = fetch, jwks = keys) {
       )
     // Authorization and model access are separate. Keep the session
     // disconnectable without offering a model or a review connection ID.
-    const unavailable = (modelError) =>
-      replaced()
-        ? send({ connected: false })
-        : send({ connected: false, expiresAt: active.expires, modelError })
+    let lookup
+    const unavailable = (modelError) => {
+      if (replaced()) return send({ connected: false })
+      if (lookup && active.lookup === lookup) lookup.error = modelError
+      return send({ connected: false, expiresAt: active.expires, modelError })
+    }
     const catalogStatus = () =>
       active.models && !replaced()
         ? send({
@@ -582,7 +584,6 @@ export function connection(db, request = fetch, jwks = keys) {
     // A refresh in another tab or a model rejection supersedes a pending
     // lookup. Its delayed response must not restore stale access or sign out
     // a session that has since loaded a newer catalog.
-    let lookup
     const superseded = () => replaced() || active.lookup !== lookup
     try {
       if (path === "/api/chat/status") {
@@ -590,11 +591,25 @@ export function connection(db, request = fetch, jwks = keys) {
           return unavailable(rateNotice("model lookups", active.catalogRetry))
         delete active.catalogRetry
         if (body.refreshFor === active.connectionId) delete active.models
+        else if (active.lookup) {
+          // One sign-in wakes all open tabs. Join the current lookup rather
+          // than invalidating another tab's result or retrying a refusal.
+          const shared = active.lookup
+          await shared.promise
+          if (shared.error && !active.models) return unavailable(shared.error)
+          return catalogStatus()
+        }
         if (!active.models) {
-          lookup = active.lookup = Symbol()
+          lookup = active.lookup = Promise.withResolvers()
           const catalog = await request(resource + "/models", {
             headers,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            // Closing one tab must not cancel the other tabs' model list.
+            signal: AbortSignal.any([
+              active.controller.signal,
+              AbortSignal.timeout(
+                Math.max(0, Math.min(15000, active.expires - Date.now())),
+              ),
+            ]),
             redirect: "error",
           })
           if (superseded()) return catalogStatus()
@@ -731,6 +746,11 @@ export function connection(db, request = fetch, jwks = keys) {
         { error: "ChatGPT connection failed. Check access or reconnect." },
         502,
       )
+    } finally {
+      if (lookup) {
+        if (active.lookup === lookup) delete active.lookup
+        lookup.resolve()
+      }
     }
   }
 }

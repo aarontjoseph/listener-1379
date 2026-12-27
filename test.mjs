@@ -3485,7 +3485,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
       }
       assert.equal(options.headers.Authorization, "Bearer test")
       if (url.endsWith("/models")) {
-        if (duringCatalog) return duringCatalog()
+        if (duringCatalog) return duringCatalog(options.signal)
         return Response.json({
           models: [
             { slug: "hidden", visibility: "hide" },
@@ -3514,7 +3514,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   )
   const origin = "http://127.0.0.1:5190",
     cookies = {}
-  async function call(path, body = {}, separator = "; ") {
+  async function call(path, body = {}, separator = "; ", tab) {
     const headers = {
       origin,
       host: "127.0.0.1:5190",
@@ -3533,7 +3533,9 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     }
     let output
     const res = {
-      once() {},
+      once(event, fn) {
+        if (tab && event === "close") tab.close = fn
+      },
       end() {},
       writeHead(_, h) {
         output = h.Location
@@ -3828,13 +3830,46 @@ test("local ChatGPT registration, callback validation and streamed inference", a
       status: 429, headers: { "Retry-After": "60" },
     })
   }
-  assert.match((await call("/api/chat/status")).modelError, /Wait 60 seconds/)
+  const concurrentStatus = () =>
+    Promise.all(Array.from({ length: 6 }, () => call("/api/chat/status")))
+  const refused = await concurrentStatus()
+  assert.match(refused[0].modelError, /Wait 60 seconds/)
+  for (const status of refused) assert.deepEqual(status, refused[0])
   now += 59000
   assert.match((await call("/api/chat/status")).modelError, /Wait 1 second before/)
   assert.equal(lookups, 1)
   now += 1000
+  duringCatalog = () => {
+    lookups++
+    return Response.json({ data: [{ id: "model-test" }] })
+  }
+  const connected = await concurrentStatus()
+  assert.equal(lookups, 2)
+  assert.equal(connected[0].connected, true)
+  for (const status of connected) assert.deepEqual(status, connected[0])
+  assert.equal(calls, 2)
+  const tab = {}
+  const pendingModels = Promise.withResolvers()
+  let sharedSignal
+  duringCatalog = (signal) => {
+    sharedSignal = signal
+    return pendingModels.promise
+  }
+  const firstTab = call(
+    "/api/chat/status",
+    { refreshFor: connected[0].connectionId },
+    "; ",
+    tab,
+  )
+  const waiting = concurrentStatus()
+  tab.close()
+  assert.equal(sharedSignal.aborted, false)
+  await call("/api/chat/disconnect")
+  assert.equal(sharedSignal.aborted, true)
+  pendingModels.resolve(Response.json({ data: [{ id: "obsolete" }] }))
+  for (const status of [await firstTab, ...(await waiting)])
+    assert.deepEqual(status, { connected: false })
   duringCatalog = undefined
-  assert.equal((await call("/api/chat/status")).connected, true)
   Date.now.mock.restore()
   auth = new URL((await call("/api/chat/start")).url).searchParams
   assert.match(await call(callbackPath()), /connected/)
@@ -3903,6 +3938,21 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   // waiting on headers or decoding its response. Only the newer list is valid.
   const refresh = () =>
     call("/api/chat/status", { refreshFor: linked.connectionId })
+  for (const failure of ["network", "empty"]) {
+    let attempts = 0
+    duringCatalog = async () => {
+      attempts++
+      if (failure === "network") throw Error("PRIVATE")
+      return Response.json({ data: [] })
+    }
+    const [first, others] = await Promise.all([refresh(), concurrentStatus()])
+    assert.equal(attempts, 1)
+    assert.match(first.modelError, /Could not load|No visible models/)
+    assert.doesNotMatch(JSON.stringify(first), /PRIVATE|connectionId/)
+    for (const status of others) assert.deepEqual(status, first)
+    duringCatalog = undefined
+    assert.deepEqual(await refresh(), linked)
+  }
   for (const late of ["unauthorized", "body", "network"]) {
     const newer = async () => {
       duringCatalog = undefined

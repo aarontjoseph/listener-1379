@@ -32,6 +32,8 @@ If ChatGPT rejects a saved registration, select **Continue with ChatGPT** on tha
 
 If AI setup says **Signed in · Model access unavailable**, the local sign-in succeeded but Listener could not load an eligible model. If the local server stops responding during setup, the controls unlock after 20 seconds. Check that Listener is running on your computer. **Retry connection** checks the session and model list again without sending a review. You can also disconnect or switch accounts. The daily share starts at 20% of your own token estimate. Retrying does not enable reviews.
 
+When several local tabs check the same ChatGPT session at once, they share one model lookup. You can close the first tab while the others finish connecting. Disconnecting ends the lookup for everyone in that session. Each tab still needs separate approval for automatic reviews, and they share the same daily allowance.
+
 If you see **Local session status unknown**, Listener could not confirm your connection or sign-out. Reviews in that tab are off. Once the local server is running, choose **Disconnect ChatGPT** to end the session directly, even when the model list will not load. You can also retry the connection to check its status. Your daily settings and usage stay saved.
 
 AI setup shows the model used for automatic ChatGPT reviews. If a session check finds that model is no longer available, Listener stops automatic reviews and keeps your daily budget. Check the new selection before opting in again. To request the latest list yourself, stop automatic reviews and choose **Refresh models**. A rejected review is never automatically resent. Its reserve stays in place if the request reached ChatGPT and usage is unknown.
