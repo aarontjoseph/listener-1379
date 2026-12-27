@@ -56,3 +56,20 @@ export function archiveMatch(
     ? "unmatched"
     : "matched"
 }
+
+// A stricter follow-up selection for cadence data only. Keep the standard
+// 10 Hz archive label unchanged for reports, scoring and stop conditions.
+export function matchesRepeat(
+  filter: "matched" | "unmatched" | "unknown" | "no-control-100",
+  id: number,
+  result: { hits: number; channel?: number },
+) {
+  if (filter !== "no-control-100") return archiveMatch(id, result) === filter
+  const row = byId.get(id)
+  return (
+    id >= count &&
+    !!row &&
+    row.hits.length === result.hits &&
+    row.hits.some((hit) => hit.controlMatchesWithin100Hz === 0)
+  )
+}

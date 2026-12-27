@@ -16,7 +16,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
-import { archiveMatch } from "./radio-review.ts"
+import { archiveMatch, matchesRepeat } from "./radio-review.ts"
 import { verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
 
@@ -140,10 +140,10 @@ export async function work({
     filtered &&
     (!verify ||
       exact ||
-      !["matched", "unmatched", "unknown"].includes(verifyFilter))
+      !["matched", "unmatched", "unknown", "no-control-100"].includes(verifyFilter))
   )
     throw Error(
-      "VERIFY_FILTER needs matched, unmatched or unknown with VERIFY=1 or priority and no VERIFY_WINDOW.",
+      "VERIFY_FILTER needs matched, unmatched, unknown or no-control-100 with VERIFY=1 or priority and no VERIFY_WINDOW.",
     )
   if (
     exact &&
@@ -392,7 +392,7 @@ export async function work({
         (!selection || selection.has(id)) &&
         contains(range, id) &&
         (!host || hostFor(id) === host) &&
-        (!filtered || archiveMatch(id, results.get(id)) === verifyFilter),
+        (!filtered || matchesRepeat(verifyFilter, id, results.get(id))),
     )
   }
   function selectRepeat(state, rejected) {
@@ -568,7 +568,7 @@ export async function work({
         stopOnFlag === "unmatched" || scoped
           ? archiveMatch(id, result)
           : undefined
-      if (filtered && repeatId !== undefined && comparison !== verifyFilter)
+      if (filtered && repeatId !== undefined && !matchesRepeat(verifyFilter, id, result))
         throw Error(
           "Recomputed flag does not match VERIFY_FILTER. Check the observation.",
         )

@@ -2360,6 +2360,13 @@ test("filtered CPU probes share a snapshot and repeat only eligible archive clas
   assert.equal(logs.at(-1).points, 10)
   assert.equal(await work({ ...config, verifyFilter: "matched" }), 1)
   assert.equal(claims.at(-1).id, 276)
+  const strict = { ...config, verifyFilter: "no-control-100", limit: 3 }
+  const preview = await work({ ...strict, plan: true })
+  assert.equal(preview.repeatChecks, 1)
+  assert.equal(preview.next.window, 263)
+  assert.equal(await work(strict), 1)
+  assert.equal(claims.at(-1).id, 262)
+  assert.equal(logs.at(-1).archiveMatch, "unmatched")
   // A stale reported hit count must not bypass the local evidence check.
   runs[0].result.hits = 1
   await assert.rejects(
@@ -2367,7 +2374,7 @@ test("filtered CPU probes share a snapshot and repeat only eligible archive clas
     /Recomputed flag/,
   )
   assert.deepEqual(released, [262])
-  assert.equal(submissions, 5)
+  assert.equal(submissions, 6)
 })
 test("selective CPU stops preserve matched and unknown flags and stop only on a validated unmatched first pass", async (t) => {
   const player = "Selective"
@@ -3265,7 +3272,7 @@ test("three pointing comparison aligns the same 64 frequencies and reproduces th
   }
 })
 test("radio review routing distinguishes missing comparisons from measured nonmatches", async () => {
-  const { archiveMatch } = await import("./radio-review.ts")
+  const { archiveMatch, matchesRepeat } = await import("./radio-review.ts")
   const totals = { quiet: 0, matched: 0, unmatched: 0, unknown: 0 }
   for (let id = 0; id < count; id++) {
     const result = analyze(slice(id), id)
@@ -3280,6 +3287,14 @@ test("radio review routing distinguishes missing comparisons from measured nonma
   assert.equal(archiveMatch(110, analyze(slice(110), 110)), "unknown")
   assert.equal(archiveMatch(2, { channel: 1536, hits: 1 }), "unknown")
   const rows = JSON.parse(readFileSync("radio-diagnostics.json", "utf8"))
+  const selected = []
+  for (let id = count; id < total; id++) {
+    const result = compare(section(cadences, id), id)
+    if (matchesRepeat("no-control-100", id, result)) selected.push(id)
+  }
+  assert.deepEqual(selected, [262, 288])
+  assert.equal(matchesRepeat("no-control-100", 262, { hits: 1 }), false)
+  assert.equal(matchesRepeat("no-control-100", 6, analyze(slice(6), 6)), false)
   assert.deepEqual(
     rows
       .filter(

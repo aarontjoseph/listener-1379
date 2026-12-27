@@ -4,7 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { archiveMatch } from "./radio-review"
+import { archiveMatch, matchesRepeat } from "./radio-review"
 import { registry, registryFlags } from "./registry.mjs"
 import { checkedPoints } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
@@ -79,9 +79,12 @@ type ScanTask = {
   repeatId?: number
   probe?: string
 }
+const widerCheck =
+  "Cadence only. At least one retained hit must have no control match within ±100 Hz in the other sequences. Wider matches and interference remain possible."
 const repeatFilters = {
   all: "All eligible flags",
   unmatched: "No close match",
+  "no-control-100": "No control within ±100 Hz",
   matched: "Close match",
   unknown: "Comparison unavailable",
 }
@@ -94,14 +97,15 @@ const reviewFilters = {
   all: "All eligible results",
   flags: "Radio flags only",
   unmatched: "Flags without close matches",
+  "no-control-100": "No control within ±100 Hz",
   published: "Published matches",
   matches: "All planet matches",
 }
 type ReviewFilter = keyof typeof reviewFilters
 function reviewOptions(mode: AutoMode): ReviewFilter[] {
   if (mode === "Radio" || mode === "Priority")
-    return ["all", "flags", "unmatched"]
-  if (usesRadio(mode)) return ["all", "unmatched"]
+    return ["all", "flags", "unmatched", "no-control-100"]
+  if (usesRadio(mode)) return ["all", "unmatched", "no-control-100"]
   if (mode === "TESS") return ["all"]
   return ["all", "published", "matches"]
 }
@@ -1883,7 +1887,7 @@ export function useSurvey(
             automatic &&
             verify &&
             repeatFilter !== "all" &&
-            archiveMatch(id, measurement.result) !== repeatFilter
+            !matchesRepeat(repeatFilter, id, measurement.result)
           if (registryMismatch || filterMismatch) {
             // Stop refills before releasing the lease. A sibling may finish
             // while the server is still processing the release.
@@ -2012,11 +2016,14 @@ export function useSurvey(
         }
       } else if (runStats && runStats.filter !== "all") {
         const eligible =
-          runStats.filter === "flags"
-            ? !!radioMeasurement && radioMeasurement.result.hits > 0
-            : runStats.filter === "published"
-              ? published.has(s)
-              : matchingSystems.includes(s)
+          runStats.filter === "no-control-100"
+            ? radioMeasurement && report.windowId !== undefined &&
+              matchesRepeat("no-control-100", report.windowId, radioMeasurement.result)
+            : runStats.filter === "flags"
+              ? !!radioMeasurement && radioMeasurement.result.hits > 0
+              : runStats.filter === "published"
+                ? published.has(s)
+                : matchingSystems.includes(s)
         if (!eligible) {
           runStats.skipped++
           return
@@ -2219,7 +2226,7 @@ export function useSurvey(
     )
     return inCampaign.filter((id) => {
       const result = measurements.get(id)
-      return result && archiveMatch(id, result) === repeatFilter
+      return result && matchesRepeat(repeatFilter, id, result)
     })
   }, [
     verificationIds,
@@ -4336,9 +4343,10 @@ export function Survey({
               </label>
               {a.repeatFilter !== "all" && (
                 <p>
-                  {a.checks} eligible for repeat. Compares HIP peaks with
-                  earlier HIP 28267 pointings and cadence hits with other
-                  controls within ±10 Hz. Interference remains possible.{" "}
+                  {a.checks} eligible for repeat.{" "}
+                  {a.repeatFilter === "no-control-100"
+                    ? widerCheck
+                    : "Compares HIP peaks with earlier HIP 28267 pointings and cadence hits with other controls within ±10 Hz. Interference remains possible."}{" "}
                   {scanMode === "Priority" &&
                     "The repeat filter does not affect first passes."}
                 </p>
@@ -4502,14 +4510,16 @@ export function Survey({
               )}
               {selectedFilter !== "all" && (
                 <p>
-                  {selectedFilter === "unmatched"
-                    ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
-                    : selectedFilter === "flags"
-                      ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
-                      : "Only systems matching the size and starlight screen go to the model. " +
-                        (selectedFilter === "published"
-                          ? "Requires a published radius."
-                          : "Includes estimated radii.")}{" "}
+                  {selectedFilter === "no-control-100"
+                    ? widerCheck
+                    : selectedFilter === "unmatched"
+                      ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
+                      : selectedFilter === "flags"
+                        ? "Only validated radio windows with threshold crossings go to the model, including repeat checks."
+                        : "Only systems matching the size and starlight screen go to the model. " +
+                          (selectedFilter === "published"
+                            ? "Requires a published radius."
+                            : "Includes estimated radii.")}{" "}
                   Other results stay out of the AI queue and use no tokens.
                 </p>
               )}

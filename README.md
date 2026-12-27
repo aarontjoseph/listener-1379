@@ -148,6 +148,10 @@ Choose **Watch flags** to keep probes available for new verification requests ev
 
 In **Verify**, **Watch flags** or **Verify + radio**, use **Repeat checks** to choose an archive comparison category from Investigations. Filtered probes request specific windows so they cannot switch to a different category at the same star. Verify and Watch highlight up to five eligible systems. Watch waits when no windows match. Verify + radio still launches new first passes in the selected campaign. The repeat filter works without AI and leaves first-pass results and scoring unchanged.
 
+Choose **No control within ±100 Hz** to focus on cadence windows with at least one retained hit that has no matching control within that range in other sequences. Only windows #263 and #289 pass across the current 144 cadence windows. HIP pointings are excluded. Interference is still possible. This selection leaves the standard ±10 Hz classification unchanged.
+
+Use this option under **Repeat checks** to narrow repeat scans, or under **AI review targets** alone to keep numerical scans running across the full selection and limit model use. CPU workers can set `VERIFY_FILTER=no-control-100` with `VERIFY=1` or `VERIFY=priority`.
+
 The browser checks the selected category again using the downloaded observation. If a flag no longer matches, Listener releases that reservation and stops new launches. It sends no measurement or AI request for that window. Already assigned probes can finish. Check the refreshed network history before restarting.
 
 Select **Auto scan** with Planets to screen unvisited catalog targets by priority, or choose Radio to submit available telescope windows to the selected network. Planet-only mode skips radio nodes so a local screen cannot publish a radio result. The fleet replenishes available probe slots until you stop, close the tab or exhaust eligible targets. **Stop auto** prevents new launches and allows ongoing numerical work to finish. Automatic scans use no model unless you separately enable AI and check Include enabled AI reviews. Curved, dotted flights start at Sol and disappear after research.

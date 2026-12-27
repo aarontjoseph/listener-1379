@@ -3770,6 +3770,72 @@ test(
       },
     )
     await t.test(
+      "cadence control distance filters repeat launches separately from AI reviews",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "ControlPilot"
+        const runs = [297, 262, 288].map((id) => ({
+          id,
+          at: id,
+          points: 10,
+          player: "Original",
+          result: compare(
+            JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")),
+            id,
+          ),
+        }))
+        const claims = []
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({
+            json: { player, runs, active: [], reviews: [], leaderboard: [] },
+          }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body.id)
+          return r.fulfill({
+            json: { ...body, player, expires: Date.now() + 60000 },
+          })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = {
+            ...r.request().postDataJSON(),
+            player,
+            points: 25,
+            at: Date.now(),
+          }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("100000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        const filter = p.getByLabel("Repeat checks", { exact: true })
+        await filter.selectOption("no-control-100")
+        await p.getByText(/2 eligible for repeat/).waitFor()
+        const start = p.getByText("Auto scan", { exact: true })
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims, [262])
+        assert.equal(reviews.length, before)
+        await filter.selectOption("unmatched")
+        await p.getByText(/2 eligible for repeat/).waitFor()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByLabel("Include enabled AI reviews").check()
+        await p.getByLabel("AI review targets").selectOption("no-control-100")
+        await start.click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.deepEqual(claims.slice(1).sort(), [288, 297])
+        assert.equal(reviews.length, before + 1)
+        assert.match(reviews.at(-1).input, /cadence-1\/32"/)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered browser repeats release a stale classification without credit or AI",
       async () => {
         const p = await page(390, 844)
