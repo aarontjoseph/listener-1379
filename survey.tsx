@@ -701,14 +701,18 @@ function takeSignInReturn() {
     sessionStorage.removeItem(returnKey)
     const outcome = new URLSearchParams(location.search).get("discovery")
     if (!raw || !outcome) return
-    const { at, plan, windows, preset, target, limits, repeats } = JSON.parse(raw)
+    const { at, plan, windows, preset, target, limits, repeats, team } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
     // Keep the selection narrow across a rejected registration so a fresh
     // sign-in cannot unexpectedly default to reviewing the entire history.
     // A cancelled grant still discards the saved selection.
-    if (preset && typeof preset === "object") return { preset, limits, repeats }
+    if (preset && typeof preset === "object") {
+      if (preset.mode === "Team" && outcome !== "connected" && outcome !== "registration")
+        return
+      return { preset, limits, repeats, team }
+    }
     if (outcome !== "connected" && outcome !== "registration") return
     if (target !== undefined) {
       const { kind, host } = target
@@ -2540,6 +2544,14 @@ export function useSurvey(
     plan,
     planStatus,
     loadPlan,
+    restoreTeam(hosts: string[], size: number, part: number) {
+      assignment(hosts, size, part)
+      reading.current++
+      setPlan(hosts)
+      setSize(size)
+      setPart(part)
+      reportPlan("Team assignment restored from before sign-in. Your Log is unchanged.")
+    },
     planRegion() {
       if (queue.length || auto || !vicinity.length) return
       // Keep completed hosts so assignments are stable across pilot histories.
@@ -2967,14 +2979,20 @@ function repeatSelection(input: ReturnType<typeof registry>) {
   packet.results = packet.results.filter((row) => flags.has((row as { id: number }).id))
   return { packet, flags }
 }
-function applyScanPreset(a: Controls, raw: string, repeats?: ReturnType<typeof registry>) {
+function applyScanPreset(
+  a: Controls,
+  raw: string,
+  repeats?: ReturnType<typeof registry>,
+  team?: { plan: ReturnType<typeof planetPlan>; size: number; part: number },
+) {
   const p: ReturnType<typeof scanPreset> = JSON.parse(raw)
   const center = centers.find((s) => s.hostname === p.center)
   const focus = centers.find((s) => s.hostname === p.focus)
   const range = scope(p.campaign === "" ? undefined : p.campaign)
   if (
-    p.mode === "Team" ||
-    (p.mode === "Registry" ? !repeats : !presetModes.includes(p.mode)) ||
+    (p.mode === "Team"
+      ? !team
+      : p.mode === "Registry" ? !repeats : !presetModes.includes(p.mode)) ||
     !scanLimits.includes(p.limit) ||
     !scanMinutes.includes(p.minutes) ||
     (p.mode === "Watch" && !p.minutes) ||
@@ -2999,6 +3017,8 @@ function applyScanPreset(a: Controls, raw: string, repeats?: ReturnType<typeof r
         ).includes(focus.hostname)))
   )
     throw Error()
+  if (p.mode === "Team" && team)
+    a.restoreTeam(parsePlan(JSON.stringify(team.plan), planetCatalog), team.size, team.part)
   if (p.mode === "Registry" && repeats) a.restoreRepeats(repeatSelection(repeats))
   if (a.credits) a.stopAI()
   a.scanType(p.mode)
@@ -3063,7 +3083,7 @@ function ScanPreset({
         Save one setup per network in this browser. Loading turns off AI reviews
         in this tab. The Saved planets option uses your current bookmarks.
       </p>
-      {a.scanMode === "Team" && <p>Team assignments stay in your plan file.</p>}
+      {a.scanMode === "Team" && <p>Team assignments are excluded from saved scan settings.</p>}
       {a.scanMode === "Registry" && (
         <p>Registry selections stay out of saved scan settings.</p>
       )}
@@ -3567,6 +3587,10 @@ export function Survey({
     window.addEventListener("pageshow", resetReturn)
     return () => window.removeEventListener("pageshow", resetReturn)
   }, [])
+  const [keepTeam, setKeepTeam] = useState(false)
+  const canKeepTeam = a.teamReview && a.plan.length > 0 && !a.runReview &&
+    !selectedHost && !a.returnedTarget && !a.auto
+  useEffect(() => setKeepTeam(false), [canKeepTeam, a.plan, a.size, a.part, mode, c.provider])
   async function connect(newAccount = false) {
     if (pendingSignIn.current) return
     const request = new AbortController()
@@ -3602,7 +3626,10 @@ export function Survey({
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
       try {
         sessionStorage.removeItem(returnKey)
-        if (!a.returnedTarget && (a.runReview || a.teamReview)) {
+        const team = canKeepTeam && keepTeam
+          ? { plan: planetPlan(planetCatalog, a.plan), size: a.size, part: a.part }
+          : undefined
+        if (!team && !a.returnedTarget && (a.runReview || a.teamReview)) {
           const names = selectedHost
             ? [selectedHost]
             : a.reviewMatches.map((t) => t.hostname)
@@ -3617,7 +3644,7 @@ export function Survey({
             returnKey,
             JSON.stringify({ at: Date.now(), target }),
           )
-        } else if (selectedRun || a.radioScope !== "all") {
+        } else if (!team && (selectedRun || a.radioScope !== "all")) {
           const windows = selectedRun
             ? [selectedRun.id]
             : a.savedQueues.radio.map((r) => r.id)
@@ -3625,12 +3652,13 @@ export function Survey({
             returnKey,
             JSON.stringify({ at: Date.now(), windows }),
           )
-        } else if (a.scanMode !== "Team") {
+        } else if (team || a.scanMode !== "Team") {
           sessionStorage.setItem(
             returnKey,
             JSON.stringify({
               at: Date.now(),
               preset: scanPreset(a),
+              team,
               repeats: a.scanMode === "Registry" ? a.repeatPacket : undefined,
               // Temporary constraints only. Never carry approval, keys,
               // model choice or the daily allowance through the redirect.
@@ -3711,7 +3739,7 @@ export function Survey({
     const restored = loopback ? takeSignInReturn() : undefined
     if (restored?.preset) {
       try {
-        const target = applyScanPreset(a, JSON.stringify(restored.preset), restored.repeats)
+        const target = applyScanPreset(a, JSON.stringify(restored.preset), restored.repeats, restored.team)
         if (target) {
           restoringFocus.current = target
           choose(target)
@@ -5304,6 +5332,22 @@ export function Survey({
               )}
             </>
           )}
+          {c.provider === "ChatGPT" && loopback && canKeepTeam && !models.length && (
+            <>
+              <label>
+                <input type="checkbox" disabled={loading} checked={keepTeam}
+                  onChange={(e) => setKeepTeam(e.target.checked)} />
+                Keep team assignment during sign-in
+              </label>
+              {keepTeam && (
+                <p>
+                  This tab keeps all {a.plan.length} system names, part {a.part} of {a.size}
+                  {" "}and scan settings for a return within 10 minutes. Your Log and
+                  AI approval stay out of this selection. Scans stay off.
+                </p>
+              )}
+            </>
+          )}
           {c.provider === "ChatGPT" && loopback && a.scanMode === "Registry" && a.shortlist && (
             <p>
               This tab can restore flagged measurements and scan limits on
@@ -5626,6 +5670,7 @@ export function Survey({
                   )}
                   {loopback &&
                     c.provider === "ChatGPT" &&
+                    !keepTeam &&
                     !a.runReview &&
                     !a.auto &&
                     (a.teamReview ||

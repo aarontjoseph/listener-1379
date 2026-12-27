@@ -1492,6 +1492,82 @@ test(
       },
     )
     await t.test(
+      "team sign-in restores only an opted-in assignment and scans its part on request",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const hosts = ["TRAPPIST-1", "Proxima Cen"]
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ json: { connected: false } }), { times: 1 })
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({
+            json: {
+              url: origin + "/?discovery=connected&state=test",
+              checkCookie: true,
+            },
+          }),
+        )
+        await p.route("**/api/chat/ready", (r) =>
+          r.fulfill({ json: { ready: true } }),
+        )
+        await p.addInitScript(() => {
+          const raw = sessionStorage.getItem("review-return")
+          if (raw) window.teamReturn = JSON.parse(raw)
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Team")
+        const plan = { schema: "listener-planet-plan-1", hosts }
+        await p.getByLabel("Planet survey plan").setInputFiles({
+          name: "private-name.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(plan)),
+        })
+        await p.getByLabel("Team size").selectOption("2")
+        await p.getByLabel("My part").selectOption("2")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        await limit.selectOption("1")
+        await p.getByText("AI setup", { exact: true }).click()
+        const keep = p.getByLabel("Keep team assignment during sign-in")
+        assert.equal(await keep.isChecked(), false)
+        await p.getByPlaceholder("Enter your total").fill("25000")
+        await keep.check()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByText(/Team survey · Part 2 of 2/).waitFor()
+        const saved = await p.evaluate(() => window.teamReturn)
+        assert.deepEqual(saved.team, { plan, size: 2, part: 2 })
+        assert.doesNotMatch(JSON.stringify(saved), /private-name|25000|ChatGPT|session|summary/i)
+        assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+        assert.equal(await p.evaluate(() => localStorage.getItem("scan-preset-1")), null)
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await mode.inputValue(), "Team")
+        assert.equal(await limit.inputValue(), "1")
+        await p.getByText(/1 left in part 2 of 2/).waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").isChecked(), false)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1")))), [hosts[1]])
+        for (const [outcome, payload] of [
+          ["denied", saved],
+          ["connected", { ...saved, at: Date.now() - 610000 }],
+          ["connected", { ...saved, team: { ...saved.team, part: 3 } }],
+          ["connected", { ...saved, team: { ...saved.team, plan: { ...plan, hosts: ["Unknown"] } } }],
+        ]) {
+          await p.evaluate((payload) =>
+            sessionStorage.setItem("review-return", JSON.stringify(payload)), payload)
+          await p.goto(origin + "/?discovery=" + outcome)
+          await p.getByText(/ChatGPT connected/).waitFor()
+          assert.equal(await p.getByText(/Team survey · Part/).count(), 0)
+          assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+          assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        }
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "focused radio sign-in keeps AI setup visible and restores limits without enabling reviews",
       async () => {
         const p = await page(390, 844)
