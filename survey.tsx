@@ -67,8 +67,10 @@ const radioScopes = {
   all: "All windows",
   flags: "Flags only",
   unmatched: "Flags without close matches",
+  wide: "No control within ±100 Hz",
   run: "This run only",
   runUnmatched: "This run · No close match",
+  runWide: "This run · No control within ±100 Hz",
   returned: "Selected before sign-in",
 }
 type RadioScope = keyof typeof radioScopes
@@ -702,9 +704,11 @@ function takeSignInReturn() {
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
-    // Only a successful return may restore a selection for saved AI reviews.
+    // Keep the selection narrow across a rejected registration so a fresh
+    // sign-in cannot unexpectedly default to reviewing the entire history.
+    // A cancelled grant still discards the saved selection.
     if (preset && typeof preset === "object") return { preset }
-    if (outcome !== "connected") return
+    if (outcome !== "connected" && outcome !== "registration") return
     if (target !== undefined) {
       const { kind, host } = target
       if (
@@ -1455,8 +1459,14 @@ export function useSurvey(
     if (radioScope === "all") return true
     if (radioScope === "flags") return r.result.hits > 0
     if (radioScope === "run") return currentRun?.has(r.id)
-    if (radioScope === "runUnmatched" && !currentRun?.has(r.id)) return false
-    return archiveMatch(r.id, r.result) === "unmatched"
+    if (radioScope.startsWith("run") && !currentRun?.has(r.id)) return false
+    return matchesRepeat(
+      radioScope === "wide" || radioScope === "runWide"
+        ? "no-control-100"
+        : "unmatched",
+      r.id,
+      r.result,
+    )
   })
   const reviewMatches = pendingMatches.filter(
     (s) =>
@@ -3628,7 +3638,7 @@ export function Survey({
       const failures: Record<string, string> = {
         denied: "Authorization cancelled. Continue with ChatGPT to try again.",
         registration:
-          "ChatGPT rejected the saved registration. Continue with ChatGPT starts a fresh registration. Your saved scans and daily usage stay on this device.",
+          "ChatGPT rejected the saved registration. Continue with ChatGPT starts a fresh registration. Check your selection before retrying. Your saved scans and daily usage stay on this device.",
         grant:
           "The sign-in code was rejected. Start again in this tab and use the newest sign-in page.",
         scope:
@@ -5406,6 +5416,9 @@ export function Survey({
                               "Only windows accepted in the latest automatic run in this tab. "}
                             {a.radioScope === "returned" &&
                               "Only selected windows still awaiting review for this pilot. A new run or reload clears this selection. "}
+                            {(a.radioScope === "wide" ||
+                              a.radioScope === "runWide") &&
+                              widerCheck + " "}
                             {(a.radioScope === "unmatched" ||
                               a.radioScope === "runUnmatched") &&
                               "Flags with missing comparisons are excluded. Interference remains possible. "}

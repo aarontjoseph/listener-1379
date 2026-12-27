@@ -3837,13 +3837,25 @@ test(
       },
     )
     await t.test(
-      "strict cadence stops survive preset reload and record earlier flags without AI",
+      "strict cadence stops survive preset reload and preserve a narrow review across a registration retry",
       async () => {
         const p = await page(390, 844)
         const before = reviews.length
         const player = "WidePilot"
         await p.addInitScript(() => localStorage.setItem("probes", "1"))
-        const runs = []
+        const runs = [
+          {
+            id: 262,
+            player,
+            points: 10,
+            probe: "Earlier",
+            at: 1,
+            result: compare(
+              JSON.parse(readFileSync("dist/api/cadence/262", "utf8")),
+              262,
+            ),
+          },
+        ]
         let claims = 0
         await p.route(origin + "/api/state", (r) =>
           r.fulfill({
@@ -3886,10 +3898,91 @@ test(
         assert.equal(claims, 0)
         await p.getByText("Auto scan", { exact: true }).click()
         await p.getByText(/Stopped on a new radio flag · 2 scanned/).waitFor()
-        await p.getByText("Inspect flagged window #289", { exact: true }).waitFor()
+        await p
+          .getByText("Inspect flagged window #289", { exact: true })
+          .waitFor()
         assert.equal(claims, 2)
-        assert.deepEqual(runs.map((row) => row.id), [285, 288])
+        assert.deepEqual(
+          runs.map((row) => row.id),
+          [262, 285, 288],
+        )
         assert.equal(reviews.length, before)
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const scope = p.getByLabel("Radio review scope")
+        const size = p.getByLabel("Maximum reviews")
+        await scope.selectOption("wide")
+        assert.equal(await size.getAttribute("max"), "2")
+        await size.fill("2")
+        await scope.selectOption("runWide")
+        assert.equal(await size.inputValue(), "1")
+        assert.equal(await size.getAttribute("max"), "1")
+        const selected = p.getByText(/Next is HIP 23311 #289/)
+        await selected.waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
+        const attempts = []
+        await p.route("**/api/chat/start", (r) => {
+          attempts.push(r.request().postDataJSON().newAccount)
+          const outcome = attempts.length === 1 ? "registration" : "connected"
+          return r.fulfill({
+            json: {
+              url: origin + "/?discovery=" + outcome + "&state=test",
+              checkCookie: true,
+            },
+          })
+        })
+        await p.route("**/api/chat/ready", (r) =>
+          r.fulfill({ json: { ready: true } }),
+        )
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.route(
+          "**/api/chat/status",
+          (r) => r.fulfill({ json: { connected: false, registered: true } }),
+          { times: 1 },
+        )
+        const signin = p.getByText("Continue with ChatGPT", { exact: true })
+        await signin.click()
+        await p.getByText(/ChatGPT rejected the saved registration/).waitFor()
+        await selected.waitFor()
+        assert.equal(await scope.inputValue(), "returned")
+        await signin.click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await selected.waitFor()
+        assert.deepEqual(attempts, [false, true])
+        assert.equal(await size.getAttribute("max"), "1")
+        assert.equal(
+          await p.getByLabel("Share for Listener").inputValue(),
+          "20",
+        )
+        assert.ok(
+          await p
+            .getByText("Enable automatic reviews", { exact: true })
+            .isDisabled(),
+        )
+        await p.getByText("Replay and preview prompt", { exact: true }).click()
+        assert.match(
+          await p.locator(".autoScan pre").textContent(),
+          /cadence-1\/32"/,
+        )
+        assert.equal(
+          await p.evaluate(() => sessionStorage.getItem("review-return")),
+          null,
+        )
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        assert.equal(claims, 2)
+        assert.equal(reviews.length, before)
+        const prompt = await p.locator(".autoScan pre").textContent()
+        await p.getByText("Review saved windows", { exact: true }).click()
+        await p.getByText(/No unreviewed windows in this selection/).waitFor()
+        assert.equal(reviews.length, before + 1)
+        assert.equal(reviews.at(-1).input, prompt)
+        await scope.selectOption("wide")
+        await p.getByText(/Next is 51 Peg #263/).waitFor()
+        assert.equal(await size.getAttribute("max"), "1")
         await p.close()
       },
     )
