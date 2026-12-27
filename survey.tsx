@@ -700,14 +700,14 @@ function takeSignInReturn() {
     sessionStorage.removeItem(returnKey)
     const outcome = new URLSearchParams(location.search).get("discovery")
     if (!raw || !outcome) return
-    const { at, plan, windows, preset, target } = JSON.parse(raw)
+    const { at, plan, windows, preset, target, limits } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
     // Keep the selection narrow across a rejected registration so a fresh
     // sign-in cannot unexpectedly default to reviewing the entire history.
     // A cancelled grant still discards the saved selection.
-    if (preset && typeof preset === "object") return { preset }
+    if (preset && typeof preset === "object") return { preset, limits }
     if (outcome !== "connected" && outcome !== "registration") return
     if (target !== undefined) {
       const { kind, host } = target
@@ -3236,6 +3236,11 @@ export function Survey({
   const models = c.connectionId && c.model ? catalog : []
   const refreshFor = useRef<string | undefined>(undefined)
   const pendingSignIn = useRef<AbortController | null>(null)
+  const restoringFocus = useRef<Star | null>(null)
+  const [limitsRestored, setLimitsRestored] = useState(false)
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all")
+  const options = reviewOptions(a.scanMode)
+  const selectedFilter = options.includes(reviewFilter) ? reviewFilter : "all"
   const [, refreshSettings] = useState(0)
   useEffect(() => {
     const update = () => refreshSettings((n) => n + 1)
@@ -3538,7 +3543,17 @@ export function Survey({
         } else if (a.scanMode !== "Team" && a.scanMode !== "Registry") {
           sessionStorage.setItem(
             returnKey,
-            JSON.stringify({ at: Date.now(), preset: scanPreset(a) }),
+            JSON.stringify({
+              at: Date.now(),
+              preset: scanPreset(a),
+              // Temporary constraints only. Never carry approval, keys,
+              // model choice or the daily allowance through the redirect.
+              limits: {
+                count: a.reviewLimit,
+                tokens: a.runTokenLimit,
+                filter: selectedFilter,
+              },
+            }),
           )
         }
       } catch {
@@ -3611,7 +3626,24 @@ export function Survey({
     if (restored?.preset) {
       try {
         const target = applyScanPreset(a, JSON.stringify(restored.preset))
-        if (target) choose(target)
+        if (target) {
+          restoringFocus.current = target
+          choose(target)
+        }
+        const limits = restored.limits
+        if (
+          limits &&
+          reviewLimits.includes(limits.count) &&
+          runTokenLimits.includes(limits.tokens) &&
+          reviewOptions(restored.preset.mode).includes(limits.filter)
+        ) {
+          a.setReviewLimit(limits.count)
+          a.setRunTokenLimit(limits.tokens)
+          setReviewFilter(limits.filter)
+          setLimitsRestored(
+            !!(limits.count || limits.tokens || limits.filter !== "all"),
+          )
+        }
       } catch {
         // Ignore expired or incompatible controls without blocking sign-in.
       }
@@ -3785,7 +3817,10 @@ export function Survey({
   const [includeAI, setAutoAI] = useState(false)
   const [planning, setPlanning] = useState(false)
   useEffect(() => {
-    if (mode !== "AI") setPlanning(false)
+    if (mode !== "AI") {
+      setPlanning(false)
+      setLimitsRestored(false)
+    }
   }, [mode])
   useEffect(() => {
     if (!a.fromInvestigations || !a.shortlist) return
@@ -3793,9 +3828,6 @@ export function Survey({
     open("")
     document.querySelector(".survey")?.scrollTo(0, 0)
   }, [a.shortlist, a.fromInvestigations])
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all")
-  const options = reviewOptions(scanMode)
-  const selectedFilter = options.includes(reviewFilter) ? reviewFilter : "all"
   const stats = a.autoReviews
   const reviewSummary = stats && (
     <p role="status">
@@ -3851,6 +3883,11 @@ export function Survey({
   }
   useEffect(() => {
     if (s || compact) {
+      // Recentring after a redirect is not a new user selection. Closing
+      // setup here would cancel the status request and hide callback errors.
+      const restored = s === restoringFocus.current
+      restoringFocus.current = null
+      if (restored && !compact) return
       open("")
       document.querySelector(".survey")?.scrollTo(0, 0)
     }
@@ -5352,6 +5389,11 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {limitsRestored && planBeforeApproval && (
+                    <p role="status">
+                      Review plan restored. Check the limits below. AI is off.
+                    </p>
+                  )}
                   {planBeforeApproval && (
                     <details
                       className="autoScan"
@@ -5372,7 +5414,7 @@ export function Survey({
                           </p>
                           <p>
                             Planning uses no tokens. These settings apply to
-                            Auto scan in this tab until reload or sign-in.
+                            Auto scan in this tab. Check them again after sign-in.
                             These limits exclude manual reviews and saved
                             batches. All share today's allocation.
                           </p>

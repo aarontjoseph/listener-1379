@@ -282,15 +282,20 @@ test(
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
         await p.getByText("AI setup", { exact: true }).click()
         await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        await p.getByLabel("Search center").selectOption("Proxima Cen")
         await p.getByLabel("Search radius").selectOption("50")
         await p.getByLabel("Nearby scan order").selectOption("priority")
         await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
         await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText("Plan automatic reviews", { exact: true }).click()
+        await p.getByLabel("AI review limit").selectOption("1")
+        await p.getByLabel("Run token budget", { exact: true }).selectOption("5000")
         rejectSaved = true
         const priorId = db.prepare("SELECT id FROM registrations").get().id
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         await p.getByText("Return to test app").click()
         await p.getByText(/ChatGPT rejected the saved registration/).waitFor()
+        await p.getByText(/Review plan restored/).waitFor()
         assert.equal(new URL(p.url()).search, "")
         assert.equal(
           await p.getByText("Retry connection", { exact: true }).count(),
@@ -303,6 +308,7 @@ test(
             .isDisabled(),
         )
         await login()
+        await p.getByText(/Review plan restored/).waitFor()
         assert.equal(
           db.prepare("SELECT COUNT(*) AS n FROM registrations").get().n,
           1,
@@ -330,6 +336,7 @@ test(
         assert.deepEqual(simulatedReviews, [])
         await p.getByText("Enable automatic reviews", { exact: true }).click()
         assert.equal(await p.getByLabel("Autonomous scan targets").inputValue(), "Nearby")
+        assert.equal(await p.getByLabel("Search center").inputValue(), "Proxima Cen")
         assert.equal(await p.getByLabel("Search radius").inputValue(), "50")
         assert.equal(await p.getByLabel("Nearby scan order").inputValue(), "priority")
         assert.equal(await p.getByLabel("Scan limit", { exact: true }).inputValue(), "1")
@@ -337,6 +344,8 @@ test(
         assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
         assert.equal(await p.evaluate(() => localStorage.getItem("scan-preset-1")), null)
         await p.getByLabel("Include enabled AI reviews").check()
+        assert.equal(await p.getByLabel("AI review limit").inputValue(), "1")
+        assert.equal(await p.getByLabel("Run token budget", { exact: true }).inputValue(), "5000")
         await p.getByText("Auto scan", { exact: true }).click()
         await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
         await p.getByText(/AI · 4,909 tokens/).waitFor()
@@ -1479,6 +1488,79 @@ test(
         assert.equal(reviews[0].connectionId, "test-session")
         await p.getByText(/AI · .*tokens/).click()
         await p.getByText(/37 reported/).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
+      "focused radio sign-in keeps AI setup visible and restores limits without enabling reviews",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const writes = []
+        p.on("request", (request) => {
+          const path = new URL(request.url()).pathname
+          if (request.method() === "POST" && !path.startsWith("/api/chat/"))
+            writes.push(path)
+        })
+        await p.route(
+          "**/api/chat/status",
+          (r) => r.fulfill({ json: { connected: false } }),
+          { times: 1 },
+        )
+        await p.route("**/api/chat/start", (r) =>
+          r.fulfill({
+            json: {
+              url: origin + "/?discovery=connected&state=test",
+              checkCookie: true,
+            },
+          }),
+        )
+        await p.route("**/api/chat/ready", (r) =>
+          r.fulfill({ json: { ready: true } }),
+        )
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        const system = p.getByLabel("Radio system", { exact: true })
+        await system.selectOption("51 Peg")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const plan = p.getByText("Plan automatic reviews", { exact: true })
+        await plan.click()
+        const filter = p.getByLabel("AI review targets")
+        const count = p.getByLabel("AI review limit")
+        const budget = p.getByLabel("Run token budget", { exact: true })
+        await filter.selectOption("no-control-100")
+        await count.selectOption("2")
+        await budget.selectOption("5000")
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor({ timeout: 5000 })
+        await p
+          .locator('.markers .selected[aria-label="51 Peg"]')
+          .waitFor({ state: "attached" })
+        await plan.click()
+        const checkLimits = async () => {
+          assert.equal(await filter.inputValue(), "no-control-100")
+          assert.equal(await count.inputValue(), "2")
+          assert.equal(await budget.inputValue(), "5000")
+        }
+        await checkLimits()
+        assert.equal(
+          await p.evaluate(() => sessionStorage.getItem("review-return")),
+          null,
+        )
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await system.inputValue(), "51 Peg")
+        const include = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await include.isChecked(), false)
+        await include.check()
+        await checkLimits()
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
+        assert.deepEqual(writes, [])
+        assert.equal(reviews.length, before)
         await p.close()
       },
     )
