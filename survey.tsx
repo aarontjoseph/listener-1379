@@ -2757,6 +2757,95 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+
+// Estimate repeat reserves from the public snapshot only. The actual
+// review always uses the locally recomputed measurement under the budget lock.
+function RadioReviewEstimate({
+  a,
+  filter,
+  balance,
+}: {
+  a: Controls
+  filter: ReviewFilter
+  balance: number
+}) {
+  const provider = a.config.provider
+  const { pending, estimates } = useMemo(() => {
+    const estimates: { id: number; reserve: number }[] = []
+    let pending = 0
+    if (a.scanMode === "Radio") return { pending, estimates }
+    const results = new Map(a.networkRuns.map((r) => [r.id, r.result]))
+    for (const id of a.plannedChecks) {
+      const result = results.get(id)
+      if (!result || reviewedWindow(a.records, id)) continue
+      if (
+        (filter === "unmatched" || filter === "no-control-100") &&
+        !matchesRepeat(filter, id, result)
+      )
+        continue
+      // HIP timing is measured locally and is absent from public records.
+      if (!("input" in result) || result.method !== "cadence-1") {
+        pending++
+        continue
+      }
+      const star = stars.find((s) => s.hostname === hostFor(id))
+      if (!star) continue
+      const prompt = reviewPrompt(star, { windowId: id }, { result })
+      estimates.push({ id, reserve: reserveSize(provider, prompt) })
+    }
+    estimates.sort((x, y) => y.reserve - x.reserve)
+    return { pending, estimates }
+  }, [a.scanMode, a.networkRuns, a.plannedChecks, a.records, provider, filter])
+  const capped = estimates.slice(
+    0,
+    Math.min(a.scanLimit || Infinity, a.reviewLimit || Infinity),
+  )
+  const total = capped.reduce((sum, row) => sum + row.reserve, 0)
+  const fits = fittingReviews(capped, balance, 0)
+  const firstPass = a.scanMode === "Radio" || a.scanMode === "Priority"
+  return (
+    <div role="group" aria-label="Radio review estimate">
+      {capped.length > 0 && (
+        <>
+          <p role="status">
+            Up to {capped.length} cadence repeat{" "}
+            {capped.length === 1 ? "review" : "reviews"} ·{" "}
+            {total.toLocaleString()} tokens estimated, largest prompts first.
+            {fits < capped.length && " Only " + fits + " fit in that order."}
+          </p>
+          <details>
+            <summary>Eligible cadence reserves · {estimates.length}</summary>
+            {estimates.map(({ id, reserve }) => (
+              <p key={id}>
+                {hostFor(id)} #{id + 1} · {reserve.toLocaleString()} tokens
+                {reserve > balance && " · Exceeds available budget"}
+              </p>
+            ))}
+            <p>
+              All current candidates before scan and review limits. Launch order
+              and availability can change. No tokens reserved yet.
+            </p>
+          </details>
+        </>
+      )}
+      {pending > 0 && (
+        <p>
+          {pending} HIP repeat {pending === 1 ? "check needs" : "checks need"}{" "}
+          local timing data before we can estimate tokens.
+        </p>
+      )}
+      {firstPass && (
+        <p>First-pass estimates depend on measurements made during the scan.</p>
+      )}
+      {!firstPass && !pending && !capped.length && (
+        <p>No current repeat checks qualify for AI review.</p>
+      )}
+      {(firstPass || pending > 0 || a.scanMode === "Watch") && (
+        <p>Reviews without estimates share the same review and token limits.</p>
+      )}
+    </div>
+  )
+}
 const presetKey = workspaceKey("scan-preset-1")
 // Only save visible scan options. A plan, log, pilot, key or AI grant must
 // never enter the preset, even when a new field is added to Controls.
@@ -4669,6 +4758,13 @@ export function Survey({
                   </>
                 )}
               </p>
+              {usesRadio(scanMode) && a.ready && !a.offline && (
+                <RadioReviewEstimate
+                  a={a}
+                  filter={selectedFilter}
+                  balance={runBalance}
+                />
+              )}
               {previewPlanets &&
                 (reviewCandidates.length ? (
                   <div>

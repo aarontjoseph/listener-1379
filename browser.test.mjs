@@ -3909,6 +3909,15 @@ test(
             id,
           ),
         }))
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        runs.push({
+          id: 6,
+          at: 6,
+          player: "Original",
+          points: 10,
+          result: analyze(slice(6), 6),
+        })
         const claims = []
         await p.route(origin + "/api/state", (r) =>
           r.fulfill({
@@ -3938,6 +3947,16 @@ test(
         await p.getByText("Enable automatic reviews", { exact: true }).click()
         await p.getByLabel("Autonomous scan targets").selectOption("Verify")
         const filter = p.getByLabel("Repeat checks", { exact: true })
+        const estimate = p.getByRole("group", { name: "Radio review estimate" })
+        const include = p.getByLabel("Include enabled AI reviews")
+        await include.check()
+        await estimate
+          .getByText(/1 HIP repeat check needs local timing/)
+          .waitFor()
+        await estimate.getByText(/Up to 3 cadence repeat reviews/).waitFor()
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        assert.equal(await include.isChecked(), false)
+        assert.equal(await estimate.count(), 0)
         await filter.selectOption("no-control-100")
         await p.getByText(/2 eligible for repeat/).waitFor()
         const start = p.getByText("Auto scan", { exact: true })
@@ -3948,14 +3967,48 @@ test(
         assert.equal(reviews.length, before)
         await filter.selectOption("unmatched")
         await p.getByText(/2 eligible for repeat/).waitFor()
-        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
-        await p.getByLabel("Include enabled AI reviews").check()
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const reviewLimit = p.getByLabel("AI review limit", { exact: true })
+        const budget = p.getByLabel("Run token budget", { exact: true })
+        assert.equal(await estimate.count(), 0)
+        await include.check()
+        assert.equal(
+          await estimate.getByText(/HIP repeat check needs/).count(),
+          0,
+        )
+        await estimate.getByText(/Up to 1 cadence repeat review ·/).waitFor()
+        await limit.selectOption("2")
+        await estimate.getByText(/Up to 2 cadence repeat reviews ·/).waitFor()
+        await reviewLimit.selectOption("1")
+        await estimate.getByText(/Up to 1 cadence repeat review ·/).waitFor()
+        await reviewLimit.selectOption("0")
+        await budget.selectOption("1000")
+        await estimate.getByText(/Only 0 fit in that order/).waitFor()
         await p.getByLabel("AI review targets").selectOption("no-control-100")
+        await estimate.getByText("Eligible cadence reserves · 1").click()
+        const item = estimate.getByText(/HIP 23311 #289 ·/)
+        await item.waitFor()
+        assert.match(await item.innerText(), /Exceeds available budget/)
+        await budget.selectOption("0")
+        const preview = await item.innerText()
+        assert.doesNotMatch(preview, /Exceeds available budget/)
+        assert.deepEqual(claims, [262])
+        assert.equal(reviews.length, before)
+        assert.equal(
+          await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")),
+          null,
+        )
         await start.click()
         await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
         assert.deepEqual(claims.slice(1).sort(), [288, 297])
         assert.equal(reviews.length, before + 1)
         assert.match(reviews.at(-1).input, /cadence-1\/32"/)
+        const { reserveSize } = await import("./allocation.ts")
+        const reserve = reserveSize("ChatGPT", reviews.at(-1).input)
+        assert.equal(
+          preview,
+          "HIP 23311 #289 · " + reserve.toLocaleString("en-US") + " tokens",
+        )
         await p.close()
       },
     )
