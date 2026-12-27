@@ -242,6 +242,9 @@ export function connection(db, request = fetch, jwks = keys) {
   ).run(host)
   const pending = new Map(),
     sessions = new Map()
+  // Keep the retry hint local to the rejected browser registration. A status
+  // retry, panel close or page reload must not send it through the same loop.
+  const rejectedUntil = new Map()
   function endSession(id) {
     const active = sessions.get(id)
     if (!active) return
@@ -249,6 +252,8 @@ export function connection(db, request = fetch, jwks = keys) {
     active.controller.abort()
   }
   const sweep = setInterval(() => {
+    for (const [id, until] of rejectedUntil)
+      if (until <= Date.now()) rejectedUntil.delete(id)
     for (const [id, flow] of pending)
       if (flow.expires <= Date.now()) pending.delete(id)
     for (const [id, active] of sessions)
@@ -299,11 +304,21 @@ export function connection(db, request = fetch, jwks = keys) {
         return back("expired")
       // A handoff to another browser must not consume the original grant.
       if (flow.bind !== cookie("authorize")) return back("browser")
-      if (params.has("error")) {
-        pending.delete(state)
-        return back(
-          signInFailure(params.get("error"), flow.saved, "authorization"),
+      function rejectionReason(error, stage) {
+        const reason = signInFailure(error, flow.saved, stage)
+        if (
+          reason === "registration" &&
+          pending.get(state) === flow &&
+          flow.expires > Date.now() &&
+          flow.registration === cookie("registration")
         )
+          rejectedUntil.set(flow.saved.id, Date.now() + 600000)
+        return reason
+      }
+      if (params.has("error")) {
+        const reason = rejectionReason(params.get("error"), "authorization")
+        pending.delete(state)
+        return back(reason)
       }
       const client = params.get("client_id") || flow.saved?.client,
         code = params.get("code")
@@ -336,7 +351,7 @@ export function connection(db, request = fetch, jwks = keys) {
           if (exchange.status === 429) return back("limited")
           if (exchange.status >= 500) return back("temporary")
           const failure = await exchange.json().catch(() => null)
-          return back(signInFailure(failure?.error, flow.saved, "exchange"))
+          return back(rejectionReason(failure?.error, "exchange"))
         }
         const tokens = await exchange.json()
         step = "identity"
@@ -396,6 +411,7 @@ export function connection(db, request = fetch, jwks = keys) {
               prior.subject,
             )
           if (!updated.changes) return back("expired")
+          rejectedUntil.delete(prior.id)
         } else {
           db.prepare("INSERT INTO registrations VALUES(?,?,?)").run(
             reg,
@@ -521,6 +537,7 @@ export function connection(db, request = fetch, jwks = keys) {
       const cookies = [stamp("discovery", "", 0), stamp("authorize", "", 0)]
       if (path === "/api/chat/forget") {
         db.prepare("DELETE FROM registrations WHERE id=?").run(registration)
+        rejectedUntil.delete(registration)
         cookies.push(stamp("registration", "", 0))
       }
       res.setHeader("Set-Cookie", cookies)
@@ -529,7 +546,13 @@ export function connection(db, request = fetch, jwks = keys) {
     if (!active || active.expires <= Date.now())
       return send(
         path === "/api/chat/status"
-          ? { connected: false, ...remembered() }
+          ? {
+              connected: false,
+              ...remembered(),
+              ...(rejectedUntil.get(registration) > Date.now()
+                ? { retryFresh: true }
+                : {}),
+            }
           : {
               error: "ChatGPT session expired. Reconnect from AI setup.",
               notSent: true,

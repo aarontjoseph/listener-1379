@@ -3330,6 +3330,7 @@ export function Survey({
     if (mode === "AI") return a.stopSaved
   }, [mode])
   const [catalog, setModels] = useState<string[]>([]),
+    [retryFresh, setRetryFresh] = useState(false),
     [registered, remember] = useState(false),
     [forgotten, showForgotten] = useState(false),
     [sessionUnknown, setSessionUnknown] = useState(false),
@@ -3696,6 +3697,7 @@ export function Survey({
         {},
       )
       remember(!!result.registered)
+      if (forget) setRetryFresh(false)
       showForgotten(forget)
       setSessionUnknown(false)
       notify("")
@@ -3772,6 +3774,7 @@ export function Survey({
       a.setRadioScope("returned")
     }
     if (callback) {
+      setRetryFresh(callback === "registration")
       setRecovery(
         callback === "registration"
           ? "fresh"
@@ -3849,6 +3852,9 @@ export function Survey({
         .then((data) => {
           if (!live) return
           setSessionUnknown(false)
+          setRetryFresh(
+            !data.connected && (data.retryFresh === true || callback === "registration"),
+          )
           remember(!!(data.registered || data.expiresAt || data.connected))
           setModels(data.models || [])
           setLabels(data.labels || {})
@@ -5477,10 +5483,16 @@ export function Survey({
                   className="chatlogin"
                   data-oai-siwc-button=""
                   disabled={loading || !!a.queue.length}
-                  onClick={() => connect(recovery === "fresh")}
+                  onClick={() => connect(retryFresh || recovery === "fresh")}
                 >
                   Continue with ChatGPT
                 </button>
+                {retryFresh && recovery !== "fresh" && (
+                  <p role="status">
+                    Continue with ChatGPT will request a fresh registration.
+                    The previous one stays saved until sign-in succeeds.
+                  </p>
+                )}
                 <p>
                   Eligible plans only. Sign in on this computer and approve plan
                   usage. No requests run until you enable reviews.

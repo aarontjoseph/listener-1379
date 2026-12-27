@@ -3826,6 +3826,19 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     )
     assert.equal(await call(callbackPath()), "/?discovery=expired")
   }
+  assert.deepEqual(await call("/api/chat/status"), {
+    connected: false, registered: true, retryFresh: true,
+  })
+  const rejectedHandle = cookies.registration
+  cookies.registration = "registration=other-browser"
+  assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  cookies.registration = rejectedHandle
+  const expiredHint = Date.now() + 601000
+  t.mock.method(Date, "now", () => expiredHint)
+  assert.deepEqual(await call("/api/chat/status"), {
+    connected: false, registered: true,
+  })
+  Date.now.mock.restore()
   for (const [status, error, expected] of [
     [400, "invalid_client", "registration"],
     [400, "invalid_grant", "grant"],
@@ -3837,6 +3850,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     duringExchange = () =>
       Response.json({ error, error_description: "PRIVATE" }, { status })
     assert.equal(await call(callbackPath()), "/?discovery=" + expected)
+    if (expected === "registration")
+      assert.equal((await call("/api/chat/status")).retryFresh, true)
     assert.equal((await call("/api/chat/status")).connected, false)
     assert.equal(await call(callbackPath()), "/?discovery=expired")
   }

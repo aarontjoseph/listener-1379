@@ -302,6 +302,19 @@ test(
           0,
         )
         assert.equal(await p.getByText(/PRIVATE provider response/).count(), 0)
+        // Reopening the panel loses the callback URL. Even a failed local
+        // status check followed by Retry must still bypass the rejected ID.
+        const setup = p.getByText("AI setup", { exact: true })
+        await setup.click()
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({ status: 503, json: { error: "Temporary local failure" } }),
+          { times: 1 },
+        )
+        await setup.click()
+        await p.getByText("Retry connection", { exact: true }).click()
+        await p.getByText(/will request a fresh registration/).waitFor()
+        assert.equal(db.prepare("SELECT id FROM registrations").get().id, priorId)
+        assert.deepEqual(simulatedReviews, [])
         assert.ok(
           await p
             .getByText("Enable automatic reviews", { exact: true })
