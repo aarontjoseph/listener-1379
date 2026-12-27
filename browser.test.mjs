@@ -4811,6 +4811,9 @@ test(
         await p
           .getByText(/This run · 0 first passes · 1 repeat check/)
           .waitFor()
+        await p.getByText(/\+25 points this run · Operator · 25 lifetime points/).waitFor()
+        await p.getByText(/Mission patches from this run · 1/).click()
+        await p.getByRole("button", { name: /Cross-check .*#263/ }).waitFor()
         const download = p.waitForEvent("download")
         await p.getByText("Download this run’s radio registry").click()
         const packet = JSON.parse(
@@ -5172,9 +5175,38 @@ test(
         await p
           .getByText(/This run · 4 first passes · 0 repeat checks/)
           .waitFor()
+        const score = p.getByText(/\+40 points this run · Navigator · 50 lifetime points/)
+        await score.waitFor()
+        assert.match(await score.innerText(), /50 points to Analyst/)
+        await p.getByText(/Mission patches from this run · 1/).click()
+        const patch = p.getByRole("button", { name: /Two methods · HIP 35136 · #/ })
+        const credited = (await patch.innerText()).split("#")[1]
+        await patch.click()
+        await p.getByText("HIP 35136 / WINDOW " + credited, { exact: true }).waitFor()
+        await p.locator('button[title="Close mission"]').click()
+        const originalProbe = runs[0].probe
+        const refresh = () => p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        runs[0].probe = "different assignment"
+        await refresh()
+        await p.getByText(/Waiting for the network history to include all 4/).waitFor()
+        assert.equal(await score.count(), 0)
+        assert.equal(await p.getByText("Download this run’s radio registry").count(), 0)
+        runs[0].probe = originalProbe
+        runs[0].result.score++
+        const changedResult = p.waitForResponse(origin + "/api/state")
+        await refresh()
+        await (await changedResult).finished()
+        assert.equal(await score.count(), 0)
+        runs[0].result.score--
+        await refresh()
+        await score.waitFor()
         await p.getByText(/Flagged windows · 3/).click()
         const flags = p
-          .locator(".autoScan details button")
+          .locator(".autoScan details")
+          .filter({ has: p.getByText(/Flagged windows · 3/) })
+          .locator("button")
           .filter({ hasText: "First pass" })
         assert.match(await flags.first().textContent(), /#7 · No close match/)
         const download = p.waitForEvent("download")
