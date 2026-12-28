@@ -93,6 +93,9 @@ bounded batches and explicit public participation. Set STOP_ON_FLAG=1 to
 end new launches on a first-pass flag or STOP_ON_FLAG=unmatched to wait for
 a flag without close archive matches. STOP_ON_FLAG=no-control-100 waits
 for a new cadence flag with a hit free of control matches within 100 Hz.
+Set FIRST_REPEAT_ONLY=1 with VERIFY=1 to check flags awaiting their first
+repeat, or with VERIFY=priority to fill spare slots with first passes.
+Preview the selection with node worker.mjs --plan before claiming work.
 Set FLAG_REPLAY_DIR to an existing
 folder to save checked replay files. Open them in Research lab > Replay file.
 Keep listener.sqlite, its side files and your browser profile private.

@@ -128,8 +128,8 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
-  if (typeof firstRepeatOnly !== "boolean" || (firstRepeatOnly && verify !== true))
-    throw Error("FIRST_REPEAT_ONLY=1 requires VERIFY=1. Set 0 to disable.")
+  if (typeof firstRepeatOnly !== "boolean" || (firstRepeatOnly && !verify))
+    throw Error("FIRST_REPEAT_ONLY=1 requires VERIFY=1 or priority. Set 0 to disable.")
   const maxAssignments = firstRepeatOnly ? 2 : 4
   if (
     typeof newFlagsOnly !== "boolean" ||
@@ -293,7 +293,14 @@ export async function work({
   // could make this pilot's previous flags eligible for self-verification.
   signal?.throwIfAborted()
   if (finishSignal?.aborted || (!plan && selection?.size === 0)) return 0
-  const resumed = cookie ? await request("state") : null
+  function checkSupport(state) {
+    if (firstRepeatOnly && state?.firstRepeatClaims !== true)
+      throw Error("This server cannot confirm exclusive first repeats. Update the server or explicitly disable FIRST_REPEAT_ONLY.")
+  }
+  // Check support before a new guest or team can be created. A resumed
+  // session and a read-only preview can share this same initial snapshot.
+  const initial = cookie || plan || firstRepeatOnly ? await request("state") : null
+  const resumed = cookie ? initial : null
   if (
     cookie &&
     (typeof resumed?.player !== "string" ||
@@ -303,6 +310,8 @@ export async function work({
     throw Error(
       "Worker session expired or pilot changed. Check WORKER_SESSION. No replacement pilot was created.",
     )
+  checkSupport(initial)
+  if (finishSignal?.aborted || (!plan && !remainingMs())) return 0
   function freeProbes(state) {
     if (!Array.isArray(state.active))
       throw Error("Cannot confirm active probes. Check the network snapshot.")
@@ -322,7 +331,7 @@ export async function work({
   }
   if (plan) {
     // Read once without joining as a guest or changing the saved session.
-    const state = resumed ?? (await request("state"))
+    const state = initial
     const watch = newFlagsOnly ? startWatch(state) : undefined
     const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
     const { rows, checks } = campaignCoverage(state, range)
@@ -351,6 +360,7 @@ export async function work({
     }
     return {
       mode: "read-only",
+      ...(firstRepeatOnly ? { firstRepeatOnly: true } : {}),
       ...watch,
       session: cookie ? "resumed" : "new guest",
       firstPasses,
@@ -375,6 +385,7 @@ export async function work({
   if (finishSignal?.aborted) return 0
   if (newFlagsOnly) {
     const state = resumed ?? (await request("state"))
+    checkSupport(state)
     if (state.player !== pilot.player)
       throw Error("Pilot changed before starting watch.")
     log(startWatch(state))
@@ -383,6 +394,7 @@ export async function work({
     // Check older servers too. Never silently turn a targeted repeat into
     // a first pass, a different investigation or a poll for future work.
     const state = resumed ?? (await request("state"))
+    checkSupport(state)
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
     const matches = (row) => row.id === verifyWindow - 1
@@ -434,6 +446,7 @@ export async function work({
   function selectRepeat(state, rejected) {
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
+    checkSupport(state)
     const eligible = repeatCandidates(state)
     // A rejected claim can indicate bad input or pilot capacity. Only
     // redirect when a fresh snapshot confirms that this flag filled up.
@@ -524,6 +537,7 @@ export async function work({
         // startup snapshot and a claim, including a priority fallback.
         if (continuous && error instanceof Rejection && error.status === 400) {
           rejectedState = await request("state")
+          checkSupport(rejectedState)
           if (rejectedState.player !== pilot.player)
             throw Error("Pilot changed while checking probe capacity.")
           if (!freeProbes(rejectedState) && !rejectedState.active.some(mine)) {
@@ -551,7 +565,7 @@ export async function work({
           !scoped || exact ||
           !(error instanceof Rejection) ||
           error.status !== 400 ||
-          retries >= 2 ||
+          (!firstRepeatOnly && retries >= 2) ||
           halted ||
           !remainingMs()
         )
@@ -560,6 +574,11 @@ export async function work({
           id: repeatId,
           error,
         })
+        // A fleet can win several first checks in one wave. These confirmed
+        // losses consume no work allowance. Each ID is picked at most once
+        // per wave, and every three losses give other probes time to finish.
+        if (firstRepeatOnly && repeatId !== undefined && retries % 3 === 2)
+          await waitForLaunch(1000)
       }
     }
     if (
@@ -722,6 +741,7 @@ export async function work({
         const state = await request("state")
         if (state.player !== pilot.player)
           throw Error("Pilot changed while waiting for a free probe.")
+        checkSupport(state)
         capacity = freeProbes(state)
       } catch (reason) {
         // Preserve the evidence export path for earlier completed probes.

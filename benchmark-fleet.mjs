@@ -26,7 +26,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function preview() {
+  async function preview(firstOnly = false) {
     const { stdout } = await run(process.execPath, ["worker.mjs", "--plan"], {
       windowsHide: true,
       timeout: 15000,
@@ -35,6 +35,7 @@ try {
         WORKER_SESSION: join(directory, "pilot-0.session"),
         CAMPAIGN: "cadence-v1",
         VERIFY: "priority",
+        FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
         PROBES: "3",
         WINDOWS: String(windows),
       },
@@ -50,7 +51,7 @@ try {
   assert.equal(new Set(initial.firstWave.map((r) => r.host)).size, 3)
   assert.ok(initial.firstWave.every((r) => r.task === "first pass"))
   assert.deepEqual(readdirSync(directory), [])
-  async function phase(verify, filter = "all", selection) {
+  async function phase(verify, filter = "all", selection, firstOnly = false) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
         run(process.execPath, ["worker.mjs"], {
@@ -64,6 +65,7 @@ try {
             PROBES: "3",
             WINDOWS: String(windows / processes),
             VERIFY: verify ? "1" : "0",
+            FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
             VERIFY_FILTER: filter,
             ...(selection ? { VERIFY_REGISTRY: selection } : {}),
             CAMPAIGN: "cadence-v1",
@@ -123,6 +125,14 @@ try {
     flag: "wx",
     mode: 0o600,
   })
+  const exclusive = await phase(true, "all", selection, true)
+  assert.equal(exclusive.length, windows + shortlist.length)
+  for (const row of registry(exclusive).results)
+    assert.equal(row.repeatChecks, shortlist.some((r) => r.id === row.id) ? 1 : 0)
+  const strictPreview = await preview(true)
+  assert.equal(strictPreview.firstRepeatOnly, true)
+  assert.equal(strictPreview.repeatChecks,
+    eligible.filter((r) => !shortlist.some((s) => s.id === r.id)).length)
   const selected = await phase(true, "all", selection)
   assert.equal(selected.length, windows + 3 * shortlist.length)
   for (const row of registry(selected).results)
@@ -137,6 +147,13 @@ try {
       row.repeatChecks,
       unmatched.some((r) => r.id === row.id) ? 3 : 0,
     )
+  const firstChecks = await phase(true, "all", undefined, true)
+  for (const row of registry(firstChecks).results)
+    assert.equal(
+      row.repeatChecks,
+      unmatched.some((r) => r.id === row.id) ? 3 : row.measurement.hits ? 1 : 0,
+    )
+  assert.equal((await preview(true)).launchableNow, 0)
   const final = await phase(true)
   assert.ok(
     final.every((r) => teams.has(r.player) && teams.get(r.player) === r.team),
@@ -162,6 +179,8 @@ try {
       firstPasses: windows,
       flaggedWindows: flags,
       unmatchedWindows: unmatched.length,
+      exclusiveRegistryChecks: exclusive.length - windows,
+      exclusiveRemainingChecks: firstChecks.length - selective.length,
       registryChecks: selected.length - windows,
       filteredChecks: selective.length - selected.length,
       repeatChecks: final.length - windows,

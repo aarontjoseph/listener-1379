@@ -2148,6 +2148,7 @@ test("CPU repeat races redirect only after a competing fleet fills a selected fl
     if (action === "state")
       return Response.json({
         player: scenario === "changed" && claims.length ? "Other" : player,
+        firstRepeatClaims: true,
         runs,
         active: claims.flatMap((id) =>
           (scenario === "still open" ? ["A"] : ["A", "B", "C"]).map(
@@ -2163,6 +2164,13 @@ test("CPU repeat races redirect only after a competing fleet fills a selected fl
     if (action === "claim") {
       assert.equal(body.expectedPlayer, player)
       assert.ok(body.verify && !body.next)
+      if (scenario === "exclusive") {
+        assert.equal(body.id, undefined)
+        claims.push(body.firstRepeatId)
+        if (body.firstRepeatId === 387)
+          return Response.json({ id: 387, probe: body.probe, player, expires: Date.now() + 60000 })
+        return new Response(null, { status: 400 })
+      }
       claims.push(body.id)
       if (scenario === "redirect" && body.id === 297)
         return Response.json({ ...body, player, expires: Date.now() + 60000 })
@@ -2206,6 +2214,12 @@ test("CPU repeat races redirect only after a competing fleet fills a selected fl
   )
   assert.deepEqual(claims, [262, 288, 297])
   assert.deepEqual(downloads, [297])
+  scenario = "exclusive"
+  claims.length = 0
+  assert.equal(await work({ ...config, verifyRegistry: undefined, firstRepeatOnly: true }), 1)
+  assert.deepEqual(claims, [262, 288, 297, 387])
+  assert.deepEqual(downloads, [297, 387])
+  assert.deepEqual(submissions, [297, 387])
 })
 test("worker plans predict scoped work without creating pilots, taking leases or changing files", async (t) => {
   const origin = "http://127.0.0.1:5190"
@@ -2722,7 +2736,7 @@ test("strict CPU repeats skip competing leases and never redirect an exact reque
     const path = new URL(url).pathname
     if (path === "/api/pilot")
       return Response.json({ player }, { headers: { "set-cookie": "listener=" + "a".repeat(48) } })
-    if (path === "/api/state") return Response.json({ player, runs, active })
+    if (path === "/api/state") return Response.json({ player, runs, active, firstRepeatClaims: true })
     if (path === "/api/claim") {
       const body = JSON.parse(options.body)
       assert.equal(body.id, undefined)
@@ -2740,7 +2754,7 @@ test("strict CPU repeats skip competing leases and never redirect an exact reque
     throw Error("Unexpected request")
   })
   const config = { firstRepeatOnly: true, verify: true, log: () => {} }
-  await assert.rejects(work({ ...config, verify: "priority" }), /FIRST_REPEAT_ONLY/)
+  await assert.rejects(work({ ...config, verify: false }), /FIRST_REPEAT_ONLY/)
   await assert.rejects(work({ ...config, firstRepeatOnly: "bad" }), /FIRST_REPEAT_ONLY/)
   const exact = { ...config, verifyWindow: 263 }
   await assert.rejects(work(exact), /rejected claim/)
@@ -2751,6 +2765,61 @@ test("strict CPU repeats skip competing leases and never redirect an exact reque
   active.length = 0
   assert.equal(await work(config), 1)
   assert.deepEqual(claims, [262, 262, 288])
+})
+test("priority CPU workers require first-repeat support before joining or falling back to a first pass", async (t) => {
+  const player = "Priority"
+  const runs = [262, 288].map((id) => ({
+    id, player: "First", result: compare(section(cadences, id), id), at: id,
+  }))
+  const active = [{ id: 262, player: "Other" }]
+  const calls = [], claims = []
+  let supported = false, loseSupport = false
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname
+    calls.push(path)
+    if (path === "/api/state")
+      return Response.json({ player, runs, active, firstRepeatClaims: supported || undefined })
+    if (path === "/api/pilot")
+      return Response.json({ player }, { headers: { "set-cookie": "listener=" + "a".repeat(48) } })
+    if (path === "/api/claim") {
+      const body = JSON.parse(options.body)
+      claims.push(body)
+      if (body.firstRepeatId === 288) {
+        active.push({ id: 288, player: "Another" })
+        if (loseSupport) supported = false
+        return new Response(null, { status: 400 })
+      }
+      assert.equal(body.verify, false)
+      assert.equal(body.next, true)
+      return Response.json({ id: 256, player, probe: body.probe, expires: Date.now() + 60000 })
+    }
+    if (path === "/api/cadence/256") return Response.json(section(cadences, 256))
+    if (path === "/api/submit")
+      return Response.json({ result: compare(section(cadences, 256), 256), points: 10 })
+    throw Error("Unexpected request")
+  })
+  const config = {
+    firstRepeatOnly: true, verify: "priority", campaign: "cadence-v1",
+    slots: 2, limit: 2, log: () => {},
+  }
+  for (const plan of [true, false])
+    await assert.rejects(work({ ...config, plan, team: "Test" }), /cannot confirm exclusive/)
+  assert.deepEqual(calls, ["/api/state", "/api/state"])
+  supported = true
+  const preview = await work({ ...config, plan: true })
+  assert.equal(preview.firstRepeatOnly, true)
+  assert.equal(preview.repeatChecks, 1)
+  assert.deepEqual(preview.firstWave.map((r) => r.task), ["repeat", "first pass"])
+  const one = { ...config, slots: 1, limit: 1 }
+  loseSupport = true
+  await assert.rejects(work(one), /cannot confirm exclusive/)
+  assert.deepEqual(claims.map((r) => r.firstRepeatId), [288])
+  active.pop()
+  loseSupport = false
+  supported = true
+  assert.equal(await work(one), 1)
+  assert.deepEqual(claims.map((r) => r.firstRepeatId), [288, 288, undefined])
+  assert.equal(calls.filter((p) => p === "/api/submit").length, 1)
 })
 test("new flag CPU watch excludes existing measurements and claims only later flags", async (t) => {
   const { syncBuiltinESMExports } = await import("node:module")
