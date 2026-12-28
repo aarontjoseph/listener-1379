@@ -924,6 +924,43 @@ test(
       },
     )
     await t.test(
+      "return from sleep expires ChatGPT without reserving tokens or losing the daily share",
+      async () => {
+        const initial = reviews.length
+        const p = await page(1440, 900)
+        const now = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(now))
+        await p.route("**/api/chat/status", (r) =>
+          r.fulfill({
+            json: {
+              connected: true,
+              models: ["mock-model"],
+              connectionId: "sleep",
+              expiresAt: now + 600000,
+            },
+          }),
+        )
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/Local session until/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByText(/AI · .*tokens/).click()
+        await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+        await p.getByText("Stop reviews", { exact: true }).waitFor()
+        await p.clock.setFixedTime(new Date(now + 601000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await p.getByText(/session expired/).waitFor()
+        await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
+        assert.equal(await p.getByText("Stop reviews", { exact: true }).count(), 0)
+        const saved = await p.evaluate(() => JSON.parse(localStorage.getItem("allocation:ChatGPT")))
+        assert.equal(saved.percent, 20)
+        assert.equal(saved.daily, 50000)
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        assert.equal(reviews.length, initial)
+        await p.close()
+      },
+    )
+    await t.test(
       "session expiry disarms reviews and offers reconnection",
       async () => {
         const initial = reviews.length

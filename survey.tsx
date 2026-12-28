@@ -655,6 +655,7 @@ import {
   fittingReviews,
   reserveSize,
   withAllocation,
+  watchSessionExpiry,
   readProviderReview,
   ChatReviewError,
   IncompleteReview,
@@ -967,7 +968,7 @@ async function interpret(
     ],
   }
   const reviewed = await withAllocation(
-    approval,
+    { ...approval, sessionExpiresAt: config.expiresAt },
     body.messages[0].content,
     signal,
     async (signal) => {
@@ -4044,17 +4045,13 @@ export function Survey({
   }, [mode, c.provider, retry])
   useEffect(() => {
     if (c.provider !== "ChatGPT" || !c.expiresAt) return
-    const timer = setTimeout(
-      () => {
-        a.stopAI()
-        a.configure(defaults)
-        setModels([])
-        setRecovery("signin")
-        notify("ChatGPT session expired. Sign in again to enable reviews.")
-      },
-      Math.max(0, c.expiresAt - Date.now()),
-    )
-    return () => clearTimeout(timer)
+    return watchSessionExpiry(c.expiresAt, () => {
+      a.stopAI()
+      a.configure(defaults)
+      setModels([])
+      setRecovery("signin")
+      notify("ChatGPT session expired. Sign in again to enable reviews.")
+    })
   }, [c.provider, c.connectionId, c.expiresAt])
   const availableHosts = a.openHosts,
     nextRadio = a.radioChoices.slice(0, 3)

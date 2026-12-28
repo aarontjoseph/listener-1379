@@ -28,6 +28,8 @@ By default, automatic scans can continue in the background. Select **Stop auto a
 
 While exploring **View planets** or **Cinematic**, the scan controls show progress. **Stop AI** revokes review permission while numerical work continues. **Stop auto** ends new autonomous launches. A ChatGPT sign-out in another local tab also revokes reviews while you explore.
 
+When you return after the computer sleeps, Listener checks the ChatGPT session expiry again. An expired session stops automatic reviews. A review still waiting for the daily budget lock uses no tokens if the session expires before it gets the lock. Your daily share stays saved. Reconnect and opt in again to resume reviews.
+
 If ChatGPT rejects a saved registration, select **Continue with ChatGPT** to start fresh. For ten minutes the running local server remembers which browser registration was rejected. Reopening AI setup, reloading the page or retrying a failed connection check during this period still offers a fresh registration. If the local server restarted or the notice has disappeared, **Use another account** also starts fresh. Your scans and daily usage stay saved.
 
 A successful account switch replaces the registration linked to this browser. An incomplete grant leaves the previous registration saved and the session disconnected. A rejected code requires a new sign-in. If the provider is busy or limiting requests, wait before trying again. Listener never automatically resends the rejected code or enables reviews on reconnect.

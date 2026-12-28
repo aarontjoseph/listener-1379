@@ -5,9 +5,35 @@ export type Approval = {
   limit: number
   revision?: string
   expired?: () => boolean
+  sessionExpiresAt?: number
   runRemaining?: number
   // Private to one run. Shared daily totals can include other tabs.
   runUsage?: { held: number; tokens: number }
+}
+
+// Browser timers may pause during sleep. Check wall time on return too,
+// and re-arm if the system clock was corrected while the timer ran.
+export function watchSessionExpiry(expiresAt: number, expire: () => void) {
+  let timer: number
+  function stop() {
+    window.clearTimeout(timer)
+    window.removeEventListener("focus", check)
+    document.removeEventListener("visibilitychange", check)
+  }
+  function check() {
+    window.clearTimeout(timer)
+    const remaining = expiresAt - Date.now()
+    if (remaining > 0) {
+      timer = window.setTimeout(check, Math.min(remaining, 2147483647))
+      return
+    }
+    stop()
+    expire()
+  }
+  window.addEventListener("focus", check)
+  document.addEventListener("visibilitychange", check)
+  check()
+  return stop
 }
 
 export const dayKey = (date = new Date()) =>
@@ -332,6 +358,9 @@ async function dispatch<T extends { tokens?: number }>(
     signal.throwIfAborted()
     // Another tab may have held the lock past the end of a timed scan.
     if (approval.expired?.()) throw Error("Scan time limit reached.")
+    if (provider === "ChatGPT" && approval.sessionExpiresAt !== undefined &&
+        !(approval.sessionExpiresAt > Date.now()))
+      throw Error("ChatGPT session expired. Sign in again to enable reviews.")
     const reserve = reserveSize(provider, prompt)
     if (day !== dayKey()) throw Error("New day. Enable reviews again.")
     if (

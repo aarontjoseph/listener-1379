@@ -5248,6 +5248,16 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   assert.equal(calls, 0)
   edit(undefined)
   const exactReserve = reserveSize(provider, prompt)
+  const queued = { ...approval, sessionExpiresAt: Date.now() + 60000 }
+  const lock = navigator.locks.request
+  navigator.locks.request = (_, opts, call) => {
+    queued.sessionExpiresAt = Date.now()
+    return call()
+  }
+  await assert.rejects(send(review, queued), /ChatGPT session expired/)
+  navigator.locks.request = lock
+  assert.equal(available(approval), 5000)
+  assert.equal(calls, 0)
   for (const runRemaining of [0, exactReserve - 1, NaN, Infinity, 3000.5]) {
     await assert.rejects(
       send(review, { ...approval, runRemaining }),

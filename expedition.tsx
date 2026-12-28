@@ -56,6 +56,7 @@ import {
   approve,
   reserveSize,
   withAllocation,
+  watchSessionExpiry,
   readProviderReview,
 } from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
@@ -830,15 +831,11 @@ function Review({
   }, [expanded, provider, retry])
   useEffect(() => {
     if (!expiresAt || provider !== "ChatGPT") return
-    const timer = setTimeout(
-      () => {
-        discardReview()
-        clearConnection()
-        setConnectionError("Your ChatGPT session expired. Sign in again in AI setup.")
-      },
-      Math.max(0, expiresAt - Date.now()),
-    )
-    return () => clearTimeout(timer)
+    return watchSessionExpiry(expiresAt, () => {
+      discardReview()
+      clearConnection()
+      setConnectionError("Your ChatGPT session expired. Sign in again in AI setup.")
+    })
   }, [expiresAt, provider])
   async function request() {
     wait(true)
@@ -902,7 +899,12 @@ function Review({
       const { ai, tokens } =
         provider === "Ollama"
           ? await send()
-          : await withAllocation(approve(provider), input, signal, send)
+          : await withAllocation(
+              { ...approve(provider), sessionExpiresAt: expiresAt },
+              input,
+              signal,
+              send,
+            )
       signal.throwIfAborted()
       const followup = ai.split("\n")[0].trim()
       if (
