@@ -79,6 +79,7 @@ type RadioScope = keyof typeof radioScopes
 type ScanTask = {
   target: Star
   automatic?: AutoMode
+  manualPilot?: string
   verify: boolean
   repeatId?: number
   probe?: string
@@ -1734,14 +1735,41 @@ export function useSurvey(
   const reviewChain = useRef(Promise.resolve())
   const joining = useRef<Promise<{ player: string }> | null>(null)
   function dispatch() {
+    // Manual batches can outlive a network poll or a sign-in change.
+    // Keep claimed work intact, but never transfer pending work to another pilot.
+    const state = network.latestNetwork()
+    const pending = waiting.current.filter((task) =>
+      !task.manualPilot || task.manualPilot === state.player || running.current.has(task),
+    )
+    if (pending.length !== waiting.current.length) {
+      waiting.current = pending
+      warn("Pilot changed. Cleared waiting radio targets.")
+    }
+    // Count local launches before their claims return, without counting a
+    // confirmed lease again when it appears in the shared network snapshot.
+    const localRadio = [...running.current].filter((task) => radio(task.target))
+    const elsewhere = state.active.filter((lease) =>
+      lease.player === state.player &&
+      !localRadio.some((task) => task.probe && task.probe === lease.probe),
+    )
+    let freeRadio = 3 - elsewhere.length - localRadio.length
     for (const target of waiting.current) {
       if (running.current.size >= slots) break
       if (running.current.has(target)) continue
+      if (!target.automatic && radio(target.target)) {
+        if (freeRadio <= 0) continue
+        freeRadio--
+      }
       running.current.add(target)
       void run(target)
     }
     sync()
   }
+  useEffect(() => {
+    if (network.ready && !network.offline && waiting.current.some((task) =>
+      !task.automatic && radio(task.target) && !running.current.has(task),
+    )) dispatch()
+  }, [network.network, network.offline])
   function sync() {
     list(waiting.current.map((t) => t.target))
     paths.queued = waiting.current.map((t) => t.target.hostname)
@@ -2212,7 +2240,11 @@ export function useSurvey(
       }
       if (!radio(t) && !needsManualWork(t, current.current[t.hostname]))
         continue
-      waiting.current.push({ target: t, verify })
+      waiting.current.push({
+        target: t,
+        verify,
+        manualPilot: radio(t) ? network.latestPlayer() : undefined,
+      })
     }
     dispatch()
   }
@@ -2797,7 +2829,7 @@ export function useSurvey(
       if (!target) return
       warn("")
       choose(target)
-      waiting.current.push({ target, verify: true, repeatId: id })
+      waiting.current.push({ target, verify: true, repeatId: id, manualPilot: network.latestPlayer() })
       dispatch()
     },
     dismissAlerts: () => setAlerts([]),
@@ -2885,6 +2917,9 @@ export function useSurvey(
     slots,
     capacity,
     pilotBusy: pilotLeases.length >= 3,
+    manualRadioWaiting: waiting.current.some((task) =>
+      !task.automatic && radio(task.target) && !running.current.has(task),
+    ),
     active: running.current.size,
     resize: (n: number) => {
       if (!waiting.current.length) {
@@ -5467,6 +5502,11 @@ export function Survey({
       )}
       {!mode && !a.auto && !a.queue.length && a.runScreens.length > 0 && (
         <CatalogResults systems={a.runScreens} choose={choose} />
+      )}
+      {a.manualRadioWaiting && a.pilotBusy && (
+        <p role="status">
+          Radio targets queued. Waiting for a free pilot slot. Clear next cancels waiting targets.
+        </p>
       )}
       {!a.auto && a.queue.length > 0 && (
         <div className="sending">

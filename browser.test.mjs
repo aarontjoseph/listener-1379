@@ -5274,6 +5274,71 @@ test(
       })
     }
     await t.test(
+      "manual radio batches share pilot slots and clear pending launches on identity change",
+      async () => {
+        const p = await page(1440, 900)
+        await p.addInitScript(() => {
+          Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
+          localStorage.setItem("probes", "3")
+        })
+        let player = "FleetPilot"
+        const active = [0, 1, 2].map((id) => ({
+          id, player, probe: "Sibling " + id, expires: Date.now() + 120000,
+        }))
+        const runs = [], claims = []
+        const refresh = () => p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        await p.route(origin + "/api/state", (r) => r.fulfill({
+          json: { player, active, runs, reviews: [], leaderboard: [] },
+        }))
+        await p.route(origin + "/api/claim", (r) => {
+          const { host, probe } = r.request().postDataJSON()
+          claims.push([host, active.length])
+          const id = Array.from({ length: total }, (_, i) => i).find(
+            (i) => hostFor(i) === host && ![...active, ...runs].some((row) => row.id === i),
+          )
+          const lease = { player, id, probe, expires: Date.now() + 120000 }
+          active.push(lease)
+          return r.fulfill({ json: lease })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = { ...r.request().postDataJSON(), player, points: 10, at: Date.now() }
+          active.splice(active.findIndex((a) => a.probe === row.probe), 1)
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        const batch = p.getByText("Scan 3 radio targets →", { exact: true })
+        const waiting = p.getByText(/Radio targets queued/)
+        await batch.click()
+        await waiting.waitFor()
+        assert.equal(claims.length, 0)
+        await p.getByText("Clear next", { exact: true }).click()
+        await waiting.waitFor({ state: "detached" })
+        await batch.click()
+        await waiting.waitFor()
+        player = "Replacement"
+        await refresh()
+        await p.getByText(/Pilot changed. Cleared waiting radio targets/).waitFor()
+        assert.equal(claims.length, 0)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        player = "FleetPilot"
+        await refresh()
+        await p.getByText(/All three pilot slots are busy/).waitFor()
+        await batch.click()
+        await waiting.waitFor()
+        assert.equal(claims.length, 0)
+        active.pop()
+        await refresh()
+        await p.locator(".sending").waitFor({ state: "detached" })
+        assert.deepEqual(claims.map(([, busy]) => busy), [2, 2, 2])
+        assert.equal(new Set(runs.map((r) => hostFor(r.id))).size, 3)
+        assert.deepEqual(active.map((a) => a.id), [0, 1])
+        await p.close()
+      },
+    )
+    await t.test(
       "radio auto waits for sibling leases and preserves its limit through a competing claim",
       async () => {
         const p = await page(1440, 900)
