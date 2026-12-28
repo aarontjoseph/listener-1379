@@ -219,18 +219,34 @@ export async function work({
   }
   let halted = false
   let capacity = slots
+  // Only scheduling polls share a snapshot. Lost writes, lease cleanup and
+  // registry exports always ask for a fresh, complete history.
+  let snapshot
   async function attempt(action, body, cleanup) {
     // Finish leases already held, including any necessary receipt recovery.
     if (action === "claim" && (halted || !capacity || !remainingMs()))
       return { id: null }
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
-    const res = await fetch(target.origin + "/api/" + action, {
+    const polling = action === "poll"
+    const previous = polling ? snapshot : undefined
+    const headers = { "Content-Type": "application/json", cookie }
+    if (polling) {
+      headers["X-Listener-Runs"] = previous?.cursor ?? "start"
+      if (previous?.etag) headers["If-None-Match"] = previous.etag
+    }
+    const res = await fetch(target.origin + "/api/" + (polling ? "state" : action), {
       method: body ? "POST" : "GET",
       redirect: "error",
-      headers: { "Content-Type": "application/json", cookie },
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: cleanup || !signal ? timeout : AbortSignal.any([signal, timeout]),
     })
+    if (polling && res.status === 304) {
+      const tag = res.headers.get("etag")
+      if (!previous?.etag || (tag && tag !== previous.etag))
+        throw Error("Unconfirmed network snapshot. No new work assigned.")
+      return previous.state
+    }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {})
       throw new Rejection(action, res.status)
@@ -245,7 +261,28 @@ export async function work({
         throw new SyntaxError("Invalid JSON response from the research server.")
       throw error
     }
+    if (polling) {
+      if (payload?.cursor !== undefined || payload?.base !== undefined) {
+        if (
+          typeof payload.cursor !== "string" ||
+          !/^[a-f0-9]{64}$/.test(payload.cursor) ||
+          !Array.isArray(payload.runs) ||
+          (payload.base !== null && (!previous?.cursor || payload.base !== previous.cursor))
+        )
+          throw Error("Network history does not match the previous poll. Restart the worker.")
+        if (payload.base !== null)
+          payload.runs = previous.state.runs.concat(payload.runs)
+      }
+      const tag = res.headers.get("etag")
+      snapshot = {
+        state: payload,
+        cursor: payload.cursor,
+        etag: /^(?:W\/)?"[a-f0-9]{64}"$/.test(tag) ? tag : undefined,
+      }
+    }
     if (action === "pilot") {
+      // A preflight may have read the network anonymously.
+      snapshot = undefined
       if (typeof payload?.player !== "string" || !payload.player.trim())
         throw Error("Invalid pilot response.")
       const issued = res.headers.get("set-cookie")?.split(";")[0]
@@ -299,7 +336,7 @@ export async function work({
   }
   // Check support before a new guest or team can be created. A resumed
   // session and a read-only preview can share this same initial snapshot.
-  const initial = cookie || plan || firstRepeatOnly ? await request("state") : null
+  const initial = cookie || plan || firstRepeatOnly ? await request("poll") : null
   const resumed = cookie ? initial : null
   if (
     cookie &&
@@ -384,7 +421,7 @@ export async function work({
     : await request("pilot", {})
   if (finishSignal?.aborted) return 0
   if (newFlagsOnly) {
-    const state = resumed ?? (await request("state"))
+    const state = resumed ?? (await request("poll"))
     checkSupport(state)
     if (state.player !== pilot.player)
       throw Error("Pilot changed before starting watch.")
@@ -393,7 +430,7 @@ export async function work({
   if (exact) {
     // Check older servers too. Never silently turn a targeted repeat into
     // a first pass, a different investigation or a poll for future work.
-    const state = resumed ?? (await request("state"))
+    const state = resumed ?? (await request("poll"))
     checkSupport(state)
     if (state.player !== pilot.player)
       throw Error("Pilot changed before verification.")
@@ -415,11 +452,14 @@ export async function work({
   // synchronously. Keep our picks excluded even if a later snapshot lags.
   const picked = new Set()
   const contested = new Set()
-  let reading
+  let reading, wakeSnapshot
   async function repeatSnapshot() {
-    reading ??= request("state").finally(() => {
+    // A capacity check just made on wake already includes current work.
+    // Share it for this wave only, even if several probes start together.
+    reading ??= (wakeSnapshot ? Promise.resolve(wakeSnapshot) : request("poll")).finally(() => {
       reading = undefined
     })
+    wakeSnapshot = undefined
     return reading
   }
   function repeatCandidates(state, checks = verificationWindows(state, firstRepeatOnly)) {
@@ -738,11 +778,12 @@ export async function work({
     await waitForLaunch(60000)
     if (capacity < slots && remainingMs()) {
       try {
-        const state = await request("state")
+        const state = await request("poll")
         if (state.player !== pilot.player)
           throw Error("Pilot changed while waiting for a free probe.")
         checkSupport(state)
         capacity = freeProbes(state)
+        if (capacity && scoped) wakeSnapshot = state
       } catch (reason) {
         // Preserve the evidence export path for earlier completed probes.
         failedProbe = { reason }

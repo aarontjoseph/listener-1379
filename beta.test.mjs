@@ -885,6 +885,72 @@ test("conditional network reads isolate pilots, recheck session and lease expiry
   assert.equal((await poll(updated.headers.get("etag"))).status, 304)
 })
 
+test("CPU watch receives only new measurements after an idle shared-network poll", async (t) => {
+  const { work } = await import("./worker.mjs")
+  const { syncBuiltinESMExports } = await import("node:module")
+  const timers = (await import("node:timers/promises")).default
+  const dir = mkdtempSync(join(tmpdir(), "listener-delta-"))
+  const sessionFile = join(dir, "pilot.session")
+  const origin = "https://listener.test"
+  const player = "Waiting"
+  const token = "a".repeat(48)
+  writeFileSync(sessionFile, JSON.stringify({ origin, player, cookie: "__Host-listener=" + token }))
+  const row = (id) => ({
+    id, player: "Original", probe: "First", points: 10, at: id,
+    result: references[id].measurement,
+  })
+  const data = {
+    pilots: [{ name: player }, { name: "Original" }],
+    sessions: [{ player, token: createHash("sha256").update(token).digest("hex"), expires: Date.now() + 600000 }],
+    runs: references.filter(({ id }) => ![256, 257, 258, 288].includes(id)).map(({ id }) => row(id)),
+    active: [256, 257, 258].map((id) => ({ player, id, probe: "Busy", expires: Date.now() + 60000 })),
+    reviews: [], limits: [],
+  }
+  let version = 1, waits = 0
+  const store = {
+    async getWithMetadata() { return { data: structuredClone(data), etag: String(version) } },
+    async setJSON(_, next) {
+      Object.assign(data, next)
+      version++
+      return { modified: true }
+    },
+  }
+  const timer = t.mock.method(timers, "setTimeout", async (ms) => {
+    assert.equal(ms, 60000)
+    assert.ok(++waits <= 3)
+    if (waits === 3) {
+      data.active = []
+      data.runs.push(row(288))
+      version++
+    }
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    timer.mock.restore()
+    syncBuiltinESMExports()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const transfers = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.slice(5)
+    if (action === "cadence/288") return new Response(readFileSync("dist/api/cadence/288"))
+    assert.ok(["state", "claim", "submit"].includes(action))
+    const res = await shared(store, new Request(url, options), action, references, "127.0.0.1")
+    if (action === "state") {
+      transfers.push(res.status === 304 ? "unchanged" : (await res.clone().json()).runs.length)
+    }
+    return res
+  })
+  assert.equal(await work({
+    origin, sessionFile, continuous: true, minutes: 5, slots: 3, limit: 1,
+    newFlagsOnly: true, firstRepeatOnly: true, verify: true, log: () => {},
+  }), 1)
+  assert.deepEqual(transfers, [396, 0, "unchanged", 1])
+  assert.equal(data.runs.at(-1).id, 288)
+  assert.equal(data.runs.at(-1).points, 25)
+  assert.equal(data.active.length, 0)
+})
+
 test("staggered lease expiry keeps history cursors and reuses one confirmed store body across 5,000 sessions", async (t) => {
   let now = 100000
   t.mock.method(Date, "now", () => now)

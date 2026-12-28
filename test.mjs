@@ -2821,6 +2821,31 @@ test("priority CPU workers require first-repeat support before joining or fallin
   assert.deepEqual(claims.map((r) => r.firstRepeatId), [288, 288, undefined])
   assert.equal(calls.filter((p) => p === "/api/submit").length, 1)
 })
+test("worker polls reject detached history and discard anonymous validators on guest creation", async (t) => {
+  const cursor = "b".repeat(64)
+  const etag = '"' + "c".repeat(64) + '"'
+  const state = { firstRepeatClaims: true, player: "", runs: [], active: [], cursor, base: null }
+  let scenario, reads
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname
+    if (path === "/api/pilot")
+      return Response.json({ player: "Guest" }, { headers: { "set-cookie": "listener=" + "d".repeat(48) } })
+    assert.equal(path, "/api/state")
+    assert.equal(options.headers["X-Listener-Runs"], "start")
+    assert.equal(options.headers["If-None-Match"], undefined)
+    if (++reads === 1) return Response.json(state, { headers: { etag } })
+    assert.ok(options.headers.cookie)
+    if (scenario === "unchanged") return new Response(null, { status: 304 })
+    return Response.json({ ...state, player: "Guest", base: scenario })
+  })
+  for (scenario of [cursor, "start", "unchanged", null]) {
+    reads = 0
+    const job = work({ firstRepeatOnly: true, verify: true, log: () => {} })
+    if (scenario === null) assert.equal(await job, 0)
+    else await assert.rejects(job, /network snapshot|history does not match/)
+    assert.equal(reads, 2)
+  }
+})
 test("new flag CPU watch excludes existing measurements and claims only later flags", async (t) => {
   const { syncBuiltinESMExports } = await import("node:module")
   const timers = (await import("node:timers/promises")).default
