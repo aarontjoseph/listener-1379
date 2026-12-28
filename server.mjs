@@ -197,7 +197,7 @@ export const server = createServer(async (req, res) => {
     sql("DELETE FROM leases WHERE expires<=?").run(now)
     if (path === "/api/state") {
       const { key, shared } = networkSnapshot()
-      const etag = '"' + digest(key + "-" + (player || "")) + '"'
+      const etag = '"' + digest("first-repeat-" + key + "-" + (player || "")) + '"'
       res.setHeader("ETag", etag)
       res.setHeader("Vary", "Cookie")
       if (req.headers["if-none-match"] === etag) {
@@ -205,6 +205,7 @@ export const server = createServer(async (req, res) => {
         return res.end()
       }
       const account = JSON.stringify({
+        firstRepeatClaims: true,
         player: player || "",
         team: player
           ? sql("SELECT team FROM memberships WHERE player=?").get(player)

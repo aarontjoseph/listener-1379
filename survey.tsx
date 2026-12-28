@@ -113,12 +113,12 @@ function reviewOptions(mode: AutoMode): ReviewFilter[] {
   if (mode === "TESS") return ["all"]
   return ["all", "published", "matches"]
 }
-const usesRadio = (mode: AutoMode) =>
-  mode === "Radio" ||
+const usesRepeats = (mode: AutoMode) =>
   mode === "Verify" ||
   mode === "Registry" ||
   mode === "Priority" ||
   mode === "Watch"
+const usesRadio = (mode: AutoMode) => mode === "Radio" || usesRepeats(mode)
 import { analyzeLight, Eclipse, verifiedRun, type Transit } from "./Eclipse"
 import { hasLightCurve } from "./dimming"
 
@@ -1119,6 +1119,9 @@ export function useSurvey(
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const [firstRepeatOnly, setFirstRepeatOnly] = useState(false)
+  const supportsFirstRepeat = network.network.firstRepeatClaims === true
+  const strictUnavailable = (mode: AutoMode) =>
+    usesRepeats(mode) && firstRepeatOnly && !supportsFirstRepeat
   const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
   const shortlist = selection?.flags
   const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "before sign-in">()
@@ -1840,7 +1843,7 @@ export function useSurvey(
           return
         }
         let refreshedConflict = false
-        const strictRepeat = automatic === "Registry" && firstRepeatOnly
+        const strictRepeat = !!automatic && verify && firstRepeatOnly
         const reservation = await claimWindow(
           automatic
             ? (action, body) =>
@@ -2256,7 +2259,7 @@ export function useSurvey(
   const scopedChecks = useMemo(() => {
     const fresh = scanMode === "Watch" && newFlagsOnly
     if (fresh && (auto !== "Watch" || !watchBaseline)) return []
-    const eligible = scanMode === "Registry" && firstRepeatOnly
+    const eligible = usesRepeats(scanMode) && firstRepeatOnly
       ? verificationWindows(network.network, true)
       : verificationIds
     const inCampaign = eligible.filter(
@@ -2329,6 +2332,7 @@ export function useSurvey(
           if (
             verify &&
             (repeatFilter !== "all" ||
+              firstRepeatOnly ||
               mode === "Registry" ||
               (mode === "Watch" && newFlagsOnly))
           ) {
@@ -2346,13 +2350,7 @@ export function useSurvey(
         if (!usesRadio(mode)) break
       }
     }
-    if (
-      mode === "Verify" ||
-      mode === "Registry" ||
-      mode === "Priority" ||
-      mode === "Watch"
-    )
-      fill(verifyChoices, true)
+    if (usesRepeats(mode)) fill(verifyChoices, true)
     if (mode === "Radio" || mode === "Priority") fill(firstPassPool)
     if (mode === "Matches") fill(matchTargets)
     if (mode === "TESS") fill(tessTargets)
@@ -2364,6 +2362,7 @@ export function useSurvey(
   }
   const firstWave =
     usesRadio(scanMode) &&
+    !strictUnavailable(scanMode) &&
     !auto &&
     !queue.length &&
     network.ready &&
@@ -2378,6 +2377,10 @@ export function useSurvey(
   useEffect(() => {
     if (!auto || !activeAuto.current || checkTime()) return
     if (usesRadio(auto)) {
+      if (strictUnavailable(auto)) {
+        stopAuto("Network no longer supports first repeats only")
+        return
+      }
       if (
         auto === "Registry" &&
         (registryConflict || !shortlist || scanMode !== "Registry")
@@ -2474,6 +2477,7 @@ export function useSurvey(
     registryConflict,
     radioFocus,
     repeatFilter,
+    firstRepeatOnly,
     includeEstimates,
     vicinity,
   ])
@@ -2726,6 +2730,8 @@ export function useSurvey(
     setRepeatFilter,
     firstRepeatOnly,
     setFirstRepeatOnly,
+    supportsFirstRepeat,
+    strictUnavailable: strictUnavailable(scanMode),
     newFlagsOnly,
     setNewFlagsOnly,
     campaign,
@@ -2764,6 +2770,7 @@ export function useSurvey(
         (stopWhenHidden && document.hidden) ||
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
+        strictUnavailable(mode) ||
         (mode === "Registry" &&
           (!scopedChecks.length || !network.ready || !!network.offline)) ||
         (mode === "Watch" &&
@@ -2987,7 +2994,7 @@ function scanPreset(a: Controls) {
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
-    firstRepeatOnly: mode === "Registry" && a.firstRepeatOnly,
+    firstRepeatOnly: usesRepeats(mode) && a.firstRepeatOnly,
     flag,
     unmatched: flag && a.requireUnmatched,
     wideStop: flag && a.requireUnmatched && a.wideStop,
@@ -3052,7 +3059,7 @@ function applyScanPreset(
     a.setRadioFocus(focus ?? null)
     a.setRepeatFilter(p.repeat)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
-    a.setFirstRepeatOnly(p.mode === "Registry" && !!p.firstRepeatOnly)
+    a.setFirstRepeatOnly(usesRepeats(p.mode) && !!p.firstRepeatOnly)
     a.setStopOnFlag(p.flag)
     a.setRequireUnmatched(p.unmatched)
     a.setWideStop(p.flag && p.unmatched && !!p.wideStop)
@@ -4525,6 +4532,7 @@ export function Survey({
             <button
               disabled={
                 !!a.queue.length ||
+                a.strictUnavailable ||
                 ((scanMode === "Verify" || scanMode === "Registry") &&
                   !a.checks) ||
                 (!a.freeWindows &&
@@ -4843,24 +4851,6 @@ export function Survey({
                   }}
                 />
               </label>
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={!!a.queue.length}
-                  checked={a.firstRepeatOnly}
-                  onChange={(e) => {
-                    setAutoAI(false)
-                    a.setFirstRepeatOnly(e.target.checked)
-                  }}
-                />
-                First repeats only
-              </label>
-              {a.firstRepeatOnly && (
-                <p>
-                  Skip flags with an active or completed repeat. The server
-                  checks again when each probe requests a window.
-                </p>
-              )}
               <p role="status">
                 {a.registryStatus ||
                   (a.registryConflict
@@ -5027,10 +5017,7 @@ export function Survey({
               )}
             </>
           )}
-          {(scanMode === "Verify" ||
-            scanMode === "Registry" ||
-            scanMode === "Priority" ||
-            scanMode === "Watch") && (
+          {usesRepeats(scanMode) && (
             <>
               <label>
                 Repeat checks
@@ -5051,6 +5038,30 @@ export function Survey({
                   ))}
                 </select>
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={!!a.queue.length || (!a.firstRepeatOnly && !a.supportsFirstRepeat)}
+                  checked={a.firstRepeatOnly}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setFirstRepeatOnly(e.target.checked)
+                  }}
+                />
+                First repeats only
+              </label>
+              {a.ready && !a.supportsFirstRepeat ? (
+                <p role="status">
+                  This network does not support exclusive first repeats.
+                  {a.firstRepeatOnly && " Auto scan is off. Uncheck to allow ordinary repeats."}
+                </p>
+              ) : a.firstRepeatOnly && (
+                <p>
+                  Skip flags with an active or completed repeat. The server
+                  checks again when each probe requests a window.
+                  {scanMode === "Priority" && " Free probes still make first passes."}
+                </p>
+              )}
               {scanMode === "Watch" && (
                 <>
                   <label>
@@ -5306,10 +5317,8 @@ export function Survey({
             </p>
           )}
           {reviewSummary}
-          {(a.auto === "Watch" ||
-            a.auto === "Registry" ||
-            a.auto === "Verify" ||
-            a.auto === "Priority") &&
+          {usesRepeats(a.auto) && a.firstRepeatOnly && <p>First repeats only</p>}
+          {usesRepeats(a.auto) &&
             a.repeatFilter !== "all" && (
               <p>Repeat checks · {repeatFilters[a.repeatFilter]}</p>
             )}

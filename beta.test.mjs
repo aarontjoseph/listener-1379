@@ -938,6 +938,7 @@ test("staggered lease expiry keeps history cursors and reuses one confirmed stor
       view,
     )
   const initial = await (await poll("start")).json()
+  assert.equal(initial.firstRepeatClaims, true)
   assert.equal(initial.runs.length, references.length - leases)
   assert.equal(initial.active.length, leases)
   let tag = (await poll(initial.cursor)).headers.get("etag")
@@ -1561,6 +1562,7 @@ test("atomic shared store retries collisions and never returns pilot credentials
   const { player } = await relay("pilot", {})
   assert.match(player, /^Pilot-/)
   assert.equal((await relay("state")).player, player)
+  assert.equal((await relay("state")).firstRepeatClaims, true)
   const calls = []
   const interrupted = async (action, body) => {
     calls.push(action)
@@ -1713,6 +1715,7 @@ test("Postgres beta preserves identities, exclusive leases, expiry and verificat
   assert.match((await third("claim", firstRepeat)).error, /First repeat/)
   const state = await a("state")
   assert.equal(state.team, "TEAM1")
+  assert.equal(state.firstRepeatClaims, true)
   assert.equal(state.runs[0].team, "TEAM1")
   assert.equal(state.leaderboard[0].points, 25)
   assert.equal((await b("evidence/262")).submissions.length, 2)

@@ -4573,6 +4573,85 @@ test(
       },
     )
     await t.test(
+      "exclusive repeats survive presets, skip competing claims and stop on an older network",
+      async () => {
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const p = await page(390, 844)
+        await p.addInitScript(() => localStorage.setItem("probes", "1"))
+        const player = "Verifier"
+        const original = (id) => ({
+          id, player: "First", at: id, probe: "Original", points: 10,
+          result: analyze(slice(id), id),
+        })
+        const runs = [2, 6, 10, 14].map(original)
+        runs.push({ ...original(2), player: "Other", points: 25 })
+        const active = [{ id: 6, player: "Other", probe: "Busy", expires: Date.now() + 120000 }]
+        const claims = []
+        const before = reviews.length
+        let supported = true
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({ json: {
+            player, runs, active, reviews: [], leaderboard: [],
+            firstRepeatClaims: supported || undefined,
+          } }),
+        )
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          claims.push(body)
+          const id = body.firstRepeatId
+          if (id === 10) {
+            runs.push({ ...original(10), player: "Racer", points: 25 })
+            return r.fulfill({ status: 400, json: { error: "First repeat already assigned or complete." } })
+          }
+          return r.fulfill({ json: {
+            id: id ?? 0, player, probe: body.probe, expires: Date.now() + 60000,
+          } })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const body = r.request().postDataJSON()
+          const row = { ...body, player, points: body.id === 0 ? 10 : 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const strict = p.getByLabel("First repeats only")
+        const start = p.getByText("Auto scan", { exact: true })
+        await mode.selectOption("Verify")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await strict.check()
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await strict.uncheck()
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.ok(await strict.isChecked())
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims.map((c) => c.firstRepeatId), [10, 14])
+        assert.ok(claims.every((c) => c.verify && !c.next && c.id === undefined))
+        assert.ok(await start.isDisabled())
+        await mode.selectOption("Priority")
+        await start.click()
+        await p.getByText(/This run · 1 first pass · 0 repeat checks/).waitFor()
+        assert.equal(claims[2].verify, false)
+        await mode.selectOption("Watch")
+        await start.click()
+        await p.getByText(/Watching for eligible flags/).waitFor()
+        supported = false
+        await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+        await p.getByText(/Network no longer supports first repeats only/).waitFor()
+        assert.ok(await start.isDisabled())
+        await strict.uncheck()
+        assert.ok(await strict.isDisabled())
+        assert.ok(await start.isEnabled())
+        assert.equal(claims.length, 3)
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered automatic repeats claim distinct eligible windows at one star and Watch waits for a match",
       async () => {
         const { slice } = await import("./data.mjs")

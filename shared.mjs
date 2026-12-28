@@ -140,7 +140,7 @@ async function readState(store, request, headers, key, cache) {
     session?.expires > Date.now()
       ? { player: session.player, team: session.team }
       : { player: "", team: "" }
-  const identity = JSON.stringify(account)
+  const identity = JSON.stringify({ ...account, firstRepeatClaims: true })
   const cursor = request.headers.get("x-listener-runs")
   const incremental = cursor === "start" || /^[a-f0-9]{64}$/.test(cursor)
   headers.set("Vary", "Cookie, X-Listener-Runs")
@@ -160,6 +160,7 @@ async function readState(store, request, headers, key, cache) {
     return Response.json(
       {
         ...account,
+        firstRepeatClaims: true,
         active: view.active,
         reviews: view.reviews,
         base: start === undefined ? null : cursor,

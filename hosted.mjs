@@ -67,6 +67,7 @@ export async function respond(client, req, action, references, ip) {
         scores.set(r.player, row)
       }
       const result = {
+        firstRepeatClaims: true,
         player: state.account?.player || "",
         team: state.account?.team || "",
         runs,

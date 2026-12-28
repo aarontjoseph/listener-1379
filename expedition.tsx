@@ -99,6 +99,7 @@ type Run = {
   at: number
 }
 type Network = {
+  firstRepeatClaims?: boolean
   team: string
   reviews: {
     id: number
