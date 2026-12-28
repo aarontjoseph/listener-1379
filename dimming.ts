@@ -82,6 +82,30 @@ export function pairedVisits(
   }
 }
 
+// Sensitivity of the fixed-phase comparison, derived from the existing
+// tess-phase-2 pairs. Omit a full pair, never an individual flux sample.
+export function visitSensitivity(pairs: ReturnType<typeof pairedVisits>["pairs"]) {
+  if (pairs.length < 2 || pairs.some((p) =>
+    !Number.isSafeInteger(p.cycle) || !Number.isFinite(p.reference) ||
+    !Number.isFinite(p.opposite) || !Number.isFinite(p.difference) ||
+    p.difference !== p.reference - p.opposite
+  )) return null
+  const ordered = [...pairs].sort((a, b) => a.difference - b.difference)
+  // Removing a value at or before the new upper middle shifts its index
+  // by one in the original sorted array. This also handles tied values.
+  const middle = Math.floor((ordered.length - 1) / 2)
+  const low = ordered[middle].difference
+  const high = ordered[middle + 1].difference
+  return {
+    low,
+    high,
+    omissions: pairs.map((p) => ({
+      ...p,
+      remainingMedian: p.difference <= low ? high : low,
+    })),
+  }
+}
+
 type Observation = LightCurve & {
   host: string
   tic: number

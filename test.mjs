@@ -417,6 +417,7 @@ import {
   photometry,
   compareSectors,
   pairedVisits,
+  visitSensitivity,
 } from "./dimming.ts"
 import pi27 from "./tess-261136679-s27.json" with { type: "json" }
 import pi28 from "./tess-261136679-s28.json" with { type: "json" }
@@ -440,10 +441,30 @@ test("TESS pairs only the next half-orbit across phase zero and skips gaps", () 
   assert.equal(pairedVisits(data.slice(-3), 1, 4, 3).contrast, null)
   assert.throws(() => pairedVisits(data, 1, 5, 3), /phase/)
 })
+test("TESS sensitivity removes whole visits and preserves ties and upper medians", () => {
+  const pair = (difference, cycle) => ({ cycle, reference: difference, opposite: 0, difference })
+  assert.equal(visitSensitivity([]), null)
+  assert.equal(visitSensitivity([pair(9, 1)]), null)
+  assert.equal(visitSensitivity([pair(9, 1), pair(NaN, 2)]), null)
+  for (const values of [[9, -1], [3, 1, 8], [2, 2, 8, -1], [5, 8, 2, 5, 6]]) {
+    const pairs = values.map(pair)
+    const expected = values.map((_, i) =>
+      values.filter((_, j) => j !== i).sort((a, b) => a - b)[Math.floor((values.length - 1) / 2)])
+    const check = visitSensitivity(pairs)
+    assert.deepEqual(check.omissions.map((p) => p.remainingMedian), expected)
+    assert.equal(check.low, Math.min(...expected))
+    assert.equal(check.high, Math.max(...expected))
+    assert.deepEqual(pairs, values.map(pair))
+  }
+})
 test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
   const curves = [lhs, lhs27, lhs28]
   const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
   const red = compareSectors("LHS 3844", curves)
+  assert.deepEqual([...pi, ...red].map(({ visits }) => {
+    const { low, high } = visitSensitivity(visits.pairs)
+    return [Math.round(low), Math.round(high)]
+  }), [[272, 294], [208, 228], [236, 318], [3048, 3056], [3279, 3284], [2897, 3078]])
   const pairs = (rows) =>
     rows.map(({ visits: v }) => [
       v.pairs.length,

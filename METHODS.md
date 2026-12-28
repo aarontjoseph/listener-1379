@@ -166,6 +166,8 @@ Choose any of the nine 100 MHz bands from 1026 to 1926 MHz. The default repeats 
 
 ## Eclipse
 
+**Leave-one-pair-out sensitivity.** For a sector with at least two complete orbit pairs, remove each reference and its paired control together, one pair at a time. Keep the reference phase, period and all other pairs fixed. Record the upper median of the remaining reference-minus-control differences in ppm. Display the minimum and maximum of those medians, rounding only for display. This measures dependence on individual pairs. It provides no confidence interval and does not correct for selecting the deepest phase in sector 1. The original tess-phase-2 file retains every pair.
+
 See the [TESS processing and known planet benchmarks](README.md#eclipse--stellar-dimming). The supplied orbital periods are inputs. Dimming is not evidence of an engineered structure.
 
 The tess-phase-1 comparison selects the deepest phase bin in sector 1, then uses that same zero-based bin and catalog period for two later observations. The control bin lies half an orbit away. The table reports median local contrasts rounded to parts per million. Counts are quality-filtered two-minute samples. Each sector links to its original NASA TESS SPOC light curve in MAST.

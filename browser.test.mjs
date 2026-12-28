@@ -7541,12 +7541,25 @@ test(
         await p.getByText("Sector 28", { exact: true }).click()
         await p.getByText(/Reference phase · 2887 ppm over 45/).waitFor()
         await p.getByText(/41 of 42 paired visits/).waitFor()
+        await p.getByText("Omit one paired visit").click()
+        await p.getByText(/median differences from 2897 to 3078 ppm/).waitFor()
+        const cycles = p.getByLabel("Omit orbit cycle")
+        assert.equal(await cycles.locator("option").count(), 42)
+        await cycles.selectOption({ label: "4484 · -2514 ppm" })
+        const comparison = p.getByLabel("Omitted visit comparison")
+        assert.match(await comparison.innerText(), /Without this pair, the median is 3078 ppm across 41 pairs/)
+        await p.getByText("Sector 27", { exact: true }).click()
+        await p.getByText("Omit one paired visit").click()
+        assert.equal(await cycles.inputValue(), "0")
+        assert.equal(await cycles.locator("option").count(), 47)
+        await p.getByText("Sector 28", { exact: true }).click()
         const saved = p.waitForEvent("download")
         await p.getByText("Download three sectors · JSON").click()
         const file = await saved
         const data = JSON.parse(readFileSync(await file.path(), "utf8"))
         assert.equal(data.method, "tess-phase-2")
         assert.equal(data.observations[2].visits.pairs.length, 42)
+        assert.ok(data.observations[2].visits.pairs.some((pair) => pair.cycle === 4484))
         assert.deepEqual(
           data.observations.map((r) => r.sector),
           [1, 27, 28],

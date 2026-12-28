@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { compareSectors, photometry, hasLightCurve } from "./dimming"
+import { compareSectors, photometry, hasLightCurve, visitSensitivity } from "./dimming"
 import { same } from "./replay.mjs"
 
 export type Transit = {
@@ -112,6 +112,46 @@ async function saveComparison(report: Transit) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+function VisitCheck({ pairs }: {
+  pairs: ReturnType<typeof compareSectors>[number]["visits"]["pairs"]
+}) {
+  const [index, select] = useState(0)
+  const check = visitSensitivity(pairs)
+  if (!check) return null
+  const row = check.omissions[index] ?? check.omissions[0]
+  return (
+    <details>
+      <summary>Omit one paired visit</summary>
+      <p>
+        Leaving out each pair in turn gives median differences from{" "}
+        {Math.round(check.low)} to {Math.round(check.high)} ppm.
+        This tests sensitivity to a single visit at fixed phase.
+        The range is not a confidence interval.
+      </p>
+      <label>
+        Orbit cycle{" "}
+        <select
+          aria-label="Omit orbit cycle"
+          value={index}
+          onChange={(event) => select(Number(event.target.value))}
+        >
+          {check.omissions.map((pair, i) => (
+            <option key={pair.cycle} value={i}>
+              {pair.cycle} · {Math.round(pair.difference)} ppm
+            </option>
+          ))}
+        </select>
+      </label>
+      <p role="status" aria-label="Omitted visit comparison">
+        Cycle {row.cycle} · Reference {Math.round(row.reference)} ppm ·
+        Opposite {Math.round(row.opposite)} ppm · Difference {Math.round(row.difference)} ppm.
+        {" "}Without this pair, the median is {Math.round(row.remainingMedian)} ppm
+        across {pairs.length - 1} {pairs.length === 2 ? "pair" : "pairs"}.
+      </p>
+      <p>Saved measurements and downloads keep every pair.</p>
+    </details>
+  )
+}
 export function Eclipse({ report }: { report: Transit }) {
   return <Comparison key={report.host} report={report} />
 }
@@ -213,6 +253,7 @@ function Comparison({ report }: { report: Transit }) {
                 : `The reference dip was deeper in ${active.visits.deeper} of ${active.visits.pairs.length} paired visits. Median difference · ${Math.round(active.visits.contrast)} ppm.`}
             </p>
           )}
+          {active.visits && <VisitCheck key={active.sector} pairs={active.visits.pairs} />}
         </>
       )}
       <p>{r.summary}</p>
