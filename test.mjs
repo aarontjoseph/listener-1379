@@ -3584,7 +3584,7 @@ test("three pointing comparison aligns the same 64 frequencies and reproduces th
   }
 })
 test("radio review routing distinguishes missing comparisons from measured nonmatches", async () => {
-  const { archiveMatch, matchesRepeat } = await import("./radio-review.ts")
+  const { archiveMatch, matchesRepeat, wideControlHits } = await import("./radio-review.ts")
   const totals = { quiet: 0, matched: 0, unmatched: 0, unknown: 0 }
   for (let id = 0; id < count; id++) {
     const result = analyze(slice(id), id)
@@ -3605,6 +3605,9 @@ test("radio review routing distinguishes missing comparisons from measured nonma
     if (matchesRepeat("no-control-100", id, result)) selected.push(id)
   }
   assert.deepEqual(selected, [262, 288])
+  assert.deepEqual(wideControlHits(288, { hits: 4 }).map((hit) =>
+    [hit.frequencyMHz, hit.controlMatchesWithin600Hz]), [[1559.4726, 3]])
+  assert.deepEqual(wideControlHits(288, { hits: 3 }), [])
   assert.equal(matchesRepeat("no-control-100", 262, { hits: 1 }), false)
   assert.equal(matchesRepeat("no-control-100", 6, analyze(slice(6), 6)), false)
   assert.deepEqual(

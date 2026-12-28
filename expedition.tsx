@@ -7,7 +7,7 @@ import {
 } from "./submission"
 import { campaigns, identity } from "./campaigns.mjs"
 import { registry, tracePacket } from "./registry.mjs"
-import { archiveMatch } from "./radio-review"
+import { archiveMatch, wideControlHits } from "./radio-review"
 import { Interference } from "./InterferencePanel"
 import { caseIndex } from "./cases.mjs"
 import historyEvents from "./case-history.json"
@@ -1287,12 +1287,14 @@ export function Expedition({
   const [campaign, switchCampaign] = useState("HIP 35136")
   const [stage, setStage] = useState("All")
   const [archiveFilter, setArchiveFilter] = useState("")
+  const wide = archiveFilter === "no-control-100"
   const investigations = flagged
     .map((j) => ({
       ...j,
       comparison: archiveMatch(j.id, j.runs[0].result),
+      qualifying: wide ? wideControlHits(j.id, j.runs[0].result) : [],
     }))
-    .filter((j) => !archiveFilter || j.comparison === archiveFilter)
+    .filter((j) => wide ? j.qualifying.length > 0 : !archiveFilter || j.comparison === archiveFilter)
   const queues = {
     All: investigations,
     "Needs first repeat": investigations.filter((j) => j.runs.length === 1),
@@ -2143,10 +2145,19 @@ export function Expedition({
                       >
                         <option value="">All flags</option>
                         <option value="unmatched">No close match</option>
+                        <option value="no-control-100">No control within ±100 Hz</option>
                         <option value="matched">Close match</option>
                         <option value="unknown">Comparison unavailable</option>
                       </select>
                     </label>
+                    {wide && (
+                      <p role="status">
+                        Cadence only. Each frequency shown has zero control matches
+                        within ±100 Hz in the other sequences. Check the wider
+                        ±600 Hz counts for possible interference. Repeats and
+                        downloads cover the entire window.
+                      </p>
+                    )}
                     <details>
                       <summary>How close matches are counted</summary>
                       <p>
@@ -2227,9 +2238,22 @@ export function Expedition({
                         )}
                         <button onClick={() => inspect(j.runs[0])}>
                           {hostFor(j.id)} · #{j.id + 1} ·{" "}
-                          {j.runs[0].result.frequency?.toFixed(4)} MHz ·{" "}
+                          {!wide && <>{j.runs[0].result.frequency?.toFixed(4)} MHz · </>}
                           {j.runs[0].player}
                         </button>
+                        {j.qualifying.map((hit, index) => (
+                          <p key={index} style={{ flexBasis: "100%" }}>
+                            <strong>{hit.frequencyMHz.toFixed(6)} MHz</strong>
+                            {" · "}Drift {hit.driftHzPerSecond} Hz/s · S/N {hit.snr.toFixed(2)}
+                            <br />
+                            Control matches within ±600 Hz · {hit.controlMatchesWithin600Hz}
+                          </p>
+                        ))}
+                        {wide && (
+                          <button onClick={() => focusHost(hostFor(j.id))}>
+                            Center on {hostFor(j.id)}
+                          </button>
+                        )}
                         {!j.runs.some((r) => r.player === n.player) &&
                           j.runs.length + j.active.length < 4 &&
                           !mine && (

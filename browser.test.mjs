@@ -3295,6 +3295,52 @@ test(
       },
     )
     await t.test(
+      "wide control investigations show the qualifying hit and export the full window without launching",
+      async () => {
+        const p = await page(390, 844)
+        const runs = []
+        for (const id of [288, 297]) {
+          const scans = await (await fetch(origin + "/api/cadence/" + id)).json()
+          runs.push({
+            id, player: "PilotA", probe: "PrivateProbe", points: 10,
+            at: Date.now(), result: compare(scans, id),
+          })
+        }
+        const writes = []
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.route(origin + "/api/state", (r) => r.fulfill({
+          json: { player: "Mine", runs, active: [], reviews: [], leaderboard: [] },
+        }))
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText("Investigations", { exact: true }).click()
+        const filter = p.getByLabel("Archive comparison")
+        await filter.selectOption("unmatched")
+        await p.getByText("All · 2", { exact: true }).waitFor()
+        await filter.selectOption("no-control-100")
+        const row = p.locator(".console .record")
+        assert.equal(await row.count(), 1)
+        assert.match(await row.innerText(), /1559\.472600 MHz/)
+        assert.doesNotMatch(await row.innerText(), /1559\.621/)
+        await row.getByText(/Control matches within ±600 Hz · 3/).waitFor()
+        await p.getByText("Plan repeats in star cloud · 1").waitFor()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download filtered registry · 1").click()
+        const raw = readFileSync(await (await download).path(), "utf8")
+        assert.doesNotMatch(raw, /Mine|PilotA|PrivateProbe/)
+        const { prepareRegistry } = await import("./registry.mjs")
+        const packet = JSON.parse(raw)
+        assert.deepEqual(prepareRegistry(packet).map((r) => r.id), [288])
+        assert.equal(packet.results[0].measurement.hits, 4)
+        await row.getByText("Center on HIP 23311").click()
+        await p.locator('.markers button.selected[aria-label="HIP 23311"]').waitFor({ state: "attached" })
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "investigation filters combine archive matches with repeat eligibility and export only selected measurements",
       async () => {
         const { slice } = await import("./data.mjs")

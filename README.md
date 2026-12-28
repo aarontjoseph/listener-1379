@@ -194,6 +194,8 @@ In **Verify**, **Watch flags** or **Verify + radio**, use **Repeat checks** to c
 
 Choose **No control within ±100 Hz** to focus on cadence windows with at least one retained hit that has no matching control within that range in other sequences. Only windows #263 and #289 pass across the current 144 cadence windows. HIP pointings are excluded. Interference is still possible. This selection leaves the standard ±10 Hz classification unchanged.
 
+In **Network → Investigations**, select this option under **Archive comparison** to inspect each qualifying frequency, its drift, signal-to-noise ratio and control matches within ±600 Hz. A qualifying hit can differ from the window’s main peak. **Center on** locates the star without starting a scan. Downloads and repeat plans keep the entire observation window so the calculation can be reproduced.
+
 Use this option under **Repeat checks** to narrow repeat scans, or under **AI review targets** alone to keep numerical scans running across the full selection and limit model use. CPU workers can set `VERIFY_FILTER=no-control-100` with `VERIFY=1` or `VERIFY=priority`.
 
 The browser checks the selected category again using the downloaded observation. If a flag no longer matches, Listener releases that reservation and stops new launches. It sends no measurement or AI request for that window. Already assigned probes can finish. Check the refreshed network history before restarting.

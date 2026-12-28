@@ -57,6 +57,13 @@ export function archiveMatch(
     : "matched"
 }
 
+// A qualifying hit may differ from the headline peak for this window.
+export function wideControlHits(id: number, result: { hits: number }) {
+  const row = byId.get(id)
+  if (id < count || !row || row.hits.length !== result.hits) return []
+  return row.hits.filter((hit) => hit.controlMatchesWithin100Hz === 0)
+}
+
 // A stricter follow-up selection for cadence data only. Keep the standard
 // 10 Hz archive label unchanged for reports, scoring and default comparisons.
 export function matchesRepeat(
@@ -65,11 +72,5 @@ export function matchesRepeat(
   result: { hits: number; channel?: number },
 ) {
   if (filter !== "no-control-100") return archiveMatch(id, result) === filter
-  const row = byId.get(id)
-  return (
-    id >= count &&
-    !!row &&
-    row.hits.length === result.hits &&
-    row.hits.some((hit) => hit.controlMatchesWithin100Hz === 0)
-  )
+  return wideControlHits(id, result).length > 0
 }
