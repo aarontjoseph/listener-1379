@@ -44,6 +44,8 @@ AI setup shows the model used for automatic ChatGPT reviews. If a session check 
 
 When ChatGPT rate limits model lookups or reviews and supplies a retry time, the local app respects that wait across tabs sharing the session. Model lookups and reviews have separate waits. Numerical scans continue. A review blocked locally releases its own token reserve. A request that reached ChatGPT still counts toward your allocation. After the wait, retry manually.
 
+AI setup and evidence reviews show when you can retry after a known review limit. Opening either panel checks the local session. You can stay signed in and adjust the daily share during the wait. When the controls become available again, Listener waits for you to approve another review.
+
 Listener uses the provider’s reported token total. If the total is absent, it can also count a complete pair of input and output tokens or prompt and completion tokens. Cached and reasoning subtotals are already included. Missing, conflicting or invalid pairs leave the reserve in place when no valid total is available.
 
 In the radio evidence panel, **Check ChatGPT connection** reloads access after a model rejection. Closing the review panel cancels pending session checks. Reopening it checks the session again if ChatGPT is selected. A separate click is required to send a review.

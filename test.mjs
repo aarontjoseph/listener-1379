@@ -4365,16 +4365,21 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   )
   const limited = await call("/api/chat/review", reviewBody)
   assert.equal(limited.tokens, 79)
+  assert.equal(limited.reviewRetryAt, now + 45000)
   assert.match(limited.error, /Wait 45 seconds/)
   assert.equal(limited.notSent, undefined)
   now += 43001
-  assert.equal((await call("/api/chat/status")).connected, true)
+  const limitedStatus = await call("/api/chat/status")
+  assert.equal(limitedStatus.connected, true)
+  assert.equal(limitedStatus.reviewRetryAt, limited.reviewRetryAt)
   const blocked = await call("/api/chat/review", reviewBody)
+  assert.equal(blocked.reviewRetryAt, limited.reviewRetryAt)
   assert.equal(blocked.notSent, true)
   assert.match(blocked.error, /Wait 2 seconds/)
   assert.doesNotMatch(JSON.stringify([limited, blocked]), /PRIVATE|GMT/)
   assert.equal(calls, beforeLimit + 1)
   now += 1999
+  assert.equal((await call("/api/chat/status")).reviewRetryAt, undefined)
   duringReview = undefined
   assert.equal((await call("/api/chat/review", reviewBody)).tokens, 51)
   assert.equal(calls, beforeLimit + 2)

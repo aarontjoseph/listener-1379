@@ -592,12 +592,17 @@ export function connection(db, request = fetch, jwks = keys) {
       if (lookup && active.lookup === lookup) lookup.error = modelError
       return send({ connected: false, expiresAt: active.expires, modelError })
     }
+    // The local session owns the wait. Never forward provider headers.
+    const reviewWait = () => active.reviewRetry > Date.now()
+      ? { reviewRetryAt: Math.min(active.reviewRetry, active.expires) }
+      : {}
     const catalogStatus = () =>
       active.models && !replaced()
         ? send({
             connected: true,
             expiresAt: active.expires,
             connectionId: active.connectionId,
+            ...reviewWait(),
             models: active.models,
             labels: active.labels,
           })
@@ -696,6 +701,7 @@ export function connection(db, request = fetch, jwks = keys) {
       if (active.reviewRetry > Date.now())
         return send({
           error: rateNotice("reviews", active.reviewRetry) + " No request sent.",
+          ...reviewWait(),
           notSent: true,
         }, 429)
       delete active.reviewRetry
@@ -739,7 +745,7 @@ export function connection(db, request = fetch, jwks = keys) {
         error += tokens
           ? " ChatGPT reported " + tokens + " tokens used."
           : " Token reserve retained."
-        return send({ error, tokens }, response.status)
+        return send({ error, tokens, ...reviewWait() }, response.status)
       }
       const review = await readReview(response.body)
       if (replaced()) return interrupted()

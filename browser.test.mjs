@@ -1882,6 +1882,35 @@ test(
       },
     )
     await t.test(
+      "ChatGPT review waits preserve sign-in and require manual opt-in after the wait",
+      async () => {
+        const p = await page(390, 844)
+        const initial = reviews.length
+        const now = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(now))
+        await p.route("**/api/chat/status", (r) => r.fulfill({ json: {
+          connected: true, connectionId: "limited", models: ["mock-model"],
+          expiresAt: now + 600000, reviewRetryAt: now + 60000,
+        } }))
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const notice = p.getByText(/ChatGPT is limiting reviews until/)
+        await notice.waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        assert.ok(await enable.isDisabled())
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await p.clock.setFixedTime(new Date(now + 61000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await notice.waitFor({ state: "detached" })
+        assert.ok(await enable.isEnabled())
+        assert.equal(await p.getByText("Stop reviews", { exact: true }).count(), 0)
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        assert.equal(reviews.length, initial)
+        await p.close()
+      },
+    )
+    await t.test(
       "a local ChatGPT rate limit releases only the unsent reserve and lets numerical scans finish",
       async () => {
         const p = await page(390, 844)
@@ -3759,6 +3788,21 @@ test(
         await budget.fill("50000")
         const estimate = await p.getByText(/This review reserves/).textContent()
         assert.ok(estimate.replace(/[^0-9]/g, "").includes(String(reserve)))
+        await p.route(
+          origin + "/api/chat/review",
+          (r) => r.fulfill({
+            status: 429,
+            json: { notSent: true, error: "Wait before retrying", reviewRetryAt: Date.now() + 2500 },
+          }),
+          { times: 1 },
+        )
+        await send.click()
+        const waitNotice = p.getByText(/ChatGPT is limiting reviews until/)
+        await waitNotice.waitFor()
+        assert.ok(await send.isDisabled())
+        await waitNotice.waitFor({ state: "detached" })
+        assert.equal(reviews.length, initial)
+        await p.getByText(/0 reported · 0 reserved/).waitFor()
         await p.route(
           origin + "/api/chat/review",
           (r) =>

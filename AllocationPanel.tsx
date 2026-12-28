@@ -9,7 +9,23 @@ import {
   preference,
   preferenceKey,
   validPreference,
+  watchSessionExpiry,
 } from "./allocation"
+
+export function useReviewWait(retryAt?: number, expiresAt?: number) {
+  const [, refresh] = useState(0)
+  const until = retryAt && Number.isSafeInteger(retryAt) && retryAt > Date.now()
+    ? retryAt : undefined
+  useEffect(() => {
+    if (until)
+      return watchSessionExpiry(until, () => refresh((n) => n + 1))
+  }, [until])
+  if (!until) return ""
+  return expiresAt && until >= expiresAt
+    ? "ChatGPT is limiting reviews through the end of this session. Numerical scans can continue."
+    : "ChatGPT is limiting reviews until " + new Date(until).toLocaleTimeString() +
+        ". Retry manually after that time. Numerical scans can continue."
+}
 
 export function AllocationPanel({
   provider,

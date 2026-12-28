@@ -51,12 +51,13 @@ import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { flightDuration, launch as launchRoute } from "./routes"
 import { measureWithEvidence } from "./probe"
-import { AllocationPanel } from "./AllocationPanel"
+import { AllocationPanel, useReviewWait } from "./AllocationPanel"
 import {
   approve,
   reserveSize,
   withAllocation,
   watchSessionExpiry,
+  ChatReviewError,
   readProviderReview,
 } from "./allocation"
 import { analyze, source, band, count, width, rows } from "./science.mjs"
@@ -749,6 +750,8 @@ function Review({
   const [expanded, setExpanded] = useState(false)
   const [checking, setChecking] = useState(false)
   const [expiresAt, setExpiresAt] = useState<number>()
+  const [retryAt, setRetryAt] = useState<number>()
+  const reviewWait = useReviewWait(provider === "ChatGPT" ? retryAt : undefined, expiresAt)
   const [modelError, setModelError] = useState("")
   const [connectionError, setConnectionError] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
@@ -772,6 +775,7 @@ function Review({
     setConnectionId("")
     setModels([])
     setExpiresAt(undefined)
+    setRetryAt(undefined)
     modelSet("")
   }
   function clearReview() {
@@ -806,6 +810,7 @@ function Review({
             return
           }
           setConnectionId(status.connectionId || "")
+          setRetryAt(status.reviewRetryAt)
           setModelError(status.modelError || "")
           setExpiresAt(status.expiresAt)
           setModels(status.models || [])
@@ -918,7 +923,11 @@ function Review({
         setReview({ provider, model, followup })
       reply(ai + " · " + (tokens ?? "Unknown") + " tokens")
     } catch (e) {
-      if (controller.current === requestController) reply(String(e))
+      if (controller.current === requestController) {
+        if (e instanceof ChatReviewError && e.reviewRetryAt)
+          setRetryAt(e.reviewRetryAt)
+        reply(String(e))
+      }
     } finally {
       if (controller.current === requestController) {
         controller.current = null
@@ -1048,6 +1057,7 @@ function Review({
           {input}
         </pre>
       </details>
+      {reviewWait && <p role="status">{reviewWait}</p>}
       {provider !== "Ollama" && (
         <AllocationPanel
           key={provider}
@@ -1055,7 +1065,7 @@ function Review({
           locked={busy}
           reserve={reserveSize(provider, input)}
           onReview={
-            model && (provider === "ChatGPT" ? connectionId : key)
+            !reviewWait && model && (provider === "ChatGPT" ? connectionId : key)
               ? request
               : undefined
           }

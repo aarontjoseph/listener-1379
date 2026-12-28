@@ -644,7 +644,7 @@ function LifeSearch({ target }: { target: Star }) {
     </div>
   )
 }
-import { AllocationPanel } from "./AllocationPanel"
+import { AllocationPanel, useReviewWait } from "./AllocationPanel"
 import {
   approve,
   dayKey,
@@ -819,6 +819,7 @@ type Config = {
   key: string
   model: string
   connectionId?: string
+  reviewRetryAt?: number
   expiresAt?: number
 }
 import {
@@ -1379,6 +1380,12 @@ export function useSurvey(
           measurement,
         )
       } catch (error) {
+        if (error instanceof ChatReviewError && error.reviewRetryAt)
+          configure((current) =>
+            current.connectionId === config.connectionId
+              ? { ...current, reviewRetryAt: error.reviewRetryAt }
+              : current,
+          )
         if (
           error instanceof ChatReviewError &&
           [401, 403, 404, 409].includes(error.status)
@@ -3478,6 +3485,7 @@ export function Survey({
     [recovery, setRecovery] = useState<"status" | "signin" | "fresh">("status"),
     [loading, wait] = useState(false)
   const models = c.connectionId && c.model ? catalog : []
+  const reviewWait = useReviewWait(c.reviewRetryAt, c.expiresAt)
   const refreshFor = useRef<string | undefined>(undefined)
   const pendingSignIn = useRef<AbortController | null>(null)
   const restoringFocus = useRef<Star | null>(null)
@@ -3504,7 +3512,7 @@ export function Survey({
     !!a.queue.length ||
     !c.model ||
     (c.provider === "ChatGPT"
-      ? loading || !c.connectionId || !models.includes(c.model)
+      ? loading || !!reviewWait || !c.connectionId || !models.includes(c.model)
       : c.provider !== "Ollama" && !c.key)
   const savedModes = (
     ["radio", "published", "estimated", "tess"] as const
@@ -4015,6 +4023,8 @@ export function Survey({
             notify(
               "ChatGPT connection changed. Enable reviews again to continue.",
             )
+          } else if (a.credits && data.reviewRetryAt > Date.now()) {
+            a.stopAI()
           } else if (a.credits && !data.models?.includes(c.model)) {
             a.stopAI()
             setStopNotice(
@@ -4025,6 +4035,7 @@ export function Survey({
             a.configure({
               ...defaults,
               connectionId: data.connectionId,
+              reviewRetryAt: data.reviewRetryAt,
               expiresAt: data.expiresAt,
               model: data.models.includes(c.model) ? c.model : data.models[0],
             })
@@ -5608,6 +5619,7 @@ export function Survey({
                   {c.expiresAt &&
                     " until " + new Date(c.expiresAt).toLocaleTimeString()}
                 </p>
+                {reviewWait && <p role="status">{reviewWait}</p>}
                 {c.connectionId && !a.credits && !a.reviewing && (
                   <button
                     disabled={loading || !!a.queue.length || !!a.auto}

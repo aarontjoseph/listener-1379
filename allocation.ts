@@ -270,6 +270,7 @@ export function completedReview(
   return { ai, tokens }
 }
 export class ChatReviewError extends Error {
+  readonly reviewRetryAt?: number
   readonly status: number
   readonly notSent: boolean
   readonly tokens?: number
@@ -278,10 +279,12 @@ export class ChatReviewError extends Error {
     status: number,
     notSent: boolean,
     tokens?: number,
+    reviewRetryAt?: number,
   ) {
     super(message)
     this.status = status
     this.notSent = notSent
+    this.reviewRetryAt = reviewRetryAt
     this.tokens = tokens
   }
 }
@@ -297,6 +300,7 @@ export async function chatFailure(response: Response): Promise<never> {
       result?.notSent === true &&
       [400, 401, 409, 429].includes(response.status),
     tokens,
+    response.status === 429 ? result?.reviewRetryAt : undefined,
   )
 }
 // A failed HTTP response can still include a usage receipt. Never treat
