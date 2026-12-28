@@ -2249,6 +2249,15 @@ export function useSurvey(
   }, [coverage, network.ready, network.offline])
   const seen = useRef<Set<number> | null>(null)
   const [alerts, setAlerts] = useState<number[]>([])
+  const wideAlerts = useMemo(() => {
+    if (!alerts.length) return []
+    const results = new Map(network.network.runs.map((r) => [r.id, r.result]))
+    return alerts.filter((id) => {
+      const result = results.get(id)
+      return result && verificationIds.includes(id) &&
+        matchesRepeat("no-control-100", id, result)
+    })
+  }, [alerts, network.network, verificationIds])
   useEffect(() => {
     if (!network.ready) return
     const flagged = new Set(
@@ -2734,11 +2743,13 @@ export function useSurvey(
         warn("Could not export this repeat plan. Check Network and try again.")
       }
     },
-    planAlertRepeats() {
+    wideAlerts,
+    planAlertRepeats(wideOnly = false) {
       if (!network.ready || network.offline) return
       // Capture only alerts visible and eligible at the time of selection.
       // Later polls can remove eligibility but cannot add targets to this run.
-      const selected = new Set(alerts.filter((id) => verificationIds.includes(id)))
+      const selected = new Set((wideOnly ? wideAlerts : alerts)
+        .filter((id) => verificationIds.includes(id)))
       try {
         const packet = registry(network.network.runs.filter((r) => selected.has(r.id)))
         const flags = planRepeats(packet, "alerts")
@@ -2774,6 +2785,7 @@ export function useSurvey(
       if (
         !network.ready ||
         network.offline ||
+        pilotLeases.length >= 3 ||
         activeAuto.current ||
         waiting.current.length ||
         reviewing ||
@@ -4484,6 +4496,18 @@ export function Survey({
               " Repeat checks this window’s archived data without AI."}
             {!localOnly && " Results are public."}
           </p>
+          {a.wideAlerts.length > 0 && (
+            <p>
+              {a.wideAlerts.length} of {a.alerts.length}{" "}
+              {a.alerts.length === 1 ? "alert" : "alerts"}{" "}
+              {a.wideAlerts.length === 1 ? "has" : "have"} a cadence hit with
+              no control match within ±100 Hz in other sequences.
+              Wider matches remain possible.
+            </p>
+          )}
+          {!a.auto && a.pilotBusy && (
+            <p>All three pilot probes are busy. You can still inspect or plan repeats.</p>
+          )}
           <div className="alertActions">
             <button onClick={() => show("Inspect/" + a.alerts[0])}>
               Inspect #{a.alerts[0] + 1}
@@ -4491,7 +4515,7 @@ export function Survey({
             {!a.auto && (
               <button
                 disabled={
-                  !a.ready || !!a.offline || !!a.queue.length || a.reviewing
+                  !a.ready || !!a.offline || !!a.queue.length || a.reviewing || a.pilotBusy
                 }
                 onClick={() => a.repeatAlert(a.alerts[0])}
               >
@@ -4504,9 +4528,17 @@ export function Survey({
             {!a.auto && (
               <button
                 disabled={!a.ready || !!a.offline || !!a.queue.length || a.reviewing}
-                onClick={a.planAlertRepeats}
+                onClick={() => a.planAlertRepeats()}
               >
                 Plan these alerts
+              </button>
+            )}
+            {!a.auto && a.wideAlerts.length > 0 && a.wideAlerts.length < a.alerts.length && (
+              <button
+                disabled={!a.ready || !!a.offline || !!a.queue.length || a.reviewing}
+                onClick={() => a.planAlertRepeats(true)}
+              >
+                Plan ±100 Hz subset · {a.wideAlerts.length}
               </button>
             )}
             {!a.auto && (

@@ -4028,6 +4028,58 @@ test(
       },
     )
     await t.test(
+      "busy pilots can plan just the wider control alerts and retain other windows",
+      async () => {
+        const p = await page(360, 780)
+        const player = "Visitor"
+        const runs = [], active = [], writes = []
+        const before = reviews.length
+        await p.route(origin + "/api/state", (r) => r.fulfill({
+          json: { player, runs, active, reviews: [], leaderboard: [] },
+        }))
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        await p.getByText("Auto scan", { exact: true }).click({ trial: true })
+        for (const id of [297, 288, 262]) {
+          const scans = JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8"))
+          runs.push({
+            id, player: "Other", at: id, points: 10, probe: "Scout",
+            result: compare(scans, id),
+          })
+        }
+        for (const id of [0, 1, 2])
+          active.push({ id, player, probe: "Busy" + id, expires: Date.now() + 120000 })
+        const refresh = () => p.evaluate(() =>
+          document.dispatchEvent(new Event("visibilitychange")),
+        )
+        await refresh()
+        await p.getByText(/2 of 3 alerts have a cadence hit/).waitFor()
+        await p.getByText(/You can still inspect or plan repeats/).waitFor()
+        const actions = p.locator(".alertActions")
+        assert.ok(await actions.getByText(/^Repeat #/).isDisabled())
+        assert.ok(await actions.evaluate((el) => el.scrollWidth <= el.clientWidth))
+        await actions.getByText("Plan ±100 Hz subset · 2").click()
+        await p.getByText(/2 flags from alerts · 2 eligible/).waitFor()
+        await actions.getByText("Inspect #298").waitFor()
+        assert.equal(await actions.getByText(/Plan ±100 Hz subset/).count(), 0)
+        await p.getByText("Eligible windows · 2").click()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download repeat plan", { exact: true }).click()
+        const { prepareRegistry } = await import("./registry.mjs")
+        const packet = JSON.parse(readFileSync(await (await download).path(), "utf8"))
+        assert.deepEqual(prepareRegistry(packet).map((row) => row.id), [262, 288])
+        active.pop()
+        await refresh()
+        await actions.getByText("Repeat #298").click({ trial: true })
+        assert.deepEqual(writes, [])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile alert plan sends two probes only to the selected alerts and clears run AI consent",
       async () => {
         const p = await page(360, 780)
