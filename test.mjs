@@ -2921,6 +2921,72 @@ test("new flag CPU watch excludes existing measurements and claims only later fl
   assert.equal(logs[2].excludedWindows, 2)
   assert.deepEqual(claims, [288])
 })
+test("idle CPU probes share a read and resume only matching work", async (t) => {
+  const { syncBuiltinESMExports } = await import("node:module")
+  const timers = (await import("node:timers/promises")).default
+  let minute
+  const clock = t.mock.method(timers, "setTimeout", async (ms) => {
+    assert.equal(ms, 60000)
+    assert.ok(++minute <= 3)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    clock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const dir = mkdtempSync(join(tmpdir(), "listener-idle-"))
+  const sessionFile = join(dir, "pilot.session")
+  const player = "Returning"
+  const origin = "http://127.0.0.1:5190"
+  writeFileSync(sessionFile, JSON.stringify({ origin, player, cookie: "listener=" + "a".repeat(48) }))
+  t.after(() => {
+    unlinkSync(sessionFile)
+    rmdirSync(dir)
+  })
+  const id = 262
+  const result = compare(section(cadences, id), id)
+  const etag = '"' + "b".repeat(64) + '"'
+  for (const [verify, verifyFilter] of [[false], [true], ["priority"], ["priority", "unmatched"]]) {
+    minute = 0
+    const finish = new AbortController()
+    const reads = [], claims = []
+    const mock = t.mock.method(globalThis, "fetch", async (url, options) => {
+      const action = new URL(url).pathname
+      if (action === "/api/state") {
+        reads.push(minute)
+        if (minute === 1) {
+          assert.equal(options.headers["If-None-Match"], etag)
+          return new Response(null, { status: 304 })
+        }
+        const active = Array.from({ length: 9 }, (_, i) => ({ id: 256 + i, player: "Other" }))
+          .filter((r) => minute < 3 || r.id !== id)
+        const runs = minute >= 2 ? [{ id: 265, player: "Other", result }] : []
+        if (minute === 3 && verify && !verifyFilter) runs.push({ id, player: "Other", result })
+        return Response.json({ player, runs, active }, { headers: { etag } })
+      }
+      if (action === "/api/claim") {
+        claims.push(minute)
+        if (!minute) return Response.json({ id: null })
+        const body = JSON.parse(options.body)
+        return Response.json({ ...body, id, player, expires: Date.now() + 60000 })
+      }
+      if (action === "/api/cadence/262") return Response.json(section(cadences, id))
+      if (action === "/api/submit") {
+        finish.abort()
+        return Response.json({ result, points: verify ? 25 : 10 })
+      }
+      throw Error("Unexpected action " + action)
+    })
+    assert.equal(await work({
+      origin, sessionFile, verify, verifyFilter, campaign: "cadence-v1", host: "51 Peg",
+      slots: 3, limit: 3, continuous: true, finishSignal: finish.signal, log: () => {},
+    }), 1)
+    assert.deepEqual(reads, verifyFilter ? [0, 0, 1, 2, 3] : [0, 1, 2, 3])
+    assert.deepEqual(claims, [...Array(verify === "priority" && !verifyFilter ? 6 : 3).fill(0), 3])
+    mock.mock.restore()
+  }
+})
+
 test("continuous CPU workers wait out a competing pilot claim and retry the same filtered flag", async (t) => {
   const { syncBuiltinESMExports } = await import("node:module")
   const timers = (await import("node:timers/promises")).default
