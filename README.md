@@ -250,6 +250,8 @@ Automatic radio scans count your pilot’s active reservations across tabs. If t
 
 Manual radio targets in the star cloud share those same three slots. With two slots already in use, a three-target batch runs one at a time. With all slots busy, targets wait for a network update. **Clear next** removes waiting targets. Switching away from a named pilot clears their pending radio targets. Planet screens can use available local probes while radio targets wait.
 
+An anonymous manual batch stays with the guest who started it. If another tab takes the last slot during launch, Listener keeps the target queued only when the server explicitly declines the claim for lack of space and a fresh check confirms all three slots are occupied. One-off alert repeats and uncertain claim outcomes never trigger this retry.
+
 When you register, sign in or sign out of a pilot account, Listener stops automatic radio work and revokes AI review permission. Other open tabs on the same site and network receive a signal through BroadcastChannel where supported. Each tab checks its own pilot identity with the server. Local planet scans can finish without AI. Sent reviews may still consume tokens, so their reservations remain. The pilot account and local ChatGPT connection are separate. Use **Disconnect ChatGPT** before handing the computer to someone else.
 
 Use Network → Account to create or join a public group with a shared code. Group codes are case-insensitive, open to all and do not verify affiliations. Leaving or switching groups affects only future submissions. Filter the team and pilot boards by the last seven days, 30 days or all time.

@@ -5274,6 +5274,44 @@ test(
       })
     }
     await t.test(
+      "manual guest radio work stays with the first pilot after registration",
+      async () => {
+        const p = await page(390, 844)
+        await p.addInitScript(() => localStorage.setItem("probes", "1"))
+        let player = ""
+        const claims = [], runs = []
+        let joins = 0
+        await p.route(origin + "/api/state", (r) => r.fulfill({
+          json: { player, active: [], runs, reviews: [], leaderboard: [] },
+        }))
+        await p.route(origin + "/api/pilot", (r) => {
+          joins++
+          player = "FirstGuest"
+          return r.fulfill({ json: { player } })
+        })
+        await p.route(origin + "/api/claim", (r) => {
+          const { expectedPlayer, probe, host } = r.request().postDataJSON()
+          claims.push(expectedPlayer)
+          const id = Array.from({ length: total }, (_, i) => i).find((i) => hostFor(i) === host)
+          return r.fulfill({ json: { id, player, probe, expires: Date.now() + 120000 } })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const row = { ...r.request().postDataJSON(), player, points: 10, at: Date.now() }
+          runs.push(row)
+          player = "DifferentPilot"
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByText("Scan 3 radio targets →", { exact: true }).click()
+        await p.getByText(/Pilot changed. Cleared waiting radio targets/).waitFor()
+        await p.locator(".sending").waitFor({ state: "detached" })
+        assert.equal(joins, 1)
+        assert.deepEqual(claims, ["FirstGuest"])
+        assert.equal(runs.length, 1)
+        await p.close()
+      },
+    )
+    await t.test(
       "manual radio batches share pilot slots and clear pending launches on identity change",
       async () => {
         const p = await page(1440, 900)
@@ -5295,6 +5333,10 @@ test(
         await p.route(origin + "/api/claim", (r) => {
           const { host, probe } = r.request().postDataJSON()
           claims.push([host, active.length])
+          if (claims.length === 1) {
+            active.push({ id: 2, player, probe: "New sibling", expires: Date.now() + 120000 })
+            return r.fulfill({ status: 400, json: { error: "All three probes are busy." } })
+          }
           const id = Array.from({ length: total }, (_, i) => i).find(
             (i) => hostFor(i) === host && ![...active, ...runs].some((row) => row.id === i),
           )
@@ -5330,9 +5372,16 @@ test(
         await waiting.waitFor()
         assert.equal(claims.length, 0)
         active.pop()
+        const declined = p.waitForResponse(origin + "/api/claim")
+        await refresh()
+        assert.equal((await declined).status(), 400)
+        await waiting.waitFor()
+        assert.equal(claims.length, 1)
+        active.pop()
         await refresh()
         await p.locator(".sending").waitFor({ state: "detached" })
-        assert.deepEqual(claims.map(([, busy]) => busy), [2, 2, 2])
+        assert.deepEqual(claims.map(([, busy]) => busy), [2, 2, 2, 2])
+        assert.equal(claims[0][0], claims[1][0])
         assert.equal(new Set(runs.map((r) => hostFor(r.id))).size, 3)
         assert.deepEqual(active.map((a) => a.id), [0, 1])
         await p.close()

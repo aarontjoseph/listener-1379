@@ -80,6 +80,7 @@ type ScanTask = {
   target: Star
   automatic?: AutoMode
   manualPilot?: string
+  waitForSlot?: boolean
   verify: boolean
   repeatId?: number
   probe?: string
@@ -1042,6 +1043,7 @@ export function useSurvey(
   const unsaved = useRef<LogUpdate[]>([])
   const [queue, list] = useState<Star[]>([]),
     waiting = useRef<ScanTask[]>([])
+  const manualGeneration = useRef(0)
   const [reviewing, busy] = useState(false)
   const [batchStatus, showBatch] = useState("")
   const savedBatch = useRef<AbortController | null>(null)
@@ -1423,6 +1425,7 @@ export function useSurvey(
     configure((c) => ({ ...c, key: "" }))
   }
   function clearQueue(note = "Stopped") {
+    manualGeneration.current++
     if (activeAuto.current) stopAuto(note)
     waiting.current = waiting.current.filter((t) => running.current.has(t))
     sync()
@@ -1432,6 +1435,15 @@ export function useSurvey(
     () =>
       onPilotChange(() => {
         // Revoke permission before a sibling tab's identity refresh finishes.
+        manualGeneration.current++
+        const kept = waiting.current.filter((task) =>
+          task.automatic || !radio(task.target) || running.current.has(task),
+        )
+        if (kept.length !== waiting.current.length) {
+          waiting.current = kept
+          sync()
+          warn("Pilot changed. Cleared waiting radio targets.")
+        }
         if (auto && usesRadio(auto) && activeAuto.current)
           stopAuto(
             auto === "Watch"
@@ -1783,6 +1795,8 @@ export function useSurvey(
   }
   async function run(task: ScanTask) {
     const { target, automatic } = task
+    const generation = manualGeneration.current
+    task.waitForSlot = false
     try {
       if (radio(target) || !navigator.locks) return await scan(task)
       // Planet work is private to the browser. Don't queue behind a
@@ -1821,7 +1835,8 @@ export function useSurvey(
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(target.hostname + " · " + String(error))
     } finally {
-      waiting.current = waiting.current.filter((t) => t !== task)
+      if (!task.waitForSlot || generation !== manualGeneration.current)
+        waiting.current = waiting.current.filter((t) => t !== task)
       running.current.delete(task)
       dispatch()
     }
@@ -1873,6 +1888,12 @@ export function useSurvey(
             joining.current = null
           })
           player = (await joining.current).player
+          // Bind the remaining anonymous batch to the guest that actually
+          // joined, before any later network snapshot can change ownership.
+          if (!automatic && player) {
+            for (const pending of waiting.current)
+              if (pending.manualPilot === "") pending.manualPilot = player
+          }
         }
         if (automatic && (checkTime() || !activeAuto.current)) return
         if (automatic) {
@@ -1915,6 +1936,22 @@ export function useSurvey(
               },
         ).catch(async (error) => {
           if (error instanceof ClaimDeferred) return undefined
+          // Only an explicit capacity refusal can return a manual target
+          // to the queue. Never replay a lost claim or a one-off alert.
+          if (
+            !automatic && task.repeatId === undefined &&
+            error instanceof RequestRefused &&
+            (error.message === "All three probes are busy." ||
+              error.message === "All three probe slots are busy. Finish a window first.") &&
+            await network.refresh()
+          ) {
+            const latest = network.latestNetwork()
+            if (latest.player === player &&
+              latest.active.filter((lease) => lease.player === player).length >= 3) {
+              task.waitForSlot = true
+              return undefined
+            }
+          }
           // A sibling tab can fill the last slot after our previous poll.
           // Never retry an ambiguous write or take over its reservation.
           if (
