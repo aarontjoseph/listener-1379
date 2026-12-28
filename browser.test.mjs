@@ -2033,6 +2033,62 @@ test(
       },
     )
     await t.test(
+      "mixed radio work reviews only newly validated first-pass flags on request",
+      async () => {
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "Scout"
+        const runs = [{
+          player: "Original", id: 2, points: 10, probe: "First",
+          at: Date.now(), result: analyze(slice(2), 2),
+        }]
+        const claims = []
+        await p.route(origin + "/api/state", (r) => r.fulfill({
+          json: { player, runs, active: [], reviews: [], leaderboard: [] },
+        }))
+        await p.route(origin + "/api/claim", (r) => {
+          const body = r.request().postDataJSON()
+          const id = [2, 0, 6][claims.length]
+          claims.push(body.verify)
+          return r.fulfill({ json: { id, player, probe: body.probe, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", (r) => {
+          const body = r.request().postDataJSON()
+          const row = { ...body, player, points: body.id === 2 ? 25 : 10, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Priority")
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("3")
+        await p.getByLabel("Include enabled AI reviews").check()
+        const estimate = p.getByRole("group", { name: "Radio review estimate" })
+        await estimate.getByText(/HIP repeat check needs/).waitFor()
+        await p.getByLabel("AI review targets").selectOption("fresh")
+        await estimate.getByText(/First-pass estimates depend/).waitFor()
+        assert.equal(await estimate.getByText(/HIP repeat check needs/).count(), 0)
+        assert.equal(reviews.length, before)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
+        await p.getByText(/1 AI review · 37 reported tokens · New radio flags only · 2 outside filter/).waitFor()
+        assert.deepEqual(claims, [true, false, false])
+        assert.deepEqual(runs.slice(1).map((r) => r.points), [25, 10, 10])
+        assert.equal(reviews.length, before + 1)
+        assert.match(reviews.at(-1).input, /persistent-1\/6"/)
+        const ledger = await p.evaluate(() => JSON.parse(localStorage.getItem("ledger:ChatGPT")))
+        assert.equal(ledger.used, 37)
+        assert.equal(ledger.held, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "filtered AI reviews spend only on published planet matches and validated radio flags",
       async () => {
         const p = await page(390, 844)

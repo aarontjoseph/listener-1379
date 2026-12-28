@@ -100,6 +100,7 @@ const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
   all: "All eligible results",
   flags: "Radio flags only",
+  fresh: "New radio flags only",
   unmatched: "Flags without close matches",
   "no-control-100": "No control within ±100 Hz",
   published: "Published matches",
@@ -107,7 +108,9 @@ const reviewFilters = {
 }
 type ReviewFilter = keyof typeof reviewFilters
 function reviewOptions(mode: AutoMode): ReviewFilter[] {
-  if (mode === "Radio" || mode === "Priority")
+  if (mode === "Priority")
+    return ["all", "flags", "fresh", "unmatched", "no-control-100"]
+  if (mode === "Radio")
     return ["all", "flags", "unmatched", "no-control-100"]
   if (usesRadio(mode)) return ["all", "unmatched", "no-control-100"]
   if (mode === "TESS") return ["all"]
@@ -1825,6 +1828,7 @@ export function useSurvey(
     }
     try {
       let report: Report
+      let newRadioFlag = false
       let radioMeasurement: Awaited<ReturnType<typeof measure>> | undefined
       // Only a confirmed radio lease represents a flight. Guest registration,
       // retries and competing pilots must not draw routes or use flight time.
@@ -1962,13 +1966,12 @@ export function useSurvey(
           )
           if (automatic)
             radioReceipts.current.set(id, { probe, points, result: measurement.result })
+          newRadioFlag = !verify && points === 10 && measurement.result.hits > 0
           if (
             stopOnFlag &&
             activeAuto.current &&
             (automatic === "Radio" || automatic === "Priority") &&
-            !verify &&
-            points === 10 &&
-            measurement.result.hits > 0 &&
+            newRadioFlag &&
             (!requireUnmatched ||
               matchesRepeat(
                 wideStop ? "no-control-100" : "unmatched",
@@ -2065,7 +2068,12 @@ export function useSurvey(
       // Filter the measurement before it can enter the provider queue.
       // A skipped result still counts toward numerical survey coverage.
       const runStats = automatic && autoReviews.current
-      if (runStats && runStats.filter === "unmatched") {
+      if (runStats && runStats.filter === "fresh") {
+        if (!newRadioFlag) {
+          runStats.skipped++
+          return
+        }
+      } else if (runStats && runStats.filter === "unmatched") {
         const match =
           radioMeasurement && report.windowId !== undefined
             ? archiveMatch(report.windowId, radioMeasurement.result)
@@ -2914,7 +2922,7 @@ function RadioReviewEstimate({
   const { pending, estimates } = useMemo(() => {
     const estimates: { id: number; reserve: number }[] = []
     let pending = 0
-    if (a.scanMode === "Radio") return { pending, estimates }
+    if (a.scanMode === "Radio" || filter === "fresh") return { pending, estimates }
     const results = new Map(a.networkRuns.map((r) => [r.id, r.result]))
     for (const id of a.plannedChecks) {
       const result = results.get(id)
@@ -4305,7 +4313,9 @@ export function Survey({
       )}
       {selectedFilter !== "all" && (
         <p>
-          {selectedFilter === "no-control-100"
+          {selectedFilter === "fresh"
+            ? "Review only threshold crossings from validated first passes in this run. Probes still check other pilots’ flags without sending those repeats to AI."
+            : selectedFilter === "no-control-100"
             ? widerCheck
             : selectedFilter === "unmatched"
               ? "Review flagged HIP peaks only when neither HIP 28267 pointing passed at that frequency. For cadence, require at least one hit with no other control within ±10 Hz. Skip missing comparisons. Interference remains possible."
