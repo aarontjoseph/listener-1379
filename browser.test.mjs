@@ -6708,6 +6708,18 @@ test(
         const checks = q.getByLabel("Team part reports")
         await checks.setInputFiles([reports[1]])
         await q.getByText(/1 of 3 catalog screens reproduced/).waitFor()
+        const combined = async () => {
+          await q.getByText(/Combined team screens ·/).click()
+          const pending = q.waitForEvent("download")
+          await q.getByText("Download combined team run").click()
+          const file = await pending
+          assert.equal(file.suggestedFilename(), "listener-team-run.json")
+          const buffer = readFileSync(await file.path())
+          assert.doesNotMatch(buffer.toString(), /PRIVATE|tokens|summary|review|player|session/i)
+          return buffer
+        }
+        const partial = JSON.parse(await combined())
+        assert.deepEqual(partial.results.map((r) => r.host), [packet.hosts[1]])
         await q.getByText("Coverage by part").click()
         await q.getByText("Part 1 · 0 of 2 reproduced").waitFor()
         await q.getByText("Part 2 · 1 of 1 reproduced").waitFor()
@@ -6751,6 +6763,24 @@ test(
           [...new Set(results.matches.map((row) => row.host))].sort(),
           ["Gliese 12", "TRAPPIST-1"],
         )
+        const full = await combined()
+        assert.deepEqual(JSON.parse(full).results.map((r) => r.host), packet.hosts)
+        const select = q.getByLabel("Inspect a team planet")
+        await select.selectOption("TRAPPIST-1 e")
+        await q.getByLabel("Team planet details").getByText(/Published radius · 0.92/).waitFor()
+        await select.selectOption("55 Cnc b")
+        await q.getByLabel("Team planet details").getByText(/Estimated radius · 13.9/).waitFor()
+        await q.getByText("Center on 55 Cancri", { exact: true }).click()
+        await q.locator('.markers .selected[aria-label="55 Cancri"]').waitFor()
+        const followup = q.waitForEvent("download")
+        await q.getByText("Download team follow-up plan · 2 systems").click()
+        const followupPacket = JSON.parse(readFileSync(await (await followup).path(), "utf8"))
+        assert.deepEqual(followupPacket, { schema: packet.schema, hosts: packet.hosts.slice(0, 2) })
+        await p.getByLabel("Planet survey plan").setInputFiles({
+          name: "combined.json", mimeType: "application/json", buffer: full,
+        })
+        await p.getByText(/Catalog values reproduced for 3 systems/).waitFor()
+        assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("survey1"))["55 Cnc"].ai), "PRIVATE")
         const changed = JSON.parse(reports[0].buffer.toString())
         changed.results[0].planets[0].fluxEarth = 12345
         await checks.setInputFiles([
@@ -6759,6 +6789,7 @@ test(
         ])
         await q.getByText(/Could not combine reports/).waitFor()
         assert.equal(await q.getByText("Download team matches").count(), 0)
+        assert.equal(await q.getByText(/Combined team screens|Download team follow-up plan/).count(), 0)
         assert.equal(
           await q.evaluate(() => localStorage.getItem("survey1")),
           originalLog,

@@ -290,9 +290,11 @@ function TransitResults({
 function CatalogResults({
   systems,
   choose,
+  team = false,
 }: {
   systems: Star[]
   choose: (s: Star) => void
+  team?: boolean
 }) {
   const [open, expand] = useState(false)
   const [selected, select] = useState("")
@@ -329,7 +331,7 @@ function CatalogResults({
       onToggle={(e) => expand(e.currentTarget.open)}
     >
       <summary>
-        Full catalog run · {planets.length}{" "}
+        {team ? "Combined team screens" : "Full catalog run"} · {planets.length}{" "}
         {planets.length === 1 ? "planet" : "planets"}
       </summary>
       <p>
@@ -342,7 +344,7 @@ function CatalogResults({
           <label>
             Planet
             <select
-              aria-label="Inspect a planet from this run"
+              aria-label={team ? "Inspect a team planet" : "Inspect a planet from this run"}
               style={{ flex: 1, minWidth: 0 }}
               value={current.planet}
               onChange={(e) => select(e.target.value)}
@@ -361,7 +363,7 @@ function CatalogResults({
               )}
             </select>
           </label>
-          <div role="status" aria-label="Planet screen details">
+          <div role="status" aria-label={team ? "Team planet details" : "Planet screen details"}>
             <p>
               {current.radiusEarth
                 ? (current.estimatedRadius ? "Estimated" : "Published") +
@@ -399,7 +401,9 @@ function CatalogResults({
         </>
       )}
       <p>
-        Shares all completed targets and catalog values from this run. Private
+        {team
+          ? "Shares each reproduced system once, including planets outside the screen. Unfinished targets stay out."
+          : "Shares all completed targets and catalog values from this run."} Private
         notes and AI reviews stay out. Open in Team survey to check the values
         and reuse the targets.
       </p>
@@ -407,11 +411,11 @@ function CatalogResults({
         onClick={() =>
           downloadJSON(
             planetRun(planetCatalog, hosts, catalogScreen),
-            "listener-planet-run.json",
+            team ? "listener-team-run.json" : "listener-planet-run.json",
           )
         }
       >
-        Download full catalog run
+        {team ? "Download combined team run" : "Download full catalog run"}
       </button>
     </details>
   )
@@ -421,11 +425,13 @@ function TeamReports({
   size,
   part,
   records,
+  choose,
 }: {
   plan: string[]
   size: number
   part: number
   records: Records
+  choose: (s: Star) => void
 }) {
   const [summary, setSummary] = useState<ReturnType<
     typeof combineReports
@@ -435,6 +441,11 @@ function TeamReports({
   const complete = new Set(
     assignment(plan, size, part).filter((host) => records[host]),
   )
+  const reproduced = useMemo(
+    () => summary ? ranked.filter((star) => summary.checked.has(star.hostname)) : [],
+    [summary],
+  )
+  const matchedHosts = reproduced.filter((star) => profile(star).matches > 0)
   async function check(files: File[]) {
     setSummary(null)
     setBusy(true)
@@ -546,16 +557,23 @@ function TeamReports({
             These calculations match this catalog. They cannot confirm who ran
             them or establish the presence of life. Your Log stays unchanged.
           </p>
+          {reproduced.length > 0 && (
+            <CatalogResults systems={reproduced} choose={choose} team />
+          )}
           {!!summary.matches && (
-            <button
-              onClick={() =>
-                downloadMatches(
-                  ranked.filter((t) => summary.checked.has(t.hostname)),
-                )
-              }
-            >
-              Download team matches
-            </button>
+            <>
+              <button onClick={() => downloadMatches(matchedHosts)}>
+                Download team matches
+              </button>
+              <button onClick={() => downloadPlan(matchedHosts.map((s) => s.hostname))}>
+                Download team follow-up plan · {matchedHosts.length}{" "}
+                {matchedHosts.length === 1 ? "system" : "systems"}
+              </button>
+              <p>
+                The follow-up plan lists only hosts with a matching planet.
+                Open it in Team survey to divide the targets again.
+              </p>
+            </>
           )}
           {!!summary.remaining.length && (
             <button
@@ -4798,6 +4816,7 @@ export function Survey({
                     size={a.size}
                     part={a.part}
                     records={a.records}
+                    choose={choose}
                   />
                   <button
                     disabled={!!a.queue.length}
