@@ -585,6 +585,8 @@ Evidence filenames use the displayed window number. Raw filenames use the zero-b
 
 ## Research leaderboard
 
+Choose **Network → Leaderboard → Rank by → Distinct stars** to see how many radio targets each pilot or team has worked on. First passes and repeat checks count, with each star counted once in the selected campaign and period. Open **View windows** to see how many distinct windows contributed at each star. **Center on** takes you to that star without launching a probe. A ranking measures participation and does not imply a complete search of a system.
+
 Expand your **Game rank** in **Network → Leaderboard** for lifetime progress on this network. Use **View windows** on another pilot to see their patches. Changing the time period or campaign filters the leaderboard while lifetime progress stays the same. Game titles are cosmetic. They confer no scientific authority, extra points or compute privileges.
 
 | Game rank | Lifetime points | Game rank | Lifetime points |

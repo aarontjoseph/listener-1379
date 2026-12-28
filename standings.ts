@@ -186,7 +186,7 @@ export function standings(
   )
 }
 
-export type Metric = "points" | "firsts" | "checks" | "unique" | "reproduced"
+export type Metric = "points" | "firsts" | "checks" | "unique" | "stars" | "reproduced"
 const levels = [
   [0, "Observer"],
   [10, "Listener"],
@@ -329,6 +329,7 @@ export function rankContributions(
     if (
       metric === "points" ||
       metric === "unique" ||
+      metric === "stars" ||
       (metric === "firsts" && r.points === 10) ||
       (metric === "checks" && r.points === 25) ||
       (metric === "reproduced" && reproduced)
@@ -339,9 +340,18 @@ export function rankContributions(
   const rows = standings(scoped, 0, teams, now)
     .map((row) => {
       const { unique, reproduced, selected } = evidence.get(row.player)!
+      // Count validated windows once per host even when several teammates
+      // repeat the same observation. Keep all window IDs for inspection.
+      const hosts = new Map<string, number>()
+      for (const id of unique) {
+        const host = hostFor(id)
+        hosts.set(host, (hosts.get(host) ?? 0) + 1)
+      }
       return {
         ...row,
         unique: unique.size,
+        stars: hosts.size,
+        hosts: [...hosts].sort(([a], [b]) => a.localeCompare(b)),
         reproduced: reproduced.size,
         windowIds: [...selected].sort((a, b) => a - b),
       }

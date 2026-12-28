@@ -1110,6 +1110,8 @@ export const pages = [
   "Account",
 ]
 function metricLabel(metric: Metric, value: number) {
+  if (metric === "stars")
+    return value + (value === 1 ? " distinct star" : " distinct stars")
   if (metric === "unique")
     return value + (value === 1 ? " distinct window" : " distinct windows")
   if (metric === "reproduced")
@@ -1957,6 +1959,7 @@ export function Expedition({
                         >
                           <option value="points">Points</option>
                           <option value="unique">Distinct windows</option>
+                          <option value="stars">Distinct stars</option>
                           <option value="reproduced">
                             Reproduced first passes
                           </option>
@@ -1980,6 +1983,13 @@ export function Expedition({
                         </select>
                       </label>
                     </div>
+                    {metric === "stars" && (
+                      <p>
+                        Each radio target counts once per {teams ? "team" : "pilot"}.
+                        A single window covers only part of an observation.
+                        Open the windows to center the map without launching a probe.
+                      </p>
+                    )}
                     {metric === "unique" && (
                       <p>
                         Each window counts once per {teams ? "team" : "pilot"}{" "}
@@ -2010,7 +2020,7 @@ export function Expedition({
                       <div className="record" key={r.player}>
                         #{r.rank} {r.player}
                         <span>
-                          {(metric === "unique" || metric === "reproduced") && (
+                          {(metric === "unique" || metric === "stars" || metric === "reproduced") && (
                             <>{metricLabel(metric, r[metric])} · </>
                           )}
                           {metricLabel("firsts", r.firsts)} ·{" "}
@@ -2041,6 +2051,11 @@ export function Expedition({
                           )}
                         {expandedLeader === r.player && (
                           <div className="rankWindows">
+                            {metric === "stars" && r.hosts.map(([host, count]) => (
+                              <button key={host} onClick={() => focusHost(host)}>
+                                Center on {host} · {count} {count === 1 ? "window" : "windows"}
+                              </button>
+                            ))}
                             {r.windowIds.map((id) => (
                               <button
                                 key={id}

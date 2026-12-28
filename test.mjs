@@ -5023,6 +5023,20 @@ test("campaign ranks separate first passes from checks and share tied places", a
     ["C", 1, 1],
   ])
   assert.deepEqual(rank("checks", false, 7), [["B", 1, 1]])
+  assert.deepEqual(rank("stars"), [
+    ["C", 1, 2],
+    ["B", 2, 1],
+    ["A", 2, 1],
+  ])
+  assert.deepEqual(rank("stars", false, 7), [
+    ["B", 1, 1],
+    ["A", 1, 1],
+    ["C", 1, 1],
+  ])
+  assert.deepEqual(rank("stars", true, 0, ""), [
+    ["Red", 1, 2],
+    ["Blue", 2, 1],
+  ])
   assert.deepEqual(rank("points", true), [
     ["Red", 1, 35],
     ["Blue", 2, 30],
@@ -5053,6 +5067,10 @@ test("distinct and reproduced windows retain evidence across group changes witho
   const board = (metric, teams = true, days = 0, campaign = "") =>
     rankContributions(runs, days, teams, campaign, metric, now)
   const red = board("unique")[0]
+  const sky = board("stars")[0]
+  assert.equal(sky.stars, 2)
+  assert.deepEqual(sky.hosts, [["51 Peg", 1], ["HIP 35136", 2]])
+  assert.deepEqual(sky.windowIds, [2, 3, 262])
   assert.equal(red.unique, 3)
   assert.equal(red.reproduced, 1)
   assert.deepEqual(red.windowIds, [2, 3, 262])

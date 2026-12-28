@@ -3022,6 +3022,44 @@ test(
       },
     )
     await t.test(
+      "mobile star rankings group team evidence and center without launching",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        const runs = []
+        for (const id of [262, 263, 271]) {
+          const scans = await (await fetch(origin + "/api/cadence/" + id)).json()
+          runs.push({
+            id, player: "First", team: "Sky", result: compare(scans, id),
+            points: 10, probe: "Test", at: Date.now(),
+          })
+        }
+        runs.push({ ...runs[0], player: "Second", points: 25 })
+        await p.route(origin + "/api/state", (r) =>
+          r.fulfill({ json: {
+            player: "Second", team: "Sky", active: [], runs, reviews: [], leaderboard: [],
+          } }),
+        )
+        p.on("request", (r) => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByLabel("Rank by").selectOption("stars")
+        await p.getByText(/Your rank · #2 of 2 · Second · 1 distinct star/).waitFor()
+        await p.getByText("Teams", { exact: true }).click()
+        await p.getByText(/Your team · #1 of 1 · Sky · 2 distinct stars/).waitFor()
+        await p.getByLabel("Windows for Sky").click()
+        const list = p.locator(".rankWindows")
+        assert.equal(await list.getByText(/Center on/).count(), 2)
+        assert.equal(await list.getByText(/51 Peg · #/).count(), 2)
+        await list.getByText("Center on 51 Peg · 2 windows").click()
+        await p.locator('.markers button.selected[aria-label="51 Peg"]').waitFor({ state: "attached" })
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile active fleet centers on a busy star without claiming work or overcounting repeat windows",
       async () => {
         const p = await page(390, 844)
