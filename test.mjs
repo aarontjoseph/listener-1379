@@ -1901,7 +1901,7 @@ test("CPU first-pass flag stops continuous refill while another probe finishes a
   t.after(() => clearTimeout(timer))
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const [, , action, index] = new URL(url).pathname.split("/")
-    if (action === "state") return Response.json({ player, active: [] })
+    if (action === "state") return Response.json({ player, active: [], runs: [] })
     if (action === "pilot")
       return Response.json(
         { player },
@@ -2865,8 +2865,7 @@ test("new flag CPU watch excludes existing measurements and claims only later fl
   const clock = t.mock.method(timers, "setTimeout", async (ms) => {
     waits.push(ms)
     assert.ok(waits.length <= 3)
-    if (waits.length === 1) runs.push(row(262, "Another"))
-    if (waits.length === 2) runs.push(row(288))
+    if (waits.length === 1) runs.push(row(262, "Another"), row(288))
     if (waits.length === 3) finish.abort()
   })
   syncBuiltinESMExports()
@@ -2881,7 +2880,11 @@ test("new flag CPU watch excludes existing measurements and claims only later fl
     const action = new URL(url).pathname
     if (action === "/api/state") {
       reads++
-      const active = waits.length ? [] : [{ id: 262, player }]
+      // A sibling process fills the pilot's slots before the first wake.
+      // The new flag must wait for capacity even though it is eligible.
+      const active = waits.length === 1
+        ? [256, 257, 258].map((id) => ({ id, player }))
+        : waits.length ? [] : [{ id: 262, player }]
       return Response.json({ player, runs, active })
     }
     if (action === "/api/claim") {
@@ -2966,7 +2969,7 @@ test("idle CPU probes share a read and resume only matching work", async (t) => 
       }
       if (action === "/api/claim") {
         claims.push(minute)
-        if (!minute) return Response.json({ id: null })
+        assert.equal(minute, 3)
         const body = JSON.parse(options.body)
         return Response.json({ ...body, id, player, expires: Date.now() + 60000 })
       }
@@ -2981,8 +2984,8 @@ test("idle CPU probes share a read and resume only matching work", async (t) => 
       origin, sessionFile, verify, verifyFilter, campaign: "cadence-v1", host: "51 Peg",
       slots: 3, limit: 3, continuous: true, finishSignal: finish.signal, log: () => {},
     }), 1)
-    assert.deepEqual(reads, verifyFilter ? [0, 0, 1, 2, 3] : [0, 1, 2, 3])
-    assert.deepEqual(claims, [...Array(verify === "priority" && !verifyFilter ? 6 : 3).fill(0), 3])
+    assert.deepEqual(reads, [0, 1, 2, 3])
+    assert.deepEqual(claims, [3])
     mock.mock.restore()
   }
 })

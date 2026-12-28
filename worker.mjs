@@ -760,10 +760,29 @@ export async function work({
       throw error
     }
   }
+  // Use the same eligibility and pilot limits on restart and after idle
+  // waits. The server still selects and leases each assignment atomically.
+  function prepareWave(state) {
+    if (state.player !== pilot.player)
+      throw Error("Pilot changed while waiting for a free probe.")
+    checkSupport(state)
+    const free = freeProbes(state)
+    if (!Array.isArray(state.runs))
+      throw Error("Cannot confirm available work. Check the network snapshot.")
+    let available = free && verify ? repeatCandidates(state).length : 0
+    if (verify !== true && available < free) {
+      const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
+      for (let id = range.start; id < range.end && available < free; id++)
+        if (!occupied.has(id) && (!host || hostFor(id) === host)) available++
+    }
+    capacity = Math.min(free, available)
+    if (capacity && scoped) wakeSnapshot = state
+  }
   let failedProbe
-  // The starting snapshot cannot contain any new work. Busy pilots already
-  // wait below before checking capacity, so avoid a second delay for them.
-  if (newFlagsOnly && capacity && remainingMs()) await waitForLaunch(60000)
+  // Watch starts with every existing measurement excluded. Even a pilot
+  // with free slots must wait and recheck capacity before the first claim.
+  if (newFlagsOnly) capacity = 0
+  else if (continuous && resumed) prepareWave(resumed)
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
@@ -778,23 +797,7 @@ export async function work({
     await waitForLaunch(60000)
     if (remainingMs()) {
       try {
-        const state = await request("poll")
-        if (state.player !== pilot.player)
-          throw Error("Pilot changed while waiting for a free probe.")
-        checkSupport(state)
-        capacity = freeProbes(state)
-        if (capacity && (!scoped || verify === "priority")) {
-          // One conditional read replaces idle claim requests from every
-          // probe. The server still selects and leases each assignment.
-          let available = verify ? repeatCandidates(state).length : 0
-          if (verify !== true && available < capacity) {
-            const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
-            for (let id = range.start; id < range.end && available < capacity; id++)
-              if (!occupied.has(id) && (!host || hostFor(id) === host)) available++
-          }
-          capacity = Math.min(capacity, available)
-        }
-        if (capacity && scoped) wakeSnapshot = state
+        prepareWave(await request("poll"))
       } catch (reason) {
         // Preserve the evidence export path for earlier completed probes.
         failedProbe = { reason }
