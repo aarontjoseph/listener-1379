@@ -142,6 +142,8 @@ Use **Run token budget** to give one automatic survey a smaller share of today's
 
 Run and saved batch summaries separate provider-reported usage from tokens reserved for that work. An interrupted review can leave tokens reserved when no usage receipt arrives. A usage receipt replaces that request’s reserve. A confirmed local rejection releases it. Check **AI setup** for the daily total across all tabs.
 
+If ChatGPT reports a review conflict, times out or closes its response early, Listener keeps the current sign-in and stops the AI batch. Check usage before retrying. The local server allows 55 seconds for a review so the browser can display the reason before its own timeout. If the session itself ends or another account replaces it, reconnect in **AI setup**.
+
 Before launch, the catalog estimate applies the scan limit, target filter and review limit. It adds the largest eligible reserves first because parallel probes can finish in any order. This calculation does not change launch priority or spend tokens. TESS reviews require measurements and are excluded from the total. They share the same budget when sent.
 
 For radio scans, **Include enabled AI reviews** shows an estimate for eligible cadence repeat checks using the latest network results. Expand **Eligible cadence reserves** to see each candidate before the scan and review limits apply. The total uses the largest prompts first and excludes windows already reviewed in your private Log. First passes, HIP timing measurements and future Watch flags cannot be estimated in advance. They share the same limits. The preview makes no claims or model requests. Listener recomputes the measurement locally and checks the actual prompt against the remaining allocation before sending.

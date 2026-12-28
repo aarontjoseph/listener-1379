@@ -227,7 +227,7 @@ export async function readReview(stream) {
         receiptTokens(event.response?.usage ?? event.usage),
       )
   }
-  throw Error("Incomplete review")
+  throw new UnusableReview()
 }
 
 export function connection(db, request = fetch, jwks = keys) {
@@ -569,7 +569,8 @@ export function connection(db, request = fetch, jwks = keys) {
       ctl.signal,
       active.controller.signal,
       AbortSignal.timeout(
-        Math.max(0, Math.min(60000, active.expires - Date.now())),
+        // Leave time to return the reason before the browser's 60 s cutoff.
+        Math.max(0, Math.min(55000, active.expires - Date.now())),
       ),
     ])
     // Late responses from a previous session must not clear a new cookie.
@@ -737,7 +738,9 @@ export function connection(db, request = fetch, jwks = keys) {
           "ChatGPT review unavailable (" +
           response.status +
           "). Check plan access and model."
-        if (response.status === 429) {
+        if (response.status === 409) {
+          error = "ChatGPT reported a review conflict. Check usage before retrying."
+        } else if (response.status === 429) {
           error = rateNotice("reviews", active.reviewRetry)
         } else if (response.status === 401) {
           endSession(session)
@@ -752,8 +755,11 @@ export function connection(db, request = fetch, jwks = keys) {
         error += tokens
           ? " ChatGPT reported " + tokens + " tokens used."
           : " Token reserve retained."
-        return send({ error, tokens, ...reviewWait() }, response.status)
+        // Both clients reserve local 409 for a changed or ended sign-in.
+        // An upstream conflict says nothing about the loopback session.
+        return send({ error, tokens, ...reviewWait() }, response.status === 409 ? 502 : response.status)
       }
+      if (!response.body) throw new UnusableReview()
       const review = await readReview(response.body)
       if (replaced()) return interrupted()
       signal.throwIfAborted()
@@ -779,7 +785,12 @@ export function connection(db, request = fetch, jwks = keys) {
           502,
         )
       return send(
-        { error: "ChatGPT connection failed. Check access or reconnect." },
+        {
+          error: (signal.reason?.name === "TimeoutError" || error?.name === "TimeoutError"
+            ? "ChatGPT review timed out."
+            : "ChatGPT review connection interrupted.") +
+            " Usage unknown. Token reserve retained. Check usage before retrying.",
+        },
         502,
       )
     } finally {

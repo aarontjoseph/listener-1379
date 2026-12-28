@@ -3882,7 +3882,8 @@ test("local ChatGPT registration, callback validation and streamed inference", a
             cookies[c.split("=")[0]] = c.split(";")[0]
       },
     }
-    await chat(req, res, path.split("?")[0], body, (data) => {
+    await chat(req, res, path.split("?")[0], body, (data, status = 200) => {
+      if (tab) tab.status = status
       output = data
     })
     return output
@@ -4412,6 +4413,28 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.equal((await call("/api/chat/review", reviewBody)).tokens, 51)
   assert.equal(calls, beforeLimit + 2)
   Date.now.mock.restore()
+  for (const [simulate, reason, tokens] of [
+    [() => Response.json({ error: "PRIVATE", usage: { total_tokens: 83 } }, { status: 409 }), /review conflict/, 83],
+    [() => new Response("PRIVATE", { status: 409 }), /review conflict/],
+    [() => new Response(null, { status: 204 }), /No complete review/],
+    [() => new Response('data: {"type":"response.output_text.delta","delta":"PRIVATE"}\n\ndata: [DONE]\n\n'), /No complete review/],
+    [() => { throw new DOMException("PRIVATE", "TimeoutError") }, /timed out/],
+    [() => new Response(new ReadableStream({
+      start(controller) { controller.error(Error("PRIVATE")) },
+    })), /connection interrupted/],
+  ]) {
+    const tab = {}
+    const before = calls
+    duringReview = simulate
+    const failed = await call("/api/chat/review", reviewBody, "; ", tab)
+    assert.equal(tab.status, 502)
+    assert.match(failed.error, reason)
+    assert.equal(failed.tokens, tokens)
+    assert.match(failed.error, tokens ? /83 tokens used/ : /reserve retained/)
+    assert.doesNotMatch(JSON.stringify(failed), /PRIVATE|notSent|"ai"|reconnect/i)
+    assert.equal((await call("/api/chat/status")).connectionId, linked.connectionId)
+    assert.equal(calls, before + 1)
+  }
   for (const [type, total] of [
     ["response.incomplete", 6100],
     ["response.failed", 51],

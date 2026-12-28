@@ -1027,6 +1027,41 @@ test(
       },
     )
     await t.test(
+      "provider conflict stops the batch without signing out or discarding its receipt",
+      async () => {
+        const p = await page(360, 780)
+        await p.addInitScript(() => localStorage.setItem("survey1", JSON.stringify({
+          "Gliese 12": { summary: "Original" },
+          "TRAPPIST-1": { summary: "Another" },
+        })))
+        let calls = 0
+        await p.route("**/api/chat/review", (route) => {
+          calls++
+          return route.fulfill({
+            status: 502,
+            json: {
+              error: "ChatGPT reported a review conflict. Check usage before retrying. ChatGPT reported 83 tokens used.",
+              tokens: 83,
+            },
+          })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const log = await p.evaluate(() => localStorage.getItem("survey1"))
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByLabel("Maximum reviews").fill("2")
+        await p.getByText("Review planet matches", { exact: true }).click()
+        await p.getByText(/review conflict/).waitFor()
+        assert.equal(calls, 1)
+        assert.ok(await p.getByLabel("ChatGPT model").isVisible())
+        assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), log)
+        const record = await p.evaluate(() => JSON.parse(localStorage.getItem("ledger:ChatGPT")))
+        assert.equal(record.used, 83)
+        assert.equal(record.held, 0)
+        await p.close()
+      },
+    )
+    await t.test(
       "interrupted saved review clears stale sign-in, retains the reserve and leaves the Log alone",
       async () => {
         const p = await page(1440, 900)
