@@ -1798,23 +1798,31 @@ export function useSurvey(
       JSON.parse(localStorage.getItem(workspaceKey("ship")) || "null") ||
       factory
     const vessel = hulls[ship.id] + " / " + ship.name
-    const started = performance.now()
     // Only shorten the visual delay for local catalog work. Archive reads,
     // network leases and measured transits retain their ordinary pacing.
+    const isRadio = radio(s)
     const duration =
-      automatic && rapid && !radio(s) && !hasLightCurve(s.hostname)
+      automatic && rapid && !isRadio && !hasLightCurve(s.hostname)
         ? rapidFlightDuration
         : flightDuration
-    const land = launch(s.hostname, {
-      started,
-      duration,
-      paint: ship.paint,
-      engine: ship.light,
-    })
+    let started = 0
+    let land: (() => void) | undefined
+    function depart() {
+      started = performance.now()
+      land = launch(s.hostname, {
+        started,
+        duration,
+        paint: ship.paint,
+        engine: ship.light,
+      })
+    }
     try {
       let report: Report
       let radioMeasurement: Awaited<ReturnType<typeof measure>> | undefined
-      if (radio(s)) {
+      // Only a confirmed radio lease represents a flight. Guest registration,
+      // retries and competing pilots must not draw routes or use flight time.
+      if (!isRadio) depart()
+      if (isRadio) {
         // Parallel first claims must all use the same guest cookie.
         let player = network.latestPlayer()
         if (automatic && awaitingGuest.current && !player)
@@ -1918,6 +1926,7 @@ export function useSurvey(
         const { id, expires, probe } = reservation
         task.probe = probe
         try {
+          depart()
           misses.current = 0
           const measurement = await measure(id)
           const registryMismatch =
@@ -2170,7 +2179,7 @@ export function useSurvey(
       if (automatic && activeAuto.current) stopAuto("Paused after an error")
       warn(s.hostname + " · " + String(e))
     } finally {
-      land()
+      land?.()
     }
   }
   function add(targets: Star[], verify = false) {

@@ -106,7 +106,7 @@ Choose **Pause auto** to hold new automatic launches while assigned probes finis
 
 Select **Fit probe routes** beside the zoom controls to see Sol and the full star catalog together during a survey. The camera leaves space for the normal scan panel and holds a steady scale as probes launch. Rotate or resize the view without losing the overview. Selecting a star or zooming manually exits this view. Select Sol to restore the home camera. These controls leave the survey and AI settings unchanged.
 
-Probes accelerate along the displayed arc from Sol. If a star lines up with Sol on screen, the route bends into a small loop so the flight stays visible. The animation illustrates research activity. Its speed and duration do not represent interstellar travel times.
+Probes accelerate along the displayed arc from Sol. Radio probes launch once the network confirms an assignment. If another pilot gets the window first, no flight appears for that attempt. If a star lines up with Sol on screen, the route bends into a small loop so the flight stays visible. The animation illustrates research activity. Its speed and duration do not represent interstellar travel times.
 
 When a destination overlaps Sol in the current view, the probe follows a short loop so you can still see the launch. These arcs show active research assignments. Their shape and duration do not represent physical trajectories or travel times.
 

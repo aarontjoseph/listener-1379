@@ -4627,6 +4627,8 @@ test(
         const claims = []
         const before = reviews.length
         let supported = true
+        const pendingLease = Promise.withResolvers()
+        const approveLease = Promise.withResolvers()
         await p.route(origin + "/api/state", (r) =>
           r.fulfill({ json: {
             player, runs, active, reviews: [], leaderboard: [],
@@ -4641,9 +4643,12 @@ test(
             runs.push({ ...original(10), player: "Racer", points: 25 })
             return r.fulfill({ status: 400, json: { error: "First repeat already assigned or complete." } })
           }
-          return r.fulfill({ json: {
+          const grant = () => r.fulfill({ json: {
             id: id ?? 0, player, probe: body.probe, expires: Date.now() + 60000,
           } })
+          if (id !== 14) return grant()
+          pendingLease.resolve()
+          return approveLease.promise.then(grant)
         })
         await p.route(origin + "/api/submit", (r) => {
           const body = r.request().postDataJSON()
@@ -4664,8 +4669,26 @@ test(
         await strict.uncheck()
         await p.getByText("Load scan settings", { exact: true }).click()
         assert.ok(await strict.isChecked())
+        await p.evaluate(() => {
+          const ctx = document.querySelector("canvas.paths").getContext("2d")
+          window.flightFrames = 0
+          for (const name of ["quadraticCurveTo", "bezierCurveTo"]) {
+            const draw = ctx[name].bind(ctx)
+            ctx[name] = (...args) => {
+              if (args[1] && ctx.getLineDash().length) window.flightFrames++
+              draw(...args)
+            }
+          }
+        })
         await start.click()
+        await pendingLease.promise
+        // Delay longer than a complete flight, including the failed first claim.
+        await p.waitForTimeout(1250)
+        const premature = await p.evaluate(() => window.flightFrames)
+        approveLease.resolve()
+        assert.equal(premature, 0)
         await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.ok(await p.evaluate(() => window.flightFrames > 1))
         assert.deepEqual(claims.map((c) => c.firstRepeatId), [10, 14])
         assert.ok(claims.every((c) => c.verify && !c.next && c.id === undefined))
         assert.ok(await start.isDisabled())
