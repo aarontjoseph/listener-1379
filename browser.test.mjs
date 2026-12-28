@@ -1882,6 +1882,46 @@ test(
       },
     )
     await t.test(
+      "model lookup limits keep sign-in active and enable manual retry after wake",
+      async () => {
+        const p = await page(390, 844)
+        const initial = reviews.length
+        const now = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(now))
+        let lookups = 0
+        await p.route("**/api/chat/status", (r) => r.fulfill({ json: ++lookups === 1
+          ? {
+              connected: false, expiresAt: now + 600000, modelRetryAt: now + 60000,
+              modelError: "Wait 60 seconds before trying again.",
+            }
+          : {
+              connected: true, connectionId: "recovered", models: ["mock-model"],
+              expiresAt: now + 600000,
+            },
+        }))
+        await p.goto(origin + "/?discovery=connected")
+        await p.getByText(/ChatGPT is limiting model lookups until/).waitFor()
+        const retry = p.getByText("Retry connection", { exact: true })
+        const enable = p.getByText("Enable automatic reviews", { exact: true })
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.ok(await retry.isDisabled())
+        assert.ok(await enable.isDisabled())
+        assert.ok(await p.getByText("Disconnect ChatGPT", { exact: true }).isEnabled())
+        await p.clock.setFixedTime(new Date(now + 61000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await p.getByText(/model lookup wait has ended/).waitFor()
+        assert.equal(lookups, 1)
+        await retry.click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(lookups, 2)
+        assert.ok(await enable.isEnabled())
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        assert.equal(reviews.length, initial)
+        await p.close()
+      },
+    )
+    await t.test(
       "ChatGPT review waits preserve sign-in and require manual opt-in after the wait",
       async () => {
         const p = await page(390, 844)
@@ -3869,6 +3909,18 @@ test(
         await retry.click()
         await p.getByText(/Signed in. No visible models/).waitFor()
         assert.equal(await p.getByText(/Could not check the ChatGPT session/).count(), 0)
+        assert.ok(await send.isDisabled())
+        await p.route(origin + "/api/chat/status", (r) => r.fulfill({
+          json: {
+            connected: false, expiresAt: Date.now() + 120000,
+            modelRetryAt: Date.now() + 2500, modelError: "Wait before retrying.",
+          },
+        }), { times: 1 })
+        await retry.click()
+        await p.getByText(/ChatGPT is limiting model lookups until/).waitFor()
+        assert.ok(await retry.isDisabled())
+        await p.getByText(/model lookup wait has ended/).waitFor()
+        assert.ok(await retry.isEnabled())
         assert.ok(await send.isDisabled())
         assert.equal(reviews.length, initial)
         await retry.click()

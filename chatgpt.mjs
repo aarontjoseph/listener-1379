@@ -590,7 +590,14 @@ export function connection(db, request = fetch, jwks = keys) {
     const unavailable = (modelError) => {
       if (replaced()) return send({ connected: false })
       if (lookup && active.lookup === lookup) lookup.error = modelError
-      return send({ connected: false, expiresAt: active.expires, modelError })
+      return send({
+        connected: false,
+        expiresAt: active.expires,
+        modelError,
+        ...(active.catalogRetry > Date.now()
+          ? { modelRetryAt: Math.min(active.catalogRetry, active.expires) }
+          : {}),
+      })
     }
     // The local session owns the wait. Never forward provider headers.
     const reviewWait = () => active.reviewRetry > Date.now()

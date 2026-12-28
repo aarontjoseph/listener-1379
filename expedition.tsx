@@ -51,7 +51,7 @@ import { useState, useEffect, useRef, useMemo } from "react"
 import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { flightDuration, launch as launchRoute } from "./routes"
 import { measureWithEvidence } from "./probe"
-import { AllocationPanel, useReviewWait } from "./AllocationPanel"
+import { AllocationPanel, useModelWait, useReviewWait } from "./AllocationPanel"
 import {
   approve,
   reserveSize,
@@ -753,6 +753,8 @@ function Review({
   const [retryAt, setRetryAt] = useState<number>()
   const reviewWait = useReviewWait(provider === "ChatGPT" ? retryAt : undefined, expiresAt)
   const [modelError, setModelError] = useState("")
+  const [modelRetryAt, setModelRetryAt] = useState<number>()
+  const modelWait = useModelWait(modelRetryAt, expiresAt)
   const [connectionError, setConnectionError] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
   const input =
@@ -776,6 +778,7 @@ function Review({
     setModels([])
     setExpiresAt(undefined)
     setRetryAt(undefined)
+    setModelRetryAt(undefined)
     modelSet("")
   }
   function clearReview() {
@@ -805,11 +808,15 @@ function Review({
         if (current) {
           if (!status.connected) {
             clearConnection()
-            setModelError(status.modelError || "")
+            setModelRetryAt(status.modelRetryAt)
+            setModelError(status.modelRetryAt
+              ? "The model lookup wait has ended. Check the connection to load your models."
+              : status.modelError || "")
             setExpiresAt(status.expiresAt)
             return
           }
           setConnectionId(status.connectionId || "")
+          setModelRetryAt(undefined)
           setRetryAt(status.reviewRetryAt)
           setModelError(status.modelError || "")
           setExpiresAt(status.expiresAt)
@@ -997,7 +1004,7 @@ function Review({
               <p role="alert">{connectionError}</p>
             ) : modelError ? (
               <p role="alert">
-                Signed in. {modelError} You can switch accounts in AI setup.
+                Signed in. {modelWait || modelError} You can switch accounts in AI setup.
               </p>
             ) : (
               <p>Connect ChatGPT in AI setup.</p>
@@ -1010,7 +1017,7 @@ function Review({
               Your evidence stays open. Sending a review is a separate step.
             </p>
             <button
-              disabled={busy}
+              disabled={busy || !!modelWait}
               onClick={() => {
                 clearReview()
                 retryConnection((n) => n + 1)

@@ -667,7 +667,7 @@ function LifeSearch({ target }: { target: Star }) {
     </div>
   )
 }
-import { AllocationPanel, useReviewWait } from "./AllocationPanel"
+import { AllocationPanel, useModelWait, useReviewWait } from "./AllocationPanel"
 import {
   approve,
   dayKey,
@@ -842,6 +842,7 @@ type Config = {
   key: string
   model: string
   connectionId?: string
+  modelRetryAt?: number
   reviewRetryAt?: number
   expiresAt?: number
 }
@@ -3609,6 +3610,7 @@ export function Survey({
     [loading, wait] = useState(false)
   const models = c.connectionId && c.model ? catalog : []
   const reviewWait = useReviewWait(c.reviewRetryAt, c.expiresAt)
+  const modelWait = useModelWait(c.modelRetryAt, c.expiresAt)
   const refreshFor = useRef<string | undefined>(undefined)
   const pendingSignIn = useRef<AbortController | null>(null)
   const restoringFocus = useRef<Star | null>(null)
@@ -4130,8 +4132,10 @@ export function Survey({
           if (data.modelError) {
             setRecovery("status")
             a.stopAI()
-            a.configure({ ...defaults, expiresAt: data.expiresAt })
-            notify(data.modelError)
+            a.configure({ ...defaults, expiresAt: data.expiresAt, modelRetryAt: data.modelRetryAt })
+            notify(data.modelRetryAt
+              ? "The model lookup wait has ended. Retry the connection to load your models."
+              : data.modelError)
             return
           }
           if (callback === "connected" && !data.connected)
@@ -5643,10 +5647,10 @@ export function Survey({
           {a.batchStatus && <p role="status">{a.batchStatus}</p>}
           {c.provider === "ChatGPT" && authError && (
             <>
-              <p role="alert">{authError}</p>
+              <p role="alert">{recovery === "status" && modelWait || authError}</p>
               {recovery === "status" && loopback && (
                 <button
-                  disabled={loading}
+                  disabled={loading || !!modelWait}
                   onClick={() => reloadModels((n) => n + 1)}
                 >
                   Retry connection

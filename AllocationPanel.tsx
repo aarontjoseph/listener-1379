@@ -12,7 +12,7 @@ import {
   watchSessionExpiry,
 } from "./allocation"
 
-export function useReviewWait(retryAt?: number, expiresAt?: number) {
+function useRetryUntil(retryAt?: number) {
   const [, refresh] = useState(0)
   const until = retryAt && Number.isSafeInteger(retryAt) && retryAt > Date.now()
     ? retryAt : undefined
@@ -20,6 +20,20 @@ export function useReviewWait(retryAt?: number, expiresAt?: number) {
     if (until)
       return watchSessionExpiry(until, () => refresh((n) => n + 1))
   }, [until])
+  return until
+}
+
+export function useModelWait(retryAt?: number, expiresAt?: number) {
+  const until = useRetryUntil(retryAt)
+  if (!until) return ""
+  return expiresAt && until >= expiresAt
+    ? "ChatGPT is limiting model lookups through the end of this session. You can continue numerical scans."
+    : "ChatGPT is limiting model lookups until " + new Date(until).toLocaleTimeString() +
+        ". Retry the connection after that time."
+}
+
+export function useReviewWait(retryAt?: number, expiresAt?: number) {
+  const until = useRetryUntil(retryAt)
   if (!until) return ""
   return expiresAt && until >= expiresAt
     ? "ChatGPT is limiting reviews through the end of this session. Numerical scans can continue."

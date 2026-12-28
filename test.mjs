@@ -4184,10 +4184,13 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   const concurrentStatus = () =>
     Promise.all(Array.from({ length: 6 }, () => call("/api/chat/status")))
   const refused = await concurrentStatus()
+  assert.equal(refused[0].modelRetryAt, now + 60000)
   assert.match(refused[0].modelError, /Wait 60 seconds/)
   for (const status of refused) assert.deepEqual(status, refused[0])
   now += 59000
-  assert.match((await call("/api/chat/status")).modelError, /Wait 1 second before/)
+  const lastSecond = await call("/api/chat/status")
+  assert.equal(lastSecond.modelRetryAt, refused[0].modelRetryAt)
+  assert.match(lastSecond.modelError, /Wait 1 second before/)
   assert.equal(lookups, 1)
   now += 1000
   duringCatalog = () => {
@@ -4197,6 +4200,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   const connected = await concurrentStatus()
   assert.equal(lookups, 2)
   assert.equal(connected[0].connected, true)
+  assert.equal(connected[0].modelRetryAt, undefined)
   for (const status of connected) assert.deepEqual(status, connected[0])
   assert.equal(calls, 2)
   const tab = {}
