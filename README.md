@@ -517,6 +517,8 @@ For a private second look, open **AI setup → Review completed scans** and choo
 
 For a TESS batch, Listener checks every selected star before enabling the first review. Expand **planned reviews** to see each star’s estimated token reserve and the combined total. If any measurement differs, the preview identifies the affected star. Select a verified star individually to continue. The checks use no model tokens. Each request still needs enough remaining daily and batch allowance when sent.
 
+The replay checks every saved phase bin and orbit pair against fresh calculations, including changes that leave the median unchanged. Each sector’s AI prompt includes the range of medians obtained by omitting one pair at a time. This range shows sensitivity to individual visits. The phase bins, individual pairs and source URLs stay on the device. The estimated reserve includes the additional prompt text.
+
 The paired comparison asks whether a dip repeats across distinct orbits. It compares each visit at the reference phase with the next visit half an orbit later and skips incomplete pairs. Results measure recovery of known transits. They do not establish a new planet or evidence of life.
 
 Select π Mensae or LHS 3844 under Stellar dimming to run the local browser analysis. The light curves are downloaded on demand from the app. This is a benchmark on known planets. No points are awarded. The folded period is supplied from planets.json. A dip alone cannot distinguish a transit from stellar or instrumental variation.

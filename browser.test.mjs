@@ -7164,7 +7164,11 @@ test(
         const second = rows[1].split(" · ")[0]
         await p.evaluate((host) => {
           const log = JSON.parse(localStorage.getItem("survey1"))
-          log[host].transit.observations[2].depth += 100
+          // Change a single orbit without changing its difference or any
+          // aggregate statistic. The whole batch must still be blocked.
+          const pair = log[host].transit.observations[2].visits.pairs[0]
+          pair.reference += 100
+          pair.opposite += 100
           localStorage.setItem("survey1", JSON.stringify(log))
           window.dispatchEvent(
             new StorageEvent("storage", {
@@ -7196,7 +7200,7 @@ test(
           log["HD 39091"].summary = "PRIVATE note"
           log["HD 39091"].transit.summary = "PRIVATE summary"
           log["HD 39091"].transit.observations[0].url = "PRIVATE url"
-          log["LHS 3844"].transit.observations[1].depth += 100
+          log["LHS 3844"].transit.observations[1].bins[0] = 123456
           localStorage.setItem("survey1", JSON.stringify(log))
         })
         await p.goto(origin + "/?setup=ai")
@@ -7232,6 +7236,8 @@ test(
         const data = JSON.parse(prompt.slice(prompt.indexOf("{")))
         assert.equal(data.measurement.method, "tess-phase-2")
         assert.equal(data.measurement.tic, 261136679)
+        assert.match(prompt, /Do not interpret it as a confidence interval/)
+        assert.doesNotMatch(prompt, /"pairs"|"bins"|"sha"|"cycle"/)
         assert.deepEqual(
           data.measurement.observations.map((o) => o.sector),
           [1, 27, 28],
@@ -7242,6 +7248,10 @@ test(
           assert.equal(actual.oppositePpm, ref.opposite)
           assert.equal(actual.pairedVisits, ref.visits.pairs.length)
           assert.equal(actual.medianContrastPpm, ref.visits.contrast)
+          const medians = ref.visits.pairs.map((_, omitted, pairs) =>
+            pairs.filter((_, j) => j !== omitted).map((p) => p.difference)
+              .sort((a, b) => a - b)[Math.floor((pairs.length - 1) / 2)])
+          assert.deepEqual(actual.omitOnePairMedianRangePpm, [Math.min(...medians), Math.max(...medians)])
         }
         await submit.click()
         await p.getByText(/Saved 1 private review in Log/).waitFor()
