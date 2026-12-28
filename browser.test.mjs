@@ -6364,6 +6364,42 @@ test(
       },
     )
     await t.test(
+      "Nearby sweep ranks within bands and resumes beyond completed hosts",
+      async () => {
+        const p = await page(360, 780)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        const radius = p.getByLabel("Search radius")
+        const order = p.getByLabel("Nearby scan order")
+        const targets = p.locator(".survey button.target")
+        await order.selectOption("priority")
+        const inner = await targets.allTextContents()
+        assert.equal(inner.length, 2)
+        await radius.selectOption("20")
+        const outer = (await targets.allTextContents()).find(t => !inner.includes(t))
+        assert.ok(outer)
+        await radius.selectOption("50")
+        await order.selectOption("sweep")
+        assert.deepEqual((await targets.allTextContents()).slice(0, 3), [...inner, outer])
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await order.selectOption("distance")
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.equal(await order.inputValue(), "sweep")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        assert.deepEqual(await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
+        ), ["Barnard's star", "Proxima Cen"])
+        assert.equal(await targets.first().textContent(), outer)
+        assert.equal(await radius.inputValue(), "50")
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "Nearby catalog priority reorders local launches without changing the radius or enabling AI",
       async () => {
         const p = await page(360, 780)

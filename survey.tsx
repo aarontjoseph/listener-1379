@@ -49,6 +49,12 @@ const presetModes = [
 ] as const
 type AutoMode = (typeof presetModes)[number] | "Team" | "Registry"
 const radii = [5, 10, 15, 20, 30, 50, 80]
+const nearbyOrders = {
+  distance: "Nearest first",
+  priority: "Catalog priority",
+  sweep: "Priority by 10 ly band",
+}
+type NearbyOrder = keyof typeof nearbyOrders
 const nearbyFilters = {
   all: "All planet systems",
   published: "Published matches",
@@ -1136,7 +1142,7 @@ export function useSurvey(
   const [center, setCenter] = useState<Star | null>(null)
   const [radius, setRadius] = useState(10)
   const [nearbyFilter, setNearbyFilter] = useState<NearbyFilter>("all")
-  const [priorityFirst, setPriorityFirst] = useState(false)
+  const [nearbyOrder, setNearbyOrder] = useState<NearbyOrder>("distance")
   const regionCandidates = useMemo(() => {
     const pool = nearbyFilter === "all" ? ranked : matchingSystems
     return pool
@@ -1151,10 +1157,18 @@ export function useSurvey(
     const local = regionCandidates
       .filter((row) => row.distance <= radius)
       .map((row) => row.target)
-    if (!priorityFirst) return local
-    const eligible = new Set(local)
-    return ranked.filter((target) => eligible.has(target))
-  }, [regionCandidates, radius, priorityFirst])
+    if (nearbyOrder === "distance") return local
+    const bands = new Map<Star, number>()
+    for (const { target, distance } of regionCandidates) {
+      if (distance > radius) break
+      bands.set(target, Math.max(1, Math.ceil(distance / 10)))
+    }
+    const ordered = ranked.filter((target) => bands.has(target))
+    // Stable sort retains catalog priority within each spherical shell.
+    return nearbyOrder === "sweep"
+      ? ordered.sort((a, b) => bands.get(a)! - bands.get(b)!)
+      : ordered
+  }, [regionCandidates, radius, nearbyOrder])
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
@@ -2749,8 +2763,8 @@ export function useSurvey(
     setRadius,
     nearbyFilter,
     setNearbyFilter,
-    priorityFirst,
-    setPriorityFirst,
+    nearbyOrder,
+    setNearbyOrder,
     nextOutside,
     widerRadius,
     screenedNearby,
@@ -3130,7 +3144,8 @@ function scanPreset(a: Controls) {
     center: mode === "Nearby" ? (a.center?.hostname ?? "") : "",
     radius: mode === "Nearby" ? a.radius : 10,
     nearby: mode === "Nearby" ? a.nearbyFilter : "all",
-    priorityFirst: mode === "Nearby" && a.priorityFirst,
+    priorityFirst: mode === "Nearby" && a.nearbyOrder === "priority",
+    sweep: mode === "Nearby" && a.nearbyOrder === "sweep",
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
@@ -3172,6 +3187,8 @@ function applyScanPreset(
     (p.newFlagsOnly !== undefined && typeof p.newFlagsOnly !== "boolean") ||
     (p.firstRepeatOnly !== undefined && typeof p.firstRepeatOnly !== "boolean") ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
+    (p.sweep !== undefined && typeof p.sweep !== "boolean") ||
+    (p.sweep && p.priorityFirst) ||
     (p.wideStop !== undefined && typeof p.wideStop !== "boolean") ||
     typeof p.repeat !== "string" ||
     [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
@@ -3212,7 +3229,7 @@ function applyScanPreset(
       a.setCenter(center ?? null)
       a.setRadius(p.radius)
       a.setNearbyFilter(p.nearby)
-      a.setPriorityFirst(p.priorityFirst ?? false)
+      a.setNearbyOrder(p.sweep ? "sweep" : p.priorityFirst ? "priority" : "distance")
     }
   }
   return usesRadio(p.mode)
@@ -4914,14 +4931,15 @@ export function Survey({
                   aria-label="Nearby scan order"
                   style={{ flex: 1, minWidth: 0 }}
                   disabled={!!a.queue.length || !!a.auto}
-                  value={a.priorityFirst ? "priority" : "distance"}
+                  value={a.nearbyOrder}
                   onChange={(e) => {
                     setAutoAI(false)
-                    a.setPriorityFirst(e.target.value === "priority")
+                    a.setNearbyOrder(e.target.value as NearbyOrder)
                   }}
                 >
-                  <option value="distance">Nearest first</option>
-                  <option value="priority">Catalog priority</option>
+                  {Object.entries(nearbyOrders).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               </label>
               {a.nearbyFilter !== "all" && (
@@ -4943,7 +4961,9 @@ export function Survey({
                       : " matching systems screened. ") +
                     (a.screenedNearby === a.regionSize
                       ? "Search complete for this selection."
-                      : a.priorityFirst
+                      : a.nearbyOrder === "sweep"
+                        ? "Probes launch outward in 10 ly bands up to your radius. Each band starts with its highest catalog priorities."
+                      : a.nearbyOrder === "priority"
                         ? "Matches with published radii come first. This sets follow-up priority. The chance of life is unknown."
                         : "Nearest first, including the center if eligible.")
                   : "No eligible planet systems in range."}
@@ -5502,7 +5522,7 @@ export function Survey({
           {a.auto === "Nearby" && (
             <p>
               {nearbyFilters[a.nearbyFilter]} within {region} ·{" "}
-              {a.priorityFirst ? "Catalog priority" : "Nearest first"} ·{" "}
+              {nearbyOrders[a.nearbyOrder]} ·{" "}
               {a.screenedNearby} of {a.regionSize} systems screened.
             </p>
           )}
