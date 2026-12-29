@@ -418,6 +418,7 @@ import {
   compareSectors,
   pairedVisits,
   visitSensitivity,
+  phaseComparison,
 } from "./dimming.ts"
 import pi27 from "./tess-261136679-s27.json" with { type: "json" }
 import pi28 from "./tess-261136679-s28.json" with { type: "json" }
@@ -457,10 +458,27 @@ test("TESS sensitivity removes whole visits and preserves ties and upper medians
     assert.deepEqual(pairs, values.map(pair))
   }
 })
+test("TESS phase comparison handles wraparound, missing bins and tied maxima", () => {
+  const bins = Object.freeze([7, null, 1, 7, 3])
+  assert.deepEqual(phaseComparison(bins, 4), {
+    strongest: 0, ties: 2, sampled: 4, depthPpm: 7, gainPpm: 4, separationBins: 1,
+  })
+  assert.equal(phaseComparison(bins, 1), null)
+  assert.equal(phaseComparison(bins, -1), null)
+  assert.equal(phaseComparison([1, Infinity], 0), null)
+  assert.equal(phaseComparison([-3, null, -1], 0).gainPpm, 2)
+})
 test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
   const curves = [lhs, lhs27, lhs28]
   const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
   const red = compareSectors("LHS 3844", curves)
+  for (const [i, row] of [...pi, ...red].entries()) {
+    const result = phaseComparison(row.bins, row.peak)
+    const max = Math.max(...row.bins.filter(v => v !== null))
+    assert.equal(result.strongest, row.bins.indexOf(max))
+    assert.equal(result.separationBins, i === 5 ? 1 : 0)
+    assert.equal(result.gainPpm.toFixed(1), i === 5 ? "261.7" : "0.0")
+  }
   assert.deepEqual([...pi, ...red].map(({ visits }) => {
     const { low, high } = visitSensitivity(visits.pairs)
     return [Math.round(low), Math.round(high)]

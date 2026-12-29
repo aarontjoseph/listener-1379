@@ -539,6 +539,8 @@ Fold all valid contrasts at the catalog period in roughly half-duration phase bi
 
 Choose a sector in the Eclipse view to compare the same phase against later observations with a common vertical scale. The opposite phase provides a control. Download the three-sector JSON for the folded bins and source digests. Listener recalculates the observations before exporting. Earlier logs retain their original results and offer an on-demand comparison.
 
+**Compare deepest phase** marks the first bin with the largest sampled median in each sector. Bin numbers start at zero. Separation uses the shorter path around the orbit. For LHS 3844 in sector 28, choosing bin 33 instead of the original bin 34 increases the measured depth by 261.7 ppm. Selecting a peak anew favors deeper dips. This comparison alone cannot establish a change in transit timing. The benchmark and export keep the original phase. Optional AI reviews include the comparison alongside the fixed measurements.
+
 To check a shared file, open **Research lab → Eclipse → Verify three-sector JSON**. Choose a `tess-phase-2` comparison or a `listener-tess-run-1` report up to 1 MB. Listener reruns the bundled light curves and compares every listed system, including paired visits, control depths, source metadata and every phase bin. If any system differs or appears twice, the whole file fails. Use **Verified system** to switch between successful results. Listener never follows links in the file, uploads the report or saves a scan to your Log. A match reproduces the same analysis of the same data. It cannot establish that a participant included all their work or independently confirm a discovery.
 
 ## Radio data and method

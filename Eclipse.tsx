@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { compareSectors, photometry, hasLightCurve, visitSensitivity } from "./dimming"
+import { compareSectors, photometry, hasLightCurve, visitSensitivity, phaseComparison } from "./dimming"
 import { same } from "./replay.mjs"
 
 export type Transit = {
@@ -162,6 +162,8 @@ function Comparison({ report }: { report: Transit }) {
   const r = update ?? report
   const active = r.observations?.[selected]
   const view = active ?? r
+  const comparison = active && phaseComparison(active.bins, active.peak)
+  const [showPeak, setShowPeak] = useState(false)
   const values = (r.observations ?? [r]).flatMap((c) =>
     c.bins.map((n) => n ?? 0),
   )
@@ -222,6 +224,16 @@ function Comparison({ report }: { report: Transit }) {
             </circle>
           ),
         )}
+        {showPeak && comparison && (
+          <circle
+            cx={5 + (250 * (comparison.strongest + 0.5)) / view.bins.length}
+            cy={y(comparison.depthPpm)}
+            r={5.5}
+            fill="none"
+            stroke="white"
+            strokeWidth={1.2}
+          />
+        )}
         <text x="4" y="93" fontSize="9" fill="#aabfd4">
           0
         </text>
@@ -246,6 +258,33 @@ function Comparison({ report }: { report: Transit }) {
             Amber marks the phase chosen in sector 1. Violet marks the opposite
             phase. All sectors use the same scale.
           </p>
+          {comparison && (
+            <>
+              <button aria-pressed={showPeak} onClick={() => setShowPeak(!showPeak)}>
+                {showPeak ? "Hide phase comparison" : "Compare deepest phase"}
+              </button>
+              {showPeak && (
+                <div role="region" aria-label="Phase comparison">
+                  <p>
+                    The white ring marks the deepest of {comparison.sampled} sampled
+                    bins. Bin {comparison.strongest} · {Math.round(comparison.depthPpm)} ppm.
+                    {comparison.ties > 1 && " First of " + comparison.ties + " tied bins."}
+                  </p>
+                  <p>
+                    {comparison.separationBins === 0
+                      ? "The deepest bin matches the reference."
+                      : "Reference bin " + active.peak + " is " + comparison.separationBins +
+                        (comparison.separationBins === 1 ? " bin" : " bins") +
+                        " away around the orbit. Selecting the deepest bin adds " +
+                        comparison.gainPpm.toFixed(1) + " ppm."}
+                    {" "}Choosing a new peak favors deeper dips. The benchmark keeps
+                    the phase from sector 1. Bin separation alone cannot establish
+                    a transit timing change.
+                  </p>
+                </div>
+              )}
+            </>
+          )}
           {active.visits && (
             <p>
               {active.visits.contrast === null

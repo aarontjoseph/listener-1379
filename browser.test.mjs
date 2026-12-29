@@ -7480,6 +7480,9 @@ test(
         for (const [i, actual] of data.measurement.observations.entries()) {
           const ref = records["HD 39091"].transit.observations[i]
           assert.equal(actual.depthPpm, ref.depth)
+          assert.equal(actual.sectorPeakComparison.depthPpm, Math.max(...ref.bins))
+          assert.equal(actual.sectorPeakComparison.gainPpm, 0)
+          assert.equal(actual.sectorPeakComparison.strongest, ref.peak)
           assert.equal(actual.oppositePpm, ref.opposite)
           assert.equal(actual.pairedVisits, ref.visits.pairs.length)
           assert.equal(actual.medianContrastPpm, ref.visits.contrast)
@@ -7785,6 +7788,12 @@ test(
           .click()
         await p.getByText("Sector 28", { exact: true }).click()
         await p.getByText(/Reference phase · 2887 ppm over 45/).waitFor()
+        await p.getByText("Compare deepest phase", { exact: true }).click()
+        const peak = p.getByRole("region", { name: "Phase comparison" })
+        assert.match(await peak.innerText(), /Bin 33 · 3149 ppm/)
+        assert.match(await peak.innerText(), /Reference bin 34 is 1 bin away/)
+        assert.match(await peak.innerText(), /adds 261.7 ppm/)
+        assert.equal(await p.locator('.eclipse svg circle[stroke="white"]').count(), 1)
         await p.getByText(/41 of 42 paired visits/).waitFor()
         await p.getByText("Omit one paired visit").click()
         await p.getByText(/median differences from 2897 to 3078 ppm/).waitFor()
@@ -7794,6 +7803,7 @@ test(
         const comparison = p.getByLabel("Omitted visit comparison")
         assert.match(await comparison.innerText(), /Without this pair, the median is 3078 ppm across 41 pairs/)
         await p.getByText("Sector 27", { exact: true }).click()
+        await peak.getByText(/deepest bin matches the reference/).waitFor()
         await p.getByText("Omit one paired visit").click()
         assert.equal(await cycles.inputValue(), "0")
         assert.equal(await cycles.locator("option").count(), 47)
@@ -7803,6 +7813,7 @@ test(
         const file = await saved
         const data = JSON.parse(readFileSync(await file.path(), "utf8"))
         assert.equal(data.method, "tess-phase-2")
+        assert.equal(data.observations[2].sectorPeakComparison, undefined)
         assert.equal(data.observations[2].visits.pairs.length, 42)
         assert.ok(data.observations[2].visits.pairs.some((pair) => pair.cycle === 4484))
         assert.deepEqual(

@@ -41,6 +41,30 @@ export function fold(
   return { bins, peak, depth: bins[peak]!, cycles: cycles.size }
 }
 
+// Compare with a fresh phase search without changing the fixed-phase test.
+// As in fold(), the first deepest sampled bin wins a tie.
+export function phaseComparison(bins: (number | null)[], reference: number) {
+  const fixed = bins[reference]
+  if (!Number.isInteger(reference) || fixed == null || !Number.isFinite(fixed))
+    return null
+  let strongest = -1, depth = -Infinity, ties = 0, sampled = 0
+  for (const [index, value] of bins.entries()) {
+    if (value === null) continue
+    if (!Number.isFinite(value)) return null
+    sampled++
+    if (value > depth) {
+      strongest = index
+      depth = value
+      ties = 1
+    } else if (value === depth) ties++
+  }
+  const distance = Math.abs(strongest - reference)
+  return {
+    strongest, ties, sampled, depthPpm: depth, gainPpm: depth - fixed,
+    separationBins: Math.min(distance, bins.length - distance),
+  }
+}
+
 // Pair each reference visit with the following half-orbit, even across phase zero.
 export function pairedVisits(
   depths: { time: number; depth: number }[],
