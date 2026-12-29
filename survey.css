@@ -535,3 +535,16 @@ main .scale {
 .drift .tabs {
   justify-content: flex-start;
 }
+.markers .matchDiamond {
+  position: absolute;
+  inset: -2px;
+  transform: rotate(45deg);
+  border: 1.5px solid #ffd188;
+  box-shadow: 0 0 9px #ffb56252;
+  pointer-events: none;
+}
+.markers .matchDiamond.estimated {
+  border-style: dashed;
+  border-color: #d4dded;
+  box-shadow: none;
+}

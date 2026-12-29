@@ -2962,6 +2962,51 @@ test(
       },
     )
     await t.test(
+      "planet match layer distinguishes published and estimated systems without changing scan consent",
+      async () => {
+        const p = await page(1440, 900)
+        const before = reviews.length
+        const posts = []
+        p.on("request", r => {
+          if (r.method() === "POST") posts.push(r.url())
+        })
+        await p.goto(origin)
+        const diamonds = p.locator(".markers .matchDiamond")
+        assert.equal(await diamonds.count(), 0)
+        await p.getByText("Map layers", { exact: true }).click()
+        await p.getByText("Planet matches", { exact: true }).click()
+        const center = p.getByRole("button", { name: /Center on .* without scanning/ })
+        await center.waitFor()
+        const first = (await center.innerText()).replace("Center on ", "").replace(" without scanning", "")
+        await center.click()
+        const selected = p.locator(".markers button.selected")
+        await selected.locator(".matchDiamond.published").waitFor({ state: "attached" })
+        assert.equal(await selected.getAttribute("aria-label"), first)
+        assert.match(await selected.getAttribute("aria-description"), /published radius/)
+        assert.equal(await p.locator(".markers .matchDiamond.published").count(), 3)
+        assert.equal(await p.locator(".markers .matchDiamond.estimated").count(), 13)
+        assert.equal(await p.locator(".markers .radioNode .matchDiamond").count(), 0)
+        assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), null)
+        assert.equal(await p.locator(".markers .scanning").count(), 0)
+        await p.setViewportSize({ width: 390, height: 844 })
+        await p.getByLabel("Autonomous scan targets").selectOption("Matches")
+        const layer = p.getByLabel("Show planet matches on map")
+        assert.ok(await layer.isChecked())
+        assert.equal(await p.getByLabel("Include estimated radii").isChecked(), false)
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        await p.locator(".markers button.screened .matchDiamond.published").waitFor({ state: "attached" })
+        assert.equal(await diamonds.count(), 16)
+        await layer.uncheck()
+        await diamonds.first().waitFor({ state: "detached" })
+        assert.equal(await p.locator('.markers [aria-description*="starlight match"]').count(), 0)
+        assert.deepEqual(posts, [])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "automatic planet flights animate from Sol without rebuilding stationary markers",
       async () => {
         const p = await page(1440, 900)

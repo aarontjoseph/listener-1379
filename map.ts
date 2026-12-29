@@ -83,6 +83,7 @@ export const map = {
   labels: true,
   coverage: false,
   radioCoverage: true,
+  planetMatches: new Map<string, "published" | "estimated">(),
   tour: false,
   quality: "Auto",
   zoom: 1,
@@ -166,6 +167,7 @@ export async function mount(
     lastQueued: string[] | undefined,
     lastVisited: string[] | undefined,
     lastBookmarks: Set<string> | undefined,
+    lastMatches: typeof map.planetMatches | undefined,
     lastFlights = -1
   let animating = false
   let gpu: ((w: number, h: number, q: number) => void) | undefined
@@ -210,6 +212,7 @@ export async function mount(
       lastQueued !== paths.queued ||
       lastVisited !== map.visited ||
       lastBookmarks !== map.bookmarks ||
+      lastMatches !== map.planetMatches ||
       lastFlights !== paths.flightRevision
     const state = [
       w,
@@ -255,6 +258,26 @@ export async function mount(
     }
     previous = state
     if (changed) {
+      if (lastMatches !== map.planetMatches) {
+        for (const host of lastMatches?.keys() ?? []) {
+          const marker = markers[byHost.get(host)!]
+          marker.querySelector(".matchDiamond")?.remove()
+          marker.removeAttribute("aria-description")
+          marker.title = "Research " + marker.textContent
+        }
+        for (const [host, tier] of map.planetMatches) {
+          const marker = markers[byHost.get(host)!]
+          const symbol = document.createElement("span")
+          symbol.className = "matchDiamond " + tier
+          symbol.setAttribute("aria-hidden", "true")
+          const detail = "Size and starlight match · " +
+            (tier === "published" ? "published radius" : "estimated radius only")
+          marker.title = marker.textContent + " · " + detail
+          marker.setAttribute("aria-description", detail)
+          marker.append(symbol)
+        }
+        lastMatches = map.planetMatches
+      }
       lastDone = paths.done
       lastTop = paths.top
       lastQueued = paths.queued
@@ -267,6 +290,7 @@ export async function mount(
       order = new Set()
       for (const host of [
         ...paths.flights.keys(),
+        ...map.planetMatches.keys(),
         hosts[0],
         ...lastTop,
         ...lastQueued,

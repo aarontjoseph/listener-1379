@@ -565,6 +565,25 @@ function App() {
                     {map[k] && <Check />}
                   </button>
                 ))}
+                <button aria-pressed={actions.matchLayer}
+                  onClick={() => actions.setMatchLayer(!actions.matchLayer)}>
+                  Planet matches
+                  {actions.matchLayer && <Check />}
+                </button>
+                {actions.matchLayer && (
+                  <>
+                    <p>
+                      Solid diamonds mark {actions.publishedTotal} systems with published radii.
+                      Dashed diamonds mark {actions.estimatedTotal} with estimates only.
+                      This size and starlight screen cannot predict life.
+                    </p>
+                    {actions.nextMatch && (
+                      <button onClick={() => choose(actions.nextMatch!)}>
+                        Center on {name(actions.nextMatch)} without scanning
+                      </button>
+                    )}
+                  </>
+                )}
                 <p>
                   {map.visited.length} of {stars.length} systems visited on this
                   device. Teal stars show your research. Dotted routes appear

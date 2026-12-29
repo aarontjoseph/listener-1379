@@ -192,6 +192,9 @@ const matchingSystems = ranked.filter(
   (s) => !radio(s) && profile(s).matches > 0,
 )
 const published = new Set(matchingSystems.filter((s) => profile(s).tier === 3))
+const matchMarkers = new Map(matchingSystems.map(star =>
+  [star.hostname, published.has(star) ? "published" : "estimated"] as const,
+))
 const planetCatalog = ranked.filter((t) => !radio(t)).map((t) => t.hostname)
 function downloadJSON(data: unknown, filename: string) {
   const link = document.createElement("a")
@@ -1080,6 +1083,10 @@ export function useSurvey(
     }
   })
   const current = useRef(records)
+  const [matchLayer, setMatchLayer] = useState(false)
+  useEffect(() => {
+    map.planetMatches = matchLayer ? matchMarkers : new Map()
+  }, [matchLayer])
   const unsaved = useRef<LogUpdate[]>([])
   const [queue, list] = useState<Star[]>([]),
     waiting = useRef<ScanTask[]>([])
@@ -2780,6 +2787,11 @@ export function useSurvey(
     screenedNearby,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
+    matchLayer,
+    setMatchLayer,
+    publishedTotal: published.size,
+    estimatedTotal: matchingSystems.length - published.size,
+    nextMatch: matchingSystems.find(t => !records[t.hostname] && !queue.includes(t)),
     matchTargets,
     scanMode,
     scanType,
@@ -5152,18 +5164,32 @@ export function Survey({
             </>
           )}
           {scanMode === "Matches" && (
-            <label>
-              <input
-                type="checkbox"
-                disabled={!!a.queue.length}
-                checked={a.includeEstimates}
-                onChange={(e) => {
-                  setAutoAI(false)
-                  a.setIncludeEstimates(e.target.checked)
-                }}
-              />
-              Include estimated radii
-            </label>
+            <>
+              <label>
+                <input type="checkbox" checked={a.matchLayer}
+                  onChange={e => a.setMatchLayer(e.target.checked)} />
+                Show planet matches on map
+              </label>
+              {a.matchLayer && (
+                <p>
+                  Solid diamonds mark published radii ({a.publishedTotal}).
+                  Dashed diamonds mark estimates only ({a.estimatedTotal}).
+                  This layer includes screened systems and leaves scan filters unchanged.
+                </p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={!!a.queue.length}
+                  checked={a.includeEstimates}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setIncludeEstimates(e.target.checked)
+                  }}
+                />
+                Include estimated radii
+              </label>
+            </>
           )}
           {scanMode === "Registry" && (
             <>
