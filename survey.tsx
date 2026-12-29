@@ -674,7 +674,7 @@ function LifeSearch({ target }: { target: Star }) {
     </div>
   )
 }
-import { AllocationPanel, useModelWait, useReviewWait } from "./AllocationPanel"
+import { AllocationPanel, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
 import {
   approve,
   dayKey,
@@ -3645,6 +3645,8 @@ export function Survey({
   const models = c.connectionId && c.model ? catalog : []
   const reviewWait = useReviewWait(c.reviewRetryAt, c.expiresAt)
   const modelWait = useModelWait(c.modelRetryAt, c.expiresAt)
+  const [signInRetryAt, setSignInRetryAt] = useState<number>()
+  const signInWait = useRetryUntil(signInRetryAt)
   const refreshFor = useRef<string | undefined>(undefined)
   const pendingSignIn = useRef<AbortController | null>(null)
   const restoringFocus = useRef<Star | null>(null)
@@ -3898,7 +3900,7 @@ export function Survey({
     !selectedHost && !a.returnedTarget && !a.auto
   useEffect(() => setKeepTeam(false), [canKeepTeam, a.plan, a.size, a.part, mode, c.provider])
   async function connect(newAccount = false) {
-    if (pendingSignIn.current) return
+    if (pendingSignIn.current || signInWait) return
     const request = new AbortController()
     pendingSignIn.current = request
     const { signal } = request
@@ -4157,6 +4159,11 @@ export function Survey({
         .then((data) => {
           if (!live) return
           setSessionUnknown(false)
+          setSignInRetryAt(data.signInRetryAt)
+          if (callback === "limited" && Number.isSafeInteger(data.signInRetryAt)) {
+            notify("")
+            chatChanges?.postMessage(null)
+          }
           setRetryFresh(
             !data.connected && (data.retryFresh === true || callback === "registration"),
           )
@@ -5927,10 +5934,17 @@ export function Survey({
               </>
             ) : (
               <>
+                {signInWait && (
+                  <p role="status">
+                    ChatGPT is limiting sign-in requests until{" "}
+                    {new Date(signInWait).toLocaleString()}. Start a new sign-in
+                    after that time. Numerical scans can continue.
+                  </p>
+                )}
                 <button
                   className="chatlogin"
                   data-oai-siwc-button=""
-                  disabled={loading || !!a.queue.length}
+                  disabled={loading || !!a.queue.length || !!signInWait}
                   onClick={() => connect(retryFresh || recovery === "fresh")}
                 >
                   Continue with ChatGPT
@@ -5946,7 +5960,7 @@ export function Survey({
                   usage. No requests run until you enable reviews.
                 </p>
                 <button
-                  disabled={loading || !!a.queue.length}
+                  disabled={loading || !!a.queue.length || !!signInWait}
                   onClick={() => connect(true)}
                 >
                   Use another account

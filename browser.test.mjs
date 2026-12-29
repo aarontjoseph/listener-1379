@@ -411,6 +411,52 @@ test(
       },
     )
     await t.test(
+      "sign-in exchange limits survive reopening and wake without replaying authorization",
+      async () => {
+        const p = await page(390, 844, true)
+        const now = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(now))
+        const other = await p.context().newPage()
+        let limited = false
+        await other.route("**/api/chat/status", r => r.fulfill({
+          json: { connected: false, signInRetryAt: limited ? now + 45000 : undefined },
+        }))
+        await other.goto(origin + "/?setup=ai")
+        const otherLogin = other.getByText("Continue with ChatGPT", { exact: true })
+        await otherLogin.click({ trial: true })
+        limited = true
+        const attempts = []
+        p.on("request", r => {
+          if (r.method() === "POST" && !r.url().endsWith("/api/chat/status"))
+            attempts.push(r.url())
+        })
+        await p.route("**/api/chat/status", r => r.fulfill({
+          json: { connected: false, signInRetryAt: now + 45000 },
+        }))
+        const login = p.getByText("Continue with ChatGPT", { exact: true })
+        const alternate = p.getByText("Use another account", { exact: true })
+        const wait = p.getByText(/limiting sign-in requests until/)
+        for (const query of ["discovery=limited", "setup=ai"]) {
+          await p.goto(origin + "/?" + query)
+          await wait.waitFor()
+          await other.getByText(/limiting sign-in requests until/).waitFor()
+          assert.ok(await otherLogin.isDisabled())
+          assert.ok(await login.isDisabled())
+          assert.ok(await alternate.isDisabled())
+          assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        }
+        await p.clock.setFixedTime(new Date(now + 46000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await wait.waitFor({ state: "detached" })
+        assert.ok(await login.isEnabled())
+        assert.ok(await alternate.isEnabled())
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        assert.deepEqual(attempts, [])
+        await other.close()
+        await p.close()
+      },
+    )
+    await t.test(
       "sign-in distinguishes signing key access from clock errors without starting a review",
       async () => {
         const p = await page(390, 844)

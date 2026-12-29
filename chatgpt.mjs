@@ -245,6 +245,7 @@ export function connection(db, request = fetch, jwks = keys) {
   // Keep the retry hint local to the rejected browser registration. A status
   // retry, panel close or page reload must not send it through the same loop.
   const rejectedUntil = new Map()
+  const signInWaits = new Map()
   function endSession(id) {
     const active = sessions.get(id)
     if (!active) return
@@ -252,6 +253,8 @@ export function connection(db, request = fetch, jwks = keys) {
     active.controller.abort()
   }
   const sweep = setInterval(() => {
+    for (const [id, until] of signInWaits)
+      if (until <= Date.now()) signInWaits.delete(id)
     for (const [id, until] of rejectedUntil)
       if (until <= Date.now()) rejectedUntil.delete(id)
     for (const [id, flow] of pending)
@@ -282,6 +285,7 @@ export function connection(db, request = fetch, jwks = keys) {
       name + "=" + value + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + age
     const session = cookie("discovery"),
       active = sessions.get(session)
+    const signInRetryAt = signInWaits.get(cookie("listener_wait"))
     // Keep a consumed flow identifiable until verification finishes. A second
     // tab can disconnect or replace it while the token exchange is pending.
     function cancelAuthorization() {
@@ -348,7 +352,20 @@ export function connection(db, request = fetch, jwks = keys) {
           }),
         })
         if (!exchange.ok) {
-          if (exchange.status === 429) return back("limited")
+          if (exchange.status === 429) {
+            // A superseded callback must not lock a new sign-in out. The wait
+            // has its own browser binding because there is no session yet.
+            if (pending.get(state) !== flow || flow.expires <= Date.now())
+              return back("expired")
+            const now = Date.now()
+            const until = Math.min(retryUntil(exchange), now + 86400000)
+            if (until > now) {
+              const id = nonce()
+              signInWaits.set(id, until)
+              res.setHeader("Set-Cookie", stamp("listener_wait", id, Math.ceil((until - now) / 1000)))
+            }
+            return back("limited")
+          }
           if (exchange.status >= 500) return back("temporary")
           const failure = await exchange.json().catch(() => null)
           return back(rejectionReason(failure?.error, "exchange"))
@@ -468,6 +485,8 @@ export function connection(db, request = fetch, jwks = keys) {
       return send(await checkIssuer(jwks))
     }
     if (path === "/api/chat/start") {
+      if (signInRetryAt > Date.now())
+        return send({ error: rateNotice("sign-in requests", signInRetryAt) }, 429)
       cancelAuthorization()
       const registration = cookie("registration")
       const previous = db
@@ -549,6 +568,7 @@ export function connection(db, request = fetch, jwks = keys) {
           ? {
               connected: false,
               ...remembered(),
+              ...(signInRetryAt > Date.now() ? { signInRetryAt } : {}),
               ...(rejectedUntil.get(registration) > Date.now()
                 ? { retryFresh: true }
                 : {}),

@@ -4086,6 +4086,36 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     connected: false, registered: true,
   })
   Date.now.mock.restore()
+  let signInClock = expiredHint
+  t.mock.method(Date, "now", () => signInClock)
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  duringExchange = () => Response.json(
+    { error: "PRIVATE" }, { status: 429, headers: { "Retry-After": "45" } },
+  )
+  assert.equal(await call(callbackPath()), "/?discovery=limited")
+  const signInAttempts = exchanges
+  const waitBinding = cookies.listener_wait
+  assert.ok(waitBinding)
+  assert.deepEqual(await call("/api/chat/status"), {
+    connected: false, registered: true, signInRetryAt: signInClock + 45000,
+  })
+  delete cookies.listener_wait
+  assert.equal((await call("/api/chat/status")).signInRetryAt, undefined)
+  cookies.listener_wait = waitBinding
+  for (const newAccount of [true, false]) {
+    const tab = {}
+    const blocked = await call("/api/chat/start", { newAccount }, "; ", tab)
+    assert.equal(tab.status, 429)
+    assert.match(blocked.error, /Wait 45 seconds/)
+    assert.doesNotMatch(JSON.stringify(blocked), /PRIVATE|authorize|state=/)
+  }
+  assert.equal(await call(callbackPath()), "/?discovery=expired")
+  assert.equal(exchanges, signInAttempts)
+  signInClock += 45000
+  assert.equal((await call("/api/chat/status")).signInRetryAt, undefined)
+  assert.ok((await call("/api/chat/start")).url)
+  delete cookies.listener_wait
+  Date.now.mock.restore()
   for (const [status, error, expected] of [
     [400, "invalid_client", "registration"],
     [400, "invalid_grant", "grant"],

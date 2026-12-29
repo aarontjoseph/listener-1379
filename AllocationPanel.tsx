@@ -12,7 +12,7 @@ import {
   watchSessionExpiry,
 } from "./allocation"
 
-function useRetryUntil(retryAt?: number) {
+export function useRetryUntil(retryAt?: number) {
   const [, refresh] = useState(0)
   const until = retryAt && Number.isSafeInteger(retryAt) && retryAt > Date.now()
     ? retryAt : undefined
