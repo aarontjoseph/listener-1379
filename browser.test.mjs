@@ -4554,6 +4554,50 @@ test(
       },
     )
     await t.test(
+      "cadence strength layer centers a retained hit and opens its exact evidence without a claim",
+      async () => {
+        const p = await page(390, 844)
+        const posts = []
+        p.on("request", r => {
+          if (r.method() !== "GET") posts.push(r.url())
+        })
+        const runs = [262, 285, 288, 262].map((id, index) => ({
+          id, player: "Pilot" + index, at: index, probe: "Scout",
+          points: index === 3 ? 25 : 10,
+          result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+        }))
+        await p.route(origin + "/api/state", r => r.fulfill({
+          json: { player: "Viewer", runs, active: [], reviews: [], leaderboard: [] },
+        }))
+        await p.goto(origin)
+        const layers = p.getByText("Map layers", { exact: true })
+        const strength = p.getByText("Cadence signal strength", { exact: true })
+        const coverage = p.getByText("Radio window coverage", { exact: true })
+        await layers.click()
+        await strength.click()
+        const marker = p.locator('.markers button[aria-label="51 Peg"]')
+        const badge = marker.locator(".peakBadge")
+        await badge.waitFor({ state: "attached" })
+        const snr = runs[0].result.snr.toFixed(2)
+        assert.equal(await badge.getAttribute("data-value"), "S/N " + snr)
+        assert.equal(await p.locator(".peakBadge").count(), 2)
+        assert.match(await marker.getAttribute("aria-description"), /windows analyzed.*Retained S/)
+        await coverage.click()
+        await p.waitForFunction(() => document.querySelector('.markers [aria-label="51 Peg"]')
+          ?.getAttribute("aria-description")?.startsWith("Retained S/N"))
+        await p.getByText("Center on 51 Peg · S/N " + snr + " · #263", { exact: true }).click()
+        await p.getByText("Inspect peak #263 · S/N " + snr, { exact: true }).click()
+        await p.getByText("Control matches · 2 of 2 hits").waitFor()
+        await p.locator('button[title="Close mission"]').click()
+        await layers.click()
+        await strength.click()
+        await badge.waitFor({ state: "detached" })
+        assert.equal(await marker.getAttribute("aria-description"), null)
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile flag alerts inspect and repeat only the chosen window",
       async () => {
         const p = await page(390, 844)

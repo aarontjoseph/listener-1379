@@ -3,7 +3,9 @@ import { contains, scope, identity } from "./campaigns.mjs"
 
 type Snapshot = {
   player: string
-  runs: { id: number; player: string; result: { hits: number }; at: number }[]
+  runs: { id: number; player: string; result: {
+    hits: number; method?: string; snr?: number | null
+  }; at: number }[]
   active: { id: number; player: string }[]
 }
 export type Coverage = {
@@ -17,6 +19,7 @@ export type Coverage = {
   repeated: number
   eligible: number
   evidence?: number
+  peak?: { id: number; snr: number }
 }
 // Leased repeats consume verification slots but never increase sky coverage.
 export function campaignCoverage(
@@ -30,11 +33,18 @@ export function campaignCoverage(
   for (const r of network.active) live.set(r.id, (live.get(r.id) ?? 0) + 1)
   const measured = new Map<number, Set<string>>()
   const flagged = new Set<number>()
+  const retained = new Map<number, number>()
   for (const run of network.runs) {
     const pilots = measured.get(run.id) ?? new Set<string>()
     pilots.add(run.player)
     measured.set(run.id, pilots)
     if (run.result.hits) flagged.add(run.id)
+    // Quiet cadence windows report the strongest initial hit, even if
+    // rejected by the controls. Never rank that value or the HIP statistic.
+    const { method, hits, snr } = run.result
+    if (run.id >= 256 && method === "cadence-1" && hits > 0 &&
+        typeof snr === "number" && Number.isFinite(snr) && snr > 0)
+      retained.set(run.id, snr)
   }
   for (let id = range.start; id < range.end; id++) {
     const host = hostFor(id)
@@ -59,6 +69,9 @@ export function campaignCoverage(
     if (measured.has(id)) {
       row.measured++
       if (flagged.has(id)) {
+        const snr = retained.get(id)
+        if (snr !== undefined && (!row.peak || snr > row.peak.snr))
+          row.peak = { id, snr }
         if (!row.flagged) row.evidence = id
         row.flagged++
         if (measured.get(id)!.size > 1) row.repeated++

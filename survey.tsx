@@ -6686,6 +6686,11 @@ export function Survey({
                         possible.
                       </p>
                     )}
+                    {map.cadencePeaks && coverage.peak && (
+                      <button onClick={() => show("Inspect/" + coverage.peak!.id)}>
+                        Inspect peak #{coverage.peak.id + 1} · S/N {coverage.peak.snr.toFixed(2)}
+                      </button>
+                    )}
                     {firstCheck !== undefined && !a.auto && (
                       <>
                         <button

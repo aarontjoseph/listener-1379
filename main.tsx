@@ -72,6 +72,9 @@ function App() {
   const saved = useMemo(() => bookmarks ?? [], [bookmarks])
   const selected = s && saved.includes(s.hostname)
   const actions = useSurvey(research, choose, saved)
+  const peaks = useMemo(() => [...actions.coverage].flatMap(([host, row]) =>
+    row.peak ? [{ host, ...row.peak }] : []
+  ).sort((a, b) => b.snr - a.snr || a.id - b.id), [actions.coverage])
   const [saveError, setSaveError] = useState(bookmarks === null)
   function bookmark(target: Star) {
     try {
@@ -565,6 +568,29 @@ function App() {
                     {map[k] && <Check />}
                   </button>
                 ))}
+                <button aria-pressed={map.cadencePeaks} onClick={() => {
+                  map.cadencePeaks = !map.cadencePeaks
+                  update(x => x + 1)
+                }}>
+                  Cadence signal strength
+                  {map.cadencePeaks && <Check />}
+                </button>
+                {map.cadencePeaks && (
+                  <>
+                    <p>
+                      Gold bars mark the highest retained signal-to-noise ratio (S/N)
+                      per star in analyzed cadence windows. Strong interference can
+                      survive these checks. S/N cannot predict life.
+                    </p>
+                    {!actions.ready || actions.offline ? <p>Radio coverage unavailable.</p>
+                      : !peaks.length ? <p>No retained cadence hits yet.</p>
+                      : peaks.map(({ host, id, snr }) => (
+                        <button key={host} onClick={() => choose(stars.find(t => t.hostname === host)!)}>
+                          Center on {host} · S/N {snr.toFixed(2)} · #{id + 1}
+                        </button>
+                      ))}
+                  </>
+                )}
                 <button aria-pressed={actions.tessLayer}
                   onClick={() => actions.setTessLayer(!actions.tessLayer)}>
                   TESS transit coverage

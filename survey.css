@@ -535,6 +535,23 @@ main .scale {
 .drift .tabs {
   justify-content: flex-start;
 }
+.markers .peakBadge {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  text-indent: 0;
+  pointer-events: none;
+  color: #ffda95;
+  border-bottom: 2px solid;
+  min-width: 9px;
+}
+.markers button:is(.label, .selected, :hover, :focus-visible) .peakBadge::before {
+  content: attr(data-value);
+  font: 11px "IBM Plex Mono";
+  background: #081122e6;
+  padding: 1px 4px;
+}
 .markers .transitDip {
   position: absolute;
   left: 50%;

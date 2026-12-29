@@ -589,6 +589,8 @@ Keep window IDs stable. The SQLite server rejects an unexpected hit archive dige
 
 ### Radio coverage on the map
 
+Choose **Map layers → Cadence signal strength** to rank stars by the highest retained signal-to-noise ratio (S/N) in their analyzed cadence windows. A gold bar marks each star with a retained hit. Center on a star and choose **Inspect peak** to open the corresponding window and its controls without launching a scan. The S/N comes from the first target pointing. Repeats add no weight. This view excludes rejected hits and the separate HIP 35136 analysis. Strong interference can survive the controls, so high S/N does not establish the source.
+
 On networks with exclusive first repeats, select a radio star and choose **First repeat #… · No AI** to check the oldest eligible flag there. This numerical scan requests only the displayed window and uses no model tokens. If another pilot claims it first, Listener refreshes coverage without substituting another window. A repeat checks the original data for reproducibility.
 
 Map layers → Radio window coverage shows the fraction of archived windows analyzed at each radio target. An amber glow marks active windows. Violet dots mark targets with checks available to your pilot. Select a target to start a free primary window if one remains. Choose **Verify one** to request one repeat on that star. You can inspect evidence even when no work remains. Coverage counts each window once, regardless of the number of pilots who repeat it. A full ring covers this campaign's data only.

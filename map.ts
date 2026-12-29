@@ -83,6 +83,7 @@ export const map = {
   labels: true,
   coverage: false,
   radioCoverage: true,
+  cadencePeaks: false,
   planetMatches: new Map<string, "published" | "estimated">(),
   transits: new Map<string, boolean>(),
   tour: false,
@@ -142,6 +143,53 @@ export async function mount(
     return b
   })
   const scale = document.querySelector<HTMLElement>("#scale")!
+  let lastRadio: typeof paths.coverage | undefined
+  let lastCoverage = false, lastPeaks = false
+  function updateRadioLabels() {
+    if (lastRadio === paths.coverage && lastCoverage === map.radioCoverage &&
+        lastPeaks === map.cadencePeaks) return
+    lastCoverage = map.radioCoverage
+    lastPeaks = map.cadencePeaks
+    const hosts = new Set([...(lastRadio?.keys() ?? []), ...paths.coverage.keys()])
+    lastRadio = paths.coverage
+    for (const host of hosts) {
+      const i = byHost.get(host)
+      if (i === undefined) continue
+      const b = markers[i]
+      const row = paths.coverage.get(host)
+      const peak = map.cadencePeaks && row?.peak
+      const details: string[] = []
+      if (map.radioCoverage && row) {
+        details.push(
+          row.measured + "/" + row.windows + " windows analyzed",
+          row.probes ? fleetSummary(row) : "No active probes",
+          row.eligible + " available to verify",
+        )
+        b.style.setProperty("--measured", (100 * row.measured) / row.windows + "%")
+      }
+      if (peak) {
+        const value = "S/N " + peak.snr.toFixed(2)
+        details.push("Retained " + value, "#" + (peak.id + 1))
+        const badge = b.querySelector<HTMLElement>(".peakBadge") ?? document.createElement("span")
+        if (badge.dataset.value !== value) badge.dataset.value = value
+        if (!badge.parentNode) {
+          badge.className = "peakBadge"
+          badge.setAttribute("aria-hidden", "true")
+          b.append(badge)
+        }
+      } else b.querySelector(".peakBadge")?.remove()
+      const detail = details.join(" · ")
+      if (detail && b.dataset.coverage !== detail) {
+        b.dataset.coverage = detail
+        b.title = name(stars[i]) + " · " + detail
+        b.setAttribute("aria-description", detail)
+      } else if (!detail && b.dataset.coverage) {
+        delete b.dataset.coverage
+        b.title = "Research " + name(stars[i])
+        b.removeAttribute("aria-description")
+      }
+    }
+  }
   let yaw = map.yaw,
     pitch = map.pitch,
     zoom = 1,
@@ -224,6 +272,7 @@ export async function mount(
       map.labels,
       map.coverage,
       map.radioCoverage,
+      map.cadencePeaks,
       paths.revision,
       map.star?.hostname,
       fit,
@@ -260,6 +309,7 @@ export async function mount(
       return
     }
     previous = state
+    updateRadioLabels()
     if (changed) {
       if (lastMatches !== map.planetMatches || lastTransits !== map.transits) {
         const affected = new Set([
@@ -420,30 +470,6 @@ export async function mount(
         next.add(i)
       }
       const coverage = map.radioCoverage && paths.coverage.get(s.hostname)
-      if (coverage) {
-        const detail =
-          coverage.measured +
-          "/" +
-          coverage.windows +
-          " windows analyzed · " +
-          (coverage.probes ? fleetSummary(coverage) : "No active probes") +
-          " · " +
-          coverage.eligible +
-          " available to verify"
-        if (b.dataset.coverage !== detail) {
-          b.dataset.coverage = detail
-          b.title = name(s) + " · " + detail
-          b.setAttribute("aria-description", detail)
-          b.style.setProperty(
-            "--measured",
-            (100 * coverage.measured) / coverage.windows + "%",
-          )
-        }
-      } else if (b.dataset.coverage) {
-        delete b.dataset.coverage
-        b.title = "Research " + name(s)
-        b.removeAttribute("aria-description")
-      }
       const cls =
         (on ? "selected " : label ? "label " : "") +
         (map.coverage && seen ? "visited " : "") +

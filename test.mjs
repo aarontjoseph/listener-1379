@@ -1,3 +1,21 @@
+test("cadence strength ranks retained hits once per star within the selected range", async () => {
+  const { campaignCoverage } = await import("./standings.ts")
+  const run = (id, snr, hits = 1, player = "A") => ({
+    id, player, at: id, result: { hits, snr, method: "cadence-1" },
+  })
+  const network = {
+    player: "C", active: [],
+    runs: [run(0, 900), run(256, 500, 0), run(259, 42), run(258, 42),
+      run(258, 42, 1, "B"), run(257, 30), run(260, Infinity), run(265, 90)],
+  }
+  const { rows } = campaignCoverage(network)
+  assert.equal(rows.get("HIP 35136").peak, undefined)
+  assert.deepEqual(rows.get("51 Peg").peak, { id: 258, snr: 42 })
+  assert.deepEqual(rows.get("Gl 49").peak, { id: 265, snr: 90 })
+  assert.deepEqual(campaignCoverage(network, { start: 256, end: 258 }).rows.get("51 Peg").peak,
+    { id: 257, snr: 30 })
+})
+
 test("sky coverage counts distinct windows and separates active repeats from new work", async () => {
   const { campaignCoverage, fleetSummary } = await import("./standings.ts")
   const run = (id, player, hits = 1) => ({
