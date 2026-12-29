@@ -103,6 +103,7 @@ const repeatFilters = {
 type RepeatFilter = keyof typeof repeatFilters
 const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const scanLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100, 200, 400]
+const matchGoals = [1, 2, 3]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
 const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
@@ -1225,9 +1226,12 @@ export function useSurvey(
   const [requireUnmatched, setRequireUnmatched] = useState(false)
   const [wideStop, setWideStop] = useState(false)
   const [stopOnPublished, setStopOnPublished] = useState(false)
+  const [matchGoal, setMatchGoal] = useState(1)
   const [rapid, setRapid] = useState(false)
   const [stopWhenHidden, setStopWhenHidden] = useState(false)
   const runMatches = useRef(new Set<Star>())
+  const publishedCount = () =>
+    Array.from(runMatches.current).filter((star) => published.has(star)).length
   const runScreens = useRef(new Set<Star>())
   const runTransits = useRef(new Map<Star, Transit>())
   const radioReceipts = useRef(new Map<number, RunReceipt>())
@@ -2169,8 +2173,10 @@ export function useSurvey(
           if (
             activeAuto.current &&
             stopOnPublished &&
+            !usesRadio(automatic) &&
             automatic !== "TESS" &&
-            published.has(s)
+            published.has(s) &&
+            publishedCount() >= matchGoal
           )
             publishedStop.current = true
         }
@@ -2562,7 +2568,9 @@ export function useSurvey(
     if (records !== current.current) return
     if (publishedStop.current) {
       if (!waiting.current.some((t) => t.automatic))
-        stopAuto("Stopped on a published radius match")
+        stopAuto(matchGoal === 1
+          ? "Stopped on a published radius match"
+          : "Reached goal of " + matchGoal + " published radius matches")
       return
     }
     if (flaggedWindow.current !== null) {
@@ -2793,6 +2801,9 @@ export function useSurvey(
     wideStop,
     setWideStop,
     stopOnPublished,
+    matchGoal,
+    setMatchGoal,
+    publishedCount: publishedCount(),
     rapid,
     setRapid,
     setStopOnPublished,
@@ -3140,6 +3151,7 @@ function scanPreset(a: Controls) {
     hidden: a.stopWhenHidden,
     rapid: catalog && a.rapid,
     published: catalog && a.stopOnPublished,
+    matchGoal: catalog && a.stopOnPublished ? a.matchGoal : 1,
     estimates: mode === "Matches" && a.includeEstimates,
     center: mode === "Nearby" ? (a.center?.hostname ?? "") : "",
     radius: mode === "Nearby" ? a.radius : 10,
@@ -3178,6 +3190,7 @@ function applyScanPreset(
       ? !team
       : p.mode === "Registry" ? !repeats : !presetModes.includes(p.mode)) ||
     !scanLimits.includes(p.limit) ||
+    (p.matchGoal !== undefined && !matchGoals.includes(p.matchGoal)) ||
     !scanMinutes.includes(p.minutes) ||
     (p.mode === "Watch" && !p.minutes) ||
     !radii.includes(p.radius) ||
@@ -3224,6 +3237,7 @@ function applyScanPreset(
   } else if (p.mode !== "TESS") {
     a.setRapid(p.rapid)
     a.setStopOnPublished(p.published)
+    a.setMatchGoal(p.matchGoal ?? 1)
     if (p.mode === "Matches") a.setIncludeEstimates(p.estimates)
     if (p.mode === "Nearby") {
       a.setCenter(center ?? null)
@@ -4389,6 +4403,9 @@ export function Survey({
             : scanMode === "TESS"
               ? a.tessTargets.filter((t) => !a.queue.includes(t))
               : a.suggestions
+  const remainingPublished = a.stopOnPublished && !a.auto
+    ? targets.filter(t => published.has(t)).length
+    : 0
   const planBeforeApproval =
     mode === "AI" &&
     !a.credits &&
@@ -5308,10 +5325,42 @@ export function Survey({
                   type="checkbox"
                   checked={a.stopOnPublished}
                   disabled={!!a.queue.length}
-                  onChange={(e) => a.setStopOnPublished(e.target.checked)}
+                  onChange={(e) => {
+                    setAutoAI(false)
+                    a.setStopOnPublished(e.target.checked)
+                    if (!e.target.checked) a.setMatchGoal(1)
+                  }}
                 />
-                Stop on first match with a published radius
+                {a.matchGoal === 1
+                  ? "Stop on first match with a published radius"
+                  : "Stop at the published radius match goal"}
               </label>
+              {a.stopOnPublished && (
+                <>
+                  <label>
+                    Matching systems to find
+                    <select
+                      disabled={!!a.queue.length}
+                      value={a.matchGoal}
+                      onChange={(e) => {
+                        setAutoAI(false)
+                        a.setMatchGoal(Number(e.target.value))
+                      }}
+                    >
+                      {matchGoals.map(n => <option key={n}>{n}</option>)}
+                    </select>
+                  </label>
+                  <p>
+                    Each system counts once. Estimated radii alone do not count.
+                    Assigned probes finish even after the goal is reached.
+                    {remainingPublished < a.matchGoal &&
+                      " Goal exceeds the remaining published matches in this selection (" +
+                      remainingPublished + ")."}
+                    {a.scanLimit > 0 && a.scanLimit < a.matchGoal &&
+                      " Your scan limit is lower than this goal."}
+                  </p>
+                </>
+              )}
             </>
           )}
           {(scanMode === "Radio" || scanMode === "Priority") && (
@@ -5504,6 +5553,11 @@ export function Survey({
             </p>
           )}
           {reviewSummary}
+          {a.stopOnPublished && !usesRadio(a.auto) && a.auto !== "TESS" && (
+            <p role="status">
+              Published radius matches · {a.publishedCount} of {a.matchGoal} systems
+            </p>
+          )}
           {usesRepeats(a.auto) && a.firstRepeatOnly && <p>First repeats only</p>}
           {usesRepeats(a.auto) &&
             a.repeatFilter !== "all" && (

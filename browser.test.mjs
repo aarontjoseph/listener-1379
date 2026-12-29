@@ -6946,6 +6946,48 @@ test(
       },
     )
     await t.test(
+      "published match goals count systems per run and restore without AI approval",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.addInitScript(() => localStorage.setItem("probes", "1"))
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Matches")
+        await p.getByLabel("Stop on first match with a published radius").check()
+        const goal = p.getByLabel("Matching systems to find")
+        const consent = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await goal.inputValue(), "1")
+        await consent.check()
+        await goal.selectOption("3")
+        assert.equal(await consent.isChecked(), false)
+        await goal.selectOption("2")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        await limit.selectOption("1")
+        await p.getByText(/Your scan limit is lower/).waitFor()
+        await limit.selectOption("5")
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await goal.selectOption("1")
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.equal(await goal.inputValue(), "2")
+        const start = p.getByText("Auto scan", { exact: true })
+        await start.click()
+        await p.getByText(/Published radius matches · 1 of 2 systems/).waitFor()
+        await p.getByText(/Reached goal of 2 published radius matches · 2 scanned/).waitFor()
+        assert.equal(await p.getByLabel("Inspect a match from this run").locator("option").count(), 3)
+        await p.getByText(/Goal exceeds the remaining published matches in this selection \(1\)/).waitFor()
+        await limit.selectOption("1")
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.equal(await p.getByLabel("Inspect a match from this run").locator("option").count(), 2)
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "published match stop drains assigned probes and isolates the next run's shortlist",
       async () => {
         const p = await page(390, 844)

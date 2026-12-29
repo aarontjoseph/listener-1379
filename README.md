@@ -118,7 +118,9 @@ Probes accelerate along the displayed arc from Sol. Radio probes launch once the
 
 When a destination overlaps Sol in the current view, the probe follows a short loop so you can still see the launch. These arcs show active research assignments. Their shape and duration do not represent physical trajectories or travel times.
 
-During automatic planet screening, **Stop on first match with a published radius** stops new launches when a qualifying system finishes. Already assigned probes finish their work. Estimated radii alone never trigger a stop. Use **Inspect a system** to focus the map on a match without launching another probe. The list ranks systems with published matches first and resets on the next run or reload.
+During automatic planet screening, enable **Stop on first match with a published radius** and choose a goal of 1, 2 or 3 matching systems. Each system counts once, even if multiple planets qualify. Estimated radii alone never count toward the goal. New launches stop when the goal is met. Already assigned probes finish their work, so the shortlist can be longer. Scan and time limits can end a run earlier. Listener warns when the selected region or list has too few remaining matches. A scan preset saves the goal, and each run starts its count at zero. Changing the goal clears the automatic AI checkbox.
+
+Use **Inspect a system** to focus the map on a match without launching another probe. The list ranks systems with published matches first and resets on the next run or reload.
 
 Choose **Download this run’s matches** after the probes finish, or **Log → Download planet matches** for your entire history. The JSON includes host names, radius sources, orbital periods, starlight, distances and screening thresholds. It reveals which matching systems you visited. AI reviews, notes and pilot details stay out of this export.
 
