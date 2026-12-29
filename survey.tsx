@@ -4,7 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { archiveMatch, matchesRepeat } from "./radio-review"
+import { archiveMatch, matchesRepeat, widePeak } from "./radio-review"
 import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
 import { checkedPoints, same } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
@@ -1199,7 +1199,7 @@ export function useSurvey(
     usesRepeats(mode) && firstRepeatOnly && !supportsFirstRepeat
   const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
   const shortlist = selection?.flags
-  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "before sign-in">()
+  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "signal map" | "before sign-in">()
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
@@ -2356,13 +2356,35 @@ export function useSurvey(
     choose(s)
     add([s])
   }
-  const { rows: coverage, checks: verificationIds } = useMemo(
+  const [widePeaks, setWidePeaks] = useState(false)
+  const { rows: allCoverage, checks: verificationIds } = useMemo(
     () => campaignCoverage(network.network),
     [network.network],
   )
+  const coverage = useMemo(() => {
+    if (!widePeaks) return allCoverage
+    const rows = new Map(allCoverage)
+    for (const [host, row] of rows) {
+      rows.set(host, { ...row, peak: undefined })
+    }
+    for (const { id, result } of network.network.runs) {
+      if (!("snr" in result) || result.method !== "cadence-1") continue
+      const peak = widePeak(id, result)
+      const row = rows.get(hostFor(id))
+      if (peak && row && (!row.peak || peak.snr > row.peak.snr ||
+          (peak.snr === row.peak.snr && id < row.peak.id))) row.peak = peak
+    }
+    return rows
+  }, [widePeaks, allCoverage, network.network])
   const firstChecks = useMemo(
     () => supportsFirstRepeat ? verificationWindows(network.network, true) : [],
     [network.network, supportsFirstRepeat],
+  )
+  const eligiblePeaks = useMemo(
+    () => (firstRepeatOnly ? firstChecks : verificationIds).filter(
+      id => coverage.get(hostFor(id))?.peak?.id === id,
+    ),
+    [coverage, firstRepeatOnly, firstChecks, verificationIds],
   )
   const openHosts = new Set(
     [...coverage].filter(([, row]) => row.free).map(([host]) => host),
@@ -2705,7 +2727,7 @@ export function useSurvey(
   ])
   function planRepeats(
     packet: ReturnType<typeof registry>,
-    source: "Investigations" | "alerts" | "Leaderboard" = "Investigations",
+    source: "Investigations" | "alerts" | "Leaderboard" | "signal map" = "Investigations",
   ) {
     if (waiting.current.length || activeAuto.current || reviewing) return
     const selected = repeatSelection(packet)
@@ -2720,7 +2742,7 @@ export function useSurvey(
     reportRegistry("")
     setCampaign("")
     setRadioFocus(null)
-    setRepeatFilter("all")
+    setRepeatFilter(source === "signal map" && widePeaks ? "no-control-100" : "all")
     scanType("Registry")
     choose(stars.find((star) => star.hostname === hostFor(first)) ?? null)
     return flags
@@ -2877,6 +2899,15 @@ export function useSurvey(
     registrySource,
     plannedChecks: scopedChecks,
     planRepeats,
+    widePeaks,
+    setWidePeaks,
+    eligiblePeaks,
+    planPeaks() {
+      if (!network.ready || network.offline || !eligiblePeaks.length) return
+      const selected = new Set(eligiblePeaks)
+      const rows = network.network.runs.filter(r => selected.has(r.id))
+      return planRepeats(registry(rows), "signal map")
+    },
     downloadPlannedChecks() {
       if (
         scanMode !== "Registry" ||
@@ -6687,9 +6718,18 @@ export function Survey({
                       </p>
                     )}
                     {map.cadencePeaks && coverage.peak && (
-                      <button onClick={() => show("Inspect/" + coverage.peak!.id)}>
-                        Inspect peak #{coverage.peak.id + 1} · S/N {coverage.peak.snr.toFixed(2)}
-                      </button>
+                      <>
+                        {coverage.peak.frequencyMHz !== undefined && (
+                          <p>
+                            {coverage.peak.frequencyMHz.toFixed(6)} MHz · No other control within ±100 Hz.
+                            Other sequences with controls within ±600 Hz · {coverage.peak.controls600}.
+                            The window’s strongest hit may differ.
+                          </p>
+                        )}
+                        <button onClick={() => show("Inspect/" + coverage.peak!.id)}>
+                          Inspect peak #{coverage.peak.id + 1} · S/N {coverage.peak.snr.toFixed(2)}
+                        </button>
+                      </>
                     )}
                     {firstCheck !== undefined && !a.auto && (
                       <>

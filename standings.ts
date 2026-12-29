@@ -19,7 +19,7 @@ export type Coverage = {
   repeated: number
   eligible: number
   evidence?: number
-  peak?: { id: number; snr: number }
+  peak?: { id: number; snr: number; frequencyMHz?: number; controls600?: number }
 }
 // Leased repeats consume verification slots but never increase sky coverage.
 export function campaignCoverage(

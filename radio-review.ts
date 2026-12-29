@@ -64,6 +64,25 @@ export function wideControlHits(id: number, result: { hits: number }) {
   return row.hits.filter((hit) => hit.controlMatchesWithin100Hz === 0)
 }
 
+// A control-filtered map must rank the qualifying hit itself. Require the
+// archived headline measurement to agree before joining diagnostic rows.
+export function widePeak(id: number, result: {
+  hits: number; snr: number | null; frequency: number | null; drift: number | null
+}) {
+  const row = byId.get(id)
+  if (!row?.hits.length || row.hits.length !== result.hits) return
+  const top = row.hits.reduce((a, b) => b.snr > a.snr ? b : a)
+  if (top.snr !== result.snr || top.frequencyMHz !== result.frequency ||
+      top.driftHzPerSecond !== result.drift) return
+  const eligible = wideControlHits(id, result)
+  if (!eligible.length) return
+  const best = eligible.reduce((a, b) => b.snr > a.snr ? b : a)
+  return {
+    id, snr: best.snr, frequencyMHz: best.frequencyMHz,
+    controls600: best.controlMatchesWithin600Hz,
+  }
+}
+
 // A stricter follow-up selection for cadence data only. Keep the standard
 // 10 Hz archive label unchanged for reports, scoring and default comparisons.
 export function matchesRepeat(

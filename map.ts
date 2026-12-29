@@ -170,6 +170,8 @@ export async function mount(
       if (peak) {
         const value = "S/N " + peak.snr.toFixed(2)
         details.push("Retained " + value, "#" + (peak.id + 1))
+        if (peak.frequencyMHz !== undefined)
+          details.push(peak.frequencyMHz.toFixed(6) + " MHz · no control within ±100 Hz")
         const badge = b.querySelector<HTMLElement>(".peakBadge") ?? document.createElement("span")
         if (badge.dataset.value !== value) badge.dataset.value = value
         if (!badge.parentNode) {

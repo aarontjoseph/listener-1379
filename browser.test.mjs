@@ -4554,6 +4554,53 @@ test(
       },
     )
     await t.test(
+      "signal map repeats only frozen eligible peaks after the layer changes",
+      async () => {
+        const p = await page(1440, 900)
+        const before = reviews.length
+        const player = "Checker"
+        const runs = [262, 285, 288, 297].map(id => ({
+          id, at: id, player: "Other", probe: "Scout", points: 10,
+          result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+        }))
+        const claims = []
+        await p.route(origin + "/api/state", r => r.fulfill({ json: {
+          player, runs, firstRepeatClaims: true, active: [], reviews: [], leaderboard: [],
+        } }))
+        await p.route(origin + "/api/claim", r => {
+          const { firstRepeatId: id, probe } = r.request().postDataJSON()
+          claims.push(id)
+          return r.fulfill({ json: { id, player, probe, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", r => {
+          const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        await p.getByLabel("First repeats only").check()
+        const layers = p.getByText("Map layers", { exact: true })
+        const wide = p.getByText("Exclude control matches within ±100 Hz", { exact: true })
+        await layers.click()
+        await p.getByText("Cadence signal strength", { exact: true }).click()
+        await p.getByText("Plan peak repeats · 3").waitFor()
+        await wide.click()
+        await p.getByText("Plan peak repeats · 2").click()
+        await p.getByText(/2 flags from signal map · 2 eligible/).waitFor()
+        assert.ok(await p.getByLabel("First repeats only").isChecked())
+        await layers.click()
+        await wide.click()
+        await p.locator("article").getByTitle("Close", { exact: true }).click()
+        assert.deepEqual(claims, [])
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        assert.deepEqual(claims.sort(), [262, 288])
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "cadence strength layer centers a retained hit and opens its exact evidence without a claim",
       async () => {
         const p = await page(390, 844)
@@ -4562,7 +4609,7 @@ test(
           if (r.method() !== "GET") posts.push(r.url())
         })
         const runs = [262, 285, 288, 262].map((id, index) => ({
-          id, player: "Pilot" + index, at: index, probe: "Scout",
+          id, player: index === 3 ? "Viewer" : "Pilot" + index, at: index, probe: "Scout",
           points: index === 3 ? 25 : 10,
           result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
         }))
@@ -4593,6 +4640,24 @@ test(
         await strength.click()
         await badge.waitFor({ state: "detached" })
         assert.equal(await marker.getAttribute("aria-description"), null)
+        await strength.click()
+        const wide = p.getByText("Exclude control matches within ±100 Hz", { exact: true })
+        await wide.click()
+        await p.waitForFunction(() => document.querySelector('.markers [aria-label="51 Peg"] .peakBadge')
+          ?.dataset.value === "S/N 10.63")
+        await p.getByText("Center on HIP 23311 · S/N 23.76 · #289", { exact: true }).click()
+        await p.getByText(/1559.472600 MHz .*No other control within ±100 Hz/).waitFor()
+        await p.getByText(/Other sequences with controls within ±600 Hz · 3/).waitFor()
+        await layers.click()
+        await p.getByText("Plan peak repeats · 1", { exact: true }).click()
+        await p.getByText(/1 flag from signal map · 1 eligible/).waitFor()
+        assert.equal(await p.getByLabel("Repeat checks").inputValue(), "no-control-100")
+        await layers.click()
+        await wide.click()
+        await p.locator("article").getByTitle("Close", { exact: true }).click()
+        assert.equal(await p.getByLabel("Repeat checks").inputValue(), "no-control-100")
+        await p.getByText("Eligible windows · 1").click()
+        await p.getByText("HIP 23311 · #289", { exact: true }).waitFor()
         assert.deepEqual(posts, [])
         await p.close()
       },

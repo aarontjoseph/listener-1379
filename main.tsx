@@ -72,6 +72,7 @@ function App() {
   const saved = useMemo(() => bookmarks ?? [], [bookmarks])
   const selected = s && saved.includes(s.hostname)
   const actions = useSurvey(research, choose, saved)
+  const [peakError, setPeakError] = useState(false)
   const peaks = useMemo(() => [...actions.coverage].flatMap(([host, row]) =>
     row.peak ? [{ host, ...row.peak }] : []
   ).sort((a, b) => b.snr - a.snr || a.id - b.id), [actions.coverage])
@@ -582,13 +583,44 @@ function App() {
                       per star in analyzed cadence windows. Strong interference can
                       survive these checks. S/N cannot predict life.
                     </p>
+                    <button aria-pressed={actions.widePeaks}
+                      onClick={() => actions.setWidePeaks(!actions.widePeaks)}>
+                      Exclude control matches within ±100 Hz
+                      {actions.widePeaks && <Check />}
+                    </button>
+                    {actions.widePeaks && (
+                      <p>
+                        Only hits without a match in other sequences’ control pointings
+                        within ±100 Hz are ranked. Wider matches can still occur.
+                      </p>
+                    )}
                     {!actions.ready || actions.offline ? <p>Radio coverage unavailable.</p>
-                      : !peaks.length ? <p>No retained cadence hits yet.</p>
+                      : !peaks.length ? <p>No retained cadence hits in this selection.</p>
                       : peaks.map(({ host, id, snr }) => (
                         <button key={host} onClick={() => choose(stars.find(t => t.hostname === host)!)}>
                           Center on {host} · S/N {snr.toFixed(2)} · #{id + 1}
                         </button>
                       ))}
+                    {actions.ready && !actions.offline && actions.eligiblePeaks.length > 0 && (
+                      <>
+                        <button disabled={!!actions.auto || !!actions.queue.length || actions.reviewing}
+                          onClick={() => {
+                            try {
+                              setPeakError(!actions.planPeaks())
+                            } catch {
+                              setPeakError(true)
+                            }
+                          }}>
+                          Plan peak repeats · {actions.eligiblePeaks.length}
+                        </button>
+                        <p>
+                          Prepare one eligible window per displayed star. This replaces
+                          the repeat plan without launching probes or enabling AI.
+                          {actions.firstRepeatOnly && " First repeats only."}
+                        </p>
+                        {peakError && <p role="alert">Could not prepare repeats. Refresh Network and try again.</p>}
+                      </>
+                    )}
                   </>
                 )}
                 <button aria-pressed={actions.tessLayer}

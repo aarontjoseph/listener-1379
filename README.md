@@ -589,6 +589,10 @@ Keep window IDs stable. The SQLite server rejects an unexpected hit archive dige
 
 ### Radio coverage on the map
 
+Under **Cadence signal strength**, choose **Exclude control matches within ±100 Hz** to rank individual retained hits against control pointings in other archived sequences. A weaker hit can replace the strongest one. For example, in window 289 the displayed S/N changes from 24.20 to 23.76. The selected hit at 1559.472600 MHz still has control matches in three sequences within ±600 Hz. Different epochs and interference limit interpretation.
+
+Choose **Plan peak repeats** to prepare the displayed windows you can verify, at most one per star. The plan preserves the chosen control filter and any **First repeats only** setting. Later map changes leave that list intact. Planning clears automatic AI consent. Start **Auto scan** separately to repeat the full windows.
+
 Choose **Map layers → Cadence signal strength** to rank stars by the highest retained signal-to-noise ratio (S/N) in their analyzed cadence windows. A gold bar marks each star with a retained hit. Center on a star and choose **Inspect peak** to open the corresponding window and its controls without launching a scan. The S/N comes from the first target pointing. Repeats add no weight. This view excludes rejected hits and the separate HIP 35136 analysis. Strong interference can survive the controls, so high S/N does not establish the source.
 
 On networks with exclusive first repeats, select a radio star and choose **First repeat #… · No AI** to check the oldest eligible flag there. This numerical scan requests only the displayed window and uses no model tokens. If another pilot claims it first, Listener refreshes coverage without substituting another window. A repeat checks the original data for reproducibility.
