@@ -437,6 +437,7 @@ import {
   pairedVisits,
   visitSensitivity,
   phaseComparison,
+  phaseBackground,
 } from "./dimming.ts"
 import pi27 from "./tess-261136679-s27.json" with { type: "json" }
 import pi28 from "./tess-261136679-s28.json" with { type: "json" }
@@ -486,10 +487,34 @@ test("TESS phase comparison handles wraparound, missing bins and tied maxima", (
   assert.equal(phaseComparison([1, Infinity], 0), null)
   assert.equal(phaseComparison([-3, null, -1], 0).gainPpm, 2)
 })
+test("TESS background counts each opposite pair once, wraps exclusions and skips gaps", () => {
+  const bins = Array(28).fill(0)
+  bins[0] = -4
+  bins[5] = bins[9] = bins[27] = 1000
+  bins[6] = 4
+  bins[21] = -3
+  bins[8] = null
+  const result = phaseBackground(Object.freeze(bins), 0)
+  assert.deepEqual(result, {
+    excludedRadius: 5, referenceGapPpm: 4, compared: 2, missing: 1,
+    atLeastReference: 1, medianGapPpm: 4, maxGapPpm: 4,
+  })
+  assert.deepEqual(phaseBackground(bins, 14), result)
+  assert.deepEqual(phaseBackground([...bins.slice(1), bins[0]], 27), result)
+  assert.equal(phaseBackground(bins, 22), null)
+  assert.equal(phaseBackground(bins, 0.5), null)
+  assert.equal(phaseBackground(bins.slice(1), 0), null)
+  assert.equal(phaseBackground(Array(22).fill(1), 0), null)
+  assert.equal(phaseBackground([Infinity, ...bins.slice(1)], 0), null)
+})
 test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
   const curves = [lhs, lhs27, lhs28]
   const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
   const red = compareSectors("LHS 3844", curves)
+  assert.deepEqual([...pi, ...red].map(({ bins, peak }) => {
+    const result = phaseBackground(bins, peak)
+    return [result.compared, result.atLeastReference, Math.round(result.maxGapPpm)]
+  }), [[49, 0, 32], [49, 4, 497], [49, 0, 53], [11, 0, 324], [11, 0, 419], [11, 0, 460]])
   for (const [i, row] of [...pi, ...red].entries()) {
     const result = phaseComparison(row.bins, row.peak)
     const max = Math.max(...row.bins.filter(v => v !== null))

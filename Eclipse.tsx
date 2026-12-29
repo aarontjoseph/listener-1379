@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { compareSectors, photometry, hasLightCurve, visitSensitivity, phaseComparison } from "./dimming"
+import { compareSectors, photometry, hasLightCurve, visitSensitivity, phaseComparison, phaseBackground } from "./dimming"
 import { same } from "./replay.mjs"
 
 export type Transit = {
@@ -152,6 +152,41 @@ function VisitCheck({ pairs }: {
     </details>
   )
 }
+function PhaseBackground({ bins, peak }: Pick<Transit, "bins" | "peak">) {
+  const check = phaseBackground(bins, peak)
+  if (!check) return <p>Insufficient data for other half-orbit comparisons.</p>
+  const rows = [
+    { label: "Reference", value: check.referenceGapPpm, color: "#ffbd54" },
+    { label: "Other median", value: check.medianGapPpm, color: "#77ebdc" },
+    { label: "Other largest", value: check.maxGapPpm, color: "#77ebdc" },
+  ]
+  const scale = Math.max(check.referenceGapPpm, check.maxGapPpm) || 1
+  return (
+    <section aria-label="Half-orbit background">
+      <strong>Absolute differences · ppm</strong>
+      <svg viewBox="0 0 265 66" role="img"
+        aria-label={rows.map(row => row.label + " " + row.value.toFixed(1) + " ppm").join(", ")}>
+        {rows.map(({ label, value, color }, i) => (
+          <g key={label} transform={`translate(0 ${i * 21})`}>
+            <text x="5" y="15" fill="#c5d8eb" fontSize="10">{label}</text>
+            <rect x="86" y="7" width={122 * value / scale} height="8" fill={color} />
+            <text x="259" y="15" textAnchor="end" fill={color} fontSize="10">{value.toFixed(1)}</text>
+          </g>
+        ))}
+      </svg>
+      <p>
+        {check.atLeastReference} of {check.compared} other half-orbit pairs have
+        an absolute difference at least as large as the reference.
+        {check.missing > 0 && " Incomplete pairs skipped · " + check.missing + "."}
+      </p>
+      <p>
+        Each pair compares pooled phase bins. We exclude the reference, its
+        opposite and five bins on either side of both. Sampling varies and nearby
+        bins share data. These counts cannot establish significance.
+      </p>
+    </section>
+  )
+}
 export function Eclipse({ report }: { report: Transit }) {
   return <Comparison key={report.host} report={report} />
 }
@@ -281,6 +316,7 @@ function Comparison({ report }: { report: Transit }) {
                     the phase from sector 1. Bin separation alone cannot establish
                     a transit timing change.
                   </p>
+                  <PhaseBackground bins={active.bins} peak={active.peak} />
                 </div>
               )}
             </>

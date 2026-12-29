@@ -65,6 +65,43 @@ export function phaseComparison(bins: (number | null)[], reference: number) {
   }
 }
 
+// Compare pooled phase bins, not individual visits. Each unordered pair of
+// opposite phases occurs once. Folding the index modulo half the grid also
+// wraps the exclusion zone around both the reference and its control.
+export function phaseBackground(bins: readonly (number | null)[], reference: number) {
+  const half = bins.length / 2
+  const excludedRadius = 5
+  if (!Number.isInteger(half) || !Number.isInteger(reference) ||
+      reference < 0 || reference >= bins.length ||
+      bins.some(value => value !== null && !Number.isFinite(value))) return null
+  const opposite = (reference + half) % bins.length
+  const a = bins[reference], b = bins[opposite]
+  if (a == null || b == null) return null
+  const referenceGapPpm = Math.abs(a - b)
+  if (!Number.isFinite(referenceGapPpm)) return null
+  const alternatives = []
+  let missing = 0
+  for (let i = 0; i < half; i++) {
+    const offset = Math.abs(i - reference % half)
+    if (Math.min(offset, half - offset) <= excludedRadius) continue
+    const left = bins[i], right = bins[i + half]
+    if (left == null || right == null) {
+      missing++
+      continue
+    }
+    const gap = Math.abs(left - right)
+    if (!Number.isFinite(gap)) return null
+    alternatives.push(gap)
+  }
+  if (!alternatives.length) return null
+  return {
+    excludedRadius, referenceGapPpm, compared: alternatives.length, missing,
+    atLeastReference: alternatives.filter(gap => gap >= referenceGapPpm).length,
+    medianGapPpm: median(alternatives),
+    maxGapPpm: Math.max(...alternatives),
+  }
+}
+
 // Pair each reference visit with the following half-orbit, even across phase zero.
 export function pairedVisits(
   depths: { time: number; depth: number }[],

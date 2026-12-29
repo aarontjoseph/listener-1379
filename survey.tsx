@@ -138,7 +138,7 @@ const usesRepeats = (mode: AutoMode) =>
   mode === "Watch"
 const usesRadio = (mode: AutoMode) => mode === "Radio" || usesRepeats(mode)
 import { analyzeLight, Eclipse, verifiedRun, type Transit } from "./Eclipse"
-import { hasLightCurve, visitSensitivity, phaseComparison } from "./dimming"
+import { hasLightCurve, visitSensitivity, phaseComparison, phaseBackground } from "./dimming"
 
 const props = new Map(planets.map((p) => [p.pl_name, p]))
 export function profile(s: Star) {
@@ -886,6 +886,7 @@ function transitMetrics(t: Transit) {
         sector: o.sector,
         phaseBin: o.peak,
         sectorPeakComparison: phaseComparison(o.bins, o.peak),
+        halfOrbitBackground: phaseBackground(o.bins, o.peak),
         binCount: o.bins.length,
         depthPpm: o.depth,
         oppositePpm: o.opposite,
@@ -940,7 +941,7 @@ function reviewPrompt(
   const guidance = radioMeasurement
     ? "HIP 35136 is a single GBT pointing, 2861 Hz bins without controls. When a measurement includes repeated hits, it compares three target pointings with three interleaved controls. "
     : report?.transit
-      ? "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. The range shows how the upper median varies when omitting one complete pair at a time at fixed phase. Do not interpret it as a confidence interval. The sector peak comparison shows the first deepest bin and its gain over the fixed bin. Bin separation alone cannot establish a timing change. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
+      ? "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. The range shows how the upper median varies when omitting one complete pair at a time at fixed phase. Do not interpret it as a confidence interval. The sector peak comparison shows the first deepest bin and its gain over the fixed bin. Bin separation alone cannot establish a timing change. Half-orbit background compares absolute differences of pooled opposite bins excluding five bins around each reference and control. Counts are descriptive, not significance estimates. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
       : "This planet screen contains no radio or biosignature evidence. Explain what measurements could change the priority for follow-up. "
   return (
     reviewInstructions +
