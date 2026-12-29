@@ -1,5 +1,5 @@
 import { count } from "./science.mjs"
-import { compute } from "./compute.mjs"
+import { createProbe } from "./compute.mjs"
 import { scope, contains, identity } from "./campaigns.mjs"
 import { hostFor, nextPrimary, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
@@ -508,7 +508,7 @@ export async function work({
     if (id !== undefined) picked.add(id)
     return id
   }
-  async function windowTask() {
+  async function windowTask(compute) {
     signal?.throwIfAborted()
     let repeatId = exact
       ? verifyWindow - 1
@@ -651,8 +651,6 @@ export async function work({
       const result = await compute(
         id,
         replayDir && slots > 1 ? bytes.slice(0) : bytes,
-        slots > 1,
-        signal,
       )
       signal?.throwIfAborted()
       if (selection && !selection.get(id)?.(result))
@@ -744,11 +742,12 @@ export async function work({
   // validated result keeps its place, while an empty claim gives it back.
   let reserved = 0
   async function probeLoop() {
+    const thread = createProbe(slots > 1, signal)
     try {
       while (!halted && capacity && reserved < limit && remainingMs()) {
         signal?.throwIfAborted()
         reserved++
-        if (!(await windowTask())) {
+        if (!(await windowTask(thread.compute))) {
           reserved--
           return
         }
@@ -758,6 +757,9 @@ export async function work({
     } catch (error) {
       halted = true
       throw error
+    } finally {
+      // Continuous workers release all threads before the idle poll delay.
+      await thread.close()
     }
   }
   // Use the same eligibility and pilot limits on restart and after idle

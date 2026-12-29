@@ -571,7 +571,7 @@ test("TESS sector 1 known transit benchmarks", () => {
 import assert from "node:assert/strict"
 import { slice } from "./data.mjs"
 import { work } from "./worker.mjs"
-import { compute } from "./compute.mjs"
+import { compute, createProbe } from "./compute.mjs"
 import { nextPrimary, hostFor } from "./cadence.mjs"
 test("unrestricted first passes rotate across available hosts and respect explicit targets", () => {
   const occupied = new Set()
@@ -588,6 +588,46 @@ test("unrestricted first passes rotate across available hosts and respect explic
   occupied.delete(258)
   assert.equal(nextPrimary(occupied, "Gl 49"), undefined)
   assert.equal(nextPrimary(occupied, "51 Peg"), 258)
+})
+test("one CPU probe reuses its thread across methods and closes on a bad checksum", async () => {
+  const threads = []
+  const track = worker => threads.push(worker)
+  process.on("worker", track)
+  const probe = createProbe(true)
+  try {
+    assert.equal(threads.length, 0)
+    const first = probe.compute(2, slice(2).buffer)
+    const extra = slice(3)
+    await assert.rejects(probe.compute(3, extra.buffer), /active measurement/)
+    assert.deepEqual(await first, analyze(slice(2), 2))
+    const scans = section(cadences, 262)
+    const bytes = new TextEncoder().encode(JSON.stringify(scans))
+    assert.deepEqual(await probe.compute(262, bytes.buffer), compare(scans, 262))
+    assert.equal(bytes.byteLength, 0)
+    assert.deepEqual(await probe.compute(3, extra.buffer), analyze(slice(3), 3))
+    assert.equal(threads.length, 1)
+    await assert.rejects(probe.compute(3, slice(2).buffer), /checksum/)
+    await assert.rejects(probe.compute(4, slice(4).buffer), /checksum/)
+  } finally {
+    process.off("worker", track)
+    await probe.close()
+  }
+  assert.equal(threads[0].threadId, -1)
+})
+test("cancelling a reused CPU probe never credits or transfers a later observation", async () => {
+  const controller = new AbortController()
+  const probe = createProbe(true, controller.signal)
+  try {
+    await probe.compute(2, slice(2).buffer)
+    const next = probe.compute(3, slice(3).buffer)
+    controller.abort()
+    await assert.rejects(next, { name: "AbortError" })
+    const skipped = slice(4)
+    await assert.rejects(probe.compute(4, skipped.buffer), { name: "AbortError" })
+    assert.ok(skipped.byteLength > 0)
+  } finally {
+    await probe.close()
+  }
 })
 test("CPU probes transfer inputs, reject corrupt observations and respect cancellation", async () => {
   const sample = slice(2)
