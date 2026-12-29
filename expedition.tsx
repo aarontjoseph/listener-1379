@@ -27,6 +27,7 @@ import {
   type Coverage,
   pilotProgress,
   rankContributions,
+  verificationWindows,
   standings,
   type Metric,
 } from "./standings"
@@ -1162,6 +1163,8 @@ export const pages = [
   "Account",
 ]
 function metricLabel(metric: Metric, value: number) {
+  if (metric === "firstRepeats")
+    return value + (value === 1 ? " first repeat" : " first repeats")
   if (metric === "stars")
     return value + (value === 1 ? " distinct star" : " distinct stars")
   if (metric === "unique")
@@ -1266,7 +1269,7 @@ export function Expedition({
 }: {
   coverage: ReadonlyMap<string, Coverage>
   focusHost: (host: string) => void
-  planRepeats: (packet: ReturnType<typeof registry>) => void
+  planRepeats: (packet: ReturnType<typeof registry>, source?: "Leaderboard") => void
   running: boolean
   page: string
   go: (p: string) => void
@@ -1312,6 +1315,11 @@ export function Expedition({
   const placement = leaders.find(
     (r) => r.player === (teams ? n.team : n.player),
   )
+  const firstRepeatIds = page === "Network" && tab === "Leaderboard" &&
+    metric === "firstRepeats" && n.firstRepeatClaims && !offline
+    ? verificationWindows(n, true).filter(id =>
+        !boardCampaign || identity(id).campaign === boardCampaign)
+    : []
   const [comparison, display] = useState<{
     id: number
     result: Comparison
@@ -2019,6 +2027,7 @@ export function Expedition({
                           </option>
                           <option value="firsts">First passes</option>
                           <option value="checks">Repeat checks</option>
+                          <option value="firstRepeats">First repeat checks</option>
                         </select>
                       </label>
                       <label>
@@ -2050,6 +2059,36 @@ export function Expedition({
                         in this view. Repeats add no new sky coverage.
                       </p>
                     )}
+                    {metric === "firstRepeats" && (
+                      <>
+                        <p>
+                          The first different pilot to repeat a flagged calculation
+                          earns this distinction. The repeat date sets the period.
+                          Tied timestamps share credit. No extra points or new
+                          telescope data.
+                        </p>
+                        {firstRepeatIds.length > 0 && (
+                          <>
+                            <button
+                              disabled={busy || running || !!mine}
+                              onClick={() => {
+                                try {
+                                  planRepeats(registry(firstRepeatIds.flatMap(id => jobs[id].runs)), "Leaderboard")
+                                } catch {
+                                  say("Could not prepare first repeats. Refresh Network and try again.")
+                                }
+                              }}
+                            >
+                              Plan first repeats · {firstRepeatIds.length}
+                            </button>
+                            <p>
+                              All unclaimed flags open to you in this campaign,
+                              regardless of age. Review them before launching probes.
+                            </p>
+                          </>
+                        )}
+                      </>
+                    )}
                     {metric === "reproduced" && (
                       <p>
                         Each first pass counts once after a different pilot
@@ -2074,7 +2113,7 @@ export function Expedition({
                       <div className="record" key={r.player}>
                         #{r.rank} {r.player}
                         <span>
-                          {(metric === "unique" || metric === "stars" || metric === "reproduced") && (
+                          {(metric === "unique" || metric === "stars" || metric === "reproduced" || metric === "firstRepeats") && (
                             <>{metricLabel(metric, r[metric])} · </>
                           )}
                           {metricLabel("firsts", r.firsts)} ·{" "}

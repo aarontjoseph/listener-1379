@@ -186,7 +186,7 @@ export function standings(
   )
 }
 
-export type Metric = "points" | "firsts" | "checks" | "unique" | "stars" | "reproduced"
+export type Metric = "points" | "firsts" | "checks" | "unique" | "stars" | "reproduced" | "firstRepeats"
 const levels = [
   [0, "Observer"],
   [10, "Listener"],
@@ -295,6 +295,16 @@ export function rankContributions(
 ) {
   const range = scope(campaign || undefined)
   if (!range) return []
+  // Find the earliest accepted check across the complete history. Otherwise
+  // a later check could become "first" when a period or team filter changes.
+  const originals = new Map(runs.filter(r => r.points === 10).map(r => [r.id, r]))
+  const earliest = new Map<number, number>()
+  for (const r of runs) {
+    const original = originals.get(r.id)
+    if (r.points !== 25 || !original || !r.player || r.player === original.player ||
+        r.at < original.at) continue
+    earliest.set(r.id, Math.min(earliest.get(r.id) ?? Infinity, r.at))
+  }
   const scoped = runs.filter(
     (r) => contains(range, r.id) && (!days || r.at >= now - days * 86400000),
   )
@@ -309,7 +319,7 @@ export function rankContributions(
   }
   const evidence = new Map<
     string,
-    { unique: Set<number>; reproduced: Set<number>; selected: Set<number> }
+    { unique: Set<number>; reproduced: Set<number>; firstRepeats: Set<number>; selected: Set<number> }
   >()
   for (const r of scoped) {
     const key = teams ? r.team : r.player
@@ -317,6 +327,7 @@ export function rankContributions(
     const entry = evidence.get(key) ?? {
       unique: new Set<number>(),
       reproduced: new Set<number>(),
+      firstRepeats: new Set<number>(),
       selected: new Set<number>(),
     }
     entry.unique.add(r.id)
@@ -326,12 +337,16 @@ export function rankContributions(
       witnesses &&
       (witnesses.size > 1 || !witnesses.has(r.player))
     if (reproduced) entry.reproduced.add(r.id)
+    const firstRepeat = r.points === 25 && earliest.get(r.id) === r.at &&
+      r.player !== originals.get(r.id)?.player
+    if (firstRepeat) entry.firstRepeats.add(r.id)
     if (
       metric === "points" ||
       metric === "unique" ||
       metric === "stars" ||
       (metric === "firsts" && r.points === 10) ||
       (metric === "checks" && r.points === 25) ||
+      (metric === "firstRepeats" && firstRepeat) ||
       (metric === "reproduced" && reproduced)
     )
       entry.selected.add(r.id)
@@ -339,7 +354,7 @@ export function rankContributions(
   }
   const rows = standings(scoped, 0, teams, now)
     .map((row) => {
-      const { unique, reproduced, selected } = evidence.get(row.player)!
+      const { unique, reproduced, firstRepeats, selected } = evidence.get(row.player)!
       // Count validated windows once per host even when several teammates
       // repeat the same observation. Keep all window IDs for inspection.
       const hosts = new Map<string, number>()
@@ -353,6 +368,7 @@ export function rankContributions(
         stars: hosts.size,
         hosts: [...hosts].sort(([a], [b]) => a.localeCompare(b)),
         reproduced: reproduced.size,
+        firstRepeats: firstRepeats.size,
         windowIds: [...selected].sort((a, b) => a - b),
       }
     })

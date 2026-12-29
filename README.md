@@ -637,6 +637,8 @@ In **Network → Leaderboard**, rank pilots or teams by points, first passes, re
 
 **Distinct windows** counts each observation window once for a pilot or team, including when several teammates checked the same data. **Reproduced first passes** credits the original pilot and their team at submission time once a different account has repeated the calculation. Both submissions must fall in the selected period. A repeat confirms the calculation on the same data. It supplies no independent telescope observation or additional points for the original pilot.
 
+**First repeat checks** recognizes the earliest accepted repeat by a different pilot for each window. The repeat date determines the period even when the original measurement is older. Equal timestamps share credit, with each team counted once per window. No extra points are awarded. Choose **Plan first repeats** to bring unclaimed flags from that campaign into the star cloud. This includes older flags regardless of the leaderboard period. The plan enables **First repeats only** on supported networks. Review the selection and choose **Auto scan** to start.
+
 Choose **View windows** on a ranking to inspect its contributing evidence. A team can receive credit for several checks on a window, which appears only once in this list. Select the host and window number to see the underlying observation, replay it or download its provenance.
 
 ## ChatGPT plan access

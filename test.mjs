@@ -5272,6 +5272,39 @@ test("distinct and reproduced windows retain evidence across group changes witho
   assert.deepEqual(board("reproduced", true, 0, "hip35136-v1"), [])
   assert.deepEqual(board("unique", true, 7, "cadence-v1")[0].windowIds, [262])
 })
+test("first repeat standings keep the earliest witnesses across periods and teams", async () => {
+  const { rankContributions } = await import("./standings.ts")
+  const now = Date.now()
+  const entry = (id, player, team, age, points = 25) =>
+    ({ id, player, team, points, at: now - age * 86400000 })
+  const runs = [
+    entry(262, "Late", "Blue", 0),
+    entry(262, "First", null, 8),
+    entry(262, "Source", "Red", 10, 10),
+    entry(288, "Source", "Red", 20, 10),
+    entry(288, "Source", "Red", 6),
+    entry(288, "A", "Gold", 3),
+    entry(288, "B", "Gold", 3),
+    entry(288, "C", "Green", 3),
+    entry(2, "Source", "Blue", 5, 10),
+    entry(2, "A", "Silver", 4),
+    entry(6, "Orphan", "Red", 1),
+  ]
+  const board = (teams, days, campaign = "") =>
+    rankContributions(runs, days, teams, campaign, "firstRepeats", now)
+      .map(r => [r.player, r.rank, r.firstRepeats, r.windowIds])
+  assert.deepEqual(board(false, 7), [
+    ["A", 1, 2, [2, 288]], ["B", 2, 1, [288]], ["C", 2, 1, [288]],
+  ])
+  assert.deepEqual(board(true, 0, "cadence-v1"), [
+    ["Gold", 1, 1, [288]], ["Green", 1, 1, [288]],
+  ])
+  assert.deepEqual(board(true, 7, "hip35136-v1"), [["Silver", 1, 1, [2]]])
+  const lifetime = board(false, 0)
+  assert.ok(lifetime.some(([name]) => name === "First"))
+  runs.reverse()
+  assert.deepEqual(board(false, 0), lifetime)
+})
 test("leaderboard filters periods and retains contribution-time team credit", async () => {
   const { standings } = await import("./standings.ts")
   const now = Date.now()

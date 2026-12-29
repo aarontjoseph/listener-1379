@@ -3733,6 +3733,56 @@ test(
       },
     )
     await t.test(
+      "first repeat leaderboard plans only eligible unclaimed flags in the selected campaign",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const player = "Checker"
+        const runs = [2, 262, 288, 297].map(id => ({
+          id, player: "Original", at: Date.now() - 10000, points: 10,
+          result: id < 256 ? analyze(slice(id), id) :
+            compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+        }))
+        runs.push({ ...runs[1], player, points: 25, at: Date.now() })
+        const claims = []
+        await p.route(origin + "/api/state", r => r.fulfill({ json: {
+          player, runs, firstRepeatClaims: true, reviews: [], leaderboard: [],
+          active: [{ id: 297, player: "Busy", expires: Date.now() + 60000, probe: "Probe" }],
+        } }))
+        await p.route(origin + "/api/claim", r => {
+          const body = r.request().postDataJSON()
+          claims.push(body.firstRepeatId)
+          return r.fulfill({ json: { id: body.firstRepeatId, player, probe: body.probe, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", r => {
+          const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.locator("nav button[title=Network]").click()
+        await p.getByLabel("Rank by").selectOption("firstRepeats")
+        await p.getByText(/Your rank · #1 of 1 .*1 first repeat/).waitFor()
+        await p.getByText("Plan first repeats · 2").waitFor()
+        await p.getByLabel("Leaderboard campaign").selectOption("cadence-v1")
+        await p.getByRole("button", { name: "Windows for Checker" }).click()
+        await p.locator(".rankWindows").getByText("51 Peg · #263").waitFor()
+        await p.getByText("Plan first repeats · 1").click()
+        await p.getByText(/1 flag from Leaderboard · 1 eligible/).waitFor()
+        assert.ok(await p.getByLabel("First repeats only").isChecked())
+        assert.deepEqual(claims, [])
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.deepEqual(claims, [288])
+        await p.locator("nav button[title=Network]").click()
+        await p.getByText(/Your rank · #1 of 1 .*2 first repeats/).waitFor()
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "a second pilot verifies a real archived window and replays the evidence on mobile",
       async () => {
         await seedCadenceFlag()

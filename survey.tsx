@@ -1180,7 +1180,7 @@ export function useSurvey(
     usesRepeats(mode) && firstRepeatOnly && !supportsFirstRepeat
   const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
   const shortlist = selection?.flags
-  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "before sign-in">()
+  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "before sign-in">()
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
@@ -2687,7 +2687,7 @@ export function useSurvey(
   ])
   function planRepeats(
     packet: ReturnType<typeof registry>,
-    source: "Investigations" | "alerts" = "Investigations",
+    source: "Investigations" | "alerts" | "Leaderboard" = "Investigations",
   ) {
     if (waiting.current.length || activeAuto.current || reviewing) return
     const selected = repeatSelection(packet)
@@ -2698,6 +2698,7 @@ export function useSurvey(
     readingRegistry.current++
     setSelection(selected)
     setRegistrySource(source)
+    if (source === "Leaderboard") setFirstRepeatOnly(true)
     reportRegistry("")
     setCampaign("")
     setRadioFocus(null)
