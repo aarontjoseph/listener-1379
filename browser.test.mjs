@@ -3724,6 +3724,17 @@ test(
           name: "Archived interference checks",
         })
         await checks.getByText("Control matches · 2 of 2 hits").waitFor()
+        const plot = p.locator(".drift")
+        await plot.getByText("Track check · 2/2 repeats · 0/3 controls matched").click()
+        await plot.getByText("Retained for follow-up. Origin unknown.").waitFor()
+        await plot.getByText("Align to predicted drift").click()
+        await plot.getByRole("img", { name: /Residuals from predicted drift/ }).waitFor()
+        await plot.getByLabel("Offset range").selectOption("200")
+        await plot.getByLabel("Frequency", { exact: true }).selectOption("1")
+        assert.equal(await plot.locator('circle[fill="#74f7d7"]').count() >= 3, true)
+        assert.ok(await plot.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+        await plot.getByText("Show original offsets").click()
+        await plot.getByLabel("Frequency", { exact: true }).selectOption("0")
         await checks.getByText("Compare frequencies and drift").click()
         await checks
           .getByText(/listed 108.56, stationary 67.31, reversed 26.76/)

@@ -11,10 +11,14 @@ export function DriftPlot({
 }) {
   const series = useMemo(() => tracks(scans, id), [scans, id])
   const [index, pick] = useState(0),
+    [aligned, align] = useState(false),
     [span, setSpan] = useState(600)
   const line = series[index]
   if (!line) return <p>No initial hits passed the input screen.</p>
   const x = (value: number) => 340 + (value * 227) / span
+  const repeats = [2, 4].filter(i => line.offsets[i].matches > 0).length
+  const controls = [1, 3, 5].filter(i => line.offsets[i].matches > 0).length
+  const offset = (hz: number, expected: number) => aligned ? hz - expected : hz
   return (
     <div className="drift">
       <small>
@@ -45,10 +49,14 @@ export function DriftPlot({
           ))}
         </select>
       </div>
+      <button aria-pressed={aligned} onClick={() => align(!aligned)}>
+        {aligned ? "Show original offsets" : "Align to predicted drift"}
+      </button>
       <svg
         viewBox="0 0 600 220"
         role="img"
-        aria-label="Frequency offsets across six alternating telescope pointings"
+        aria-label={aligned ? "Residuals from predicted drift across six pointings" :
+          "Frequency offsets across six alternating telescope pointings"}
       >
         {line.offsets.map((r, i) => (
           <g key={i} transform={"translate(0," + (23 + 30 * i) + ")"}>
@@ -62,24 +70,25 @@ export function DriftPlot({
             <text x={5} y={4}>
               {i % 2 ? "Control" : "Target"} {Math.floor(i / 2) + 1}
             </text>
-            {Math.abs(r.expected) <= span && (
+            {(aligned || Math.abs(r.expected) <= span) && (
               <path
-                d={"M" + x(r.expected) + " -12v24"}
+                d={"M" + x(offset(r.expected, r.expected)) + " -12v24"}
                 stroke="#ffb95c"
                 strokeWidth={2}
               />
             )}
             {r.neighbors
-              .filter((p) => Math.abs(p.hz) <= span)
+              .filter((p) => Math.abs(offset(p.hz, r.expected)) <= span)
+              .sort((a, b) => Number(a.qualifies) - Number(b.qualifies))
               .map((p, j) => (
                 <circle
                   key={j}
-                  cx={x(p.hz)}
-                  r={4.5}
-                  fill={i % 2 ? "#8bb0ff" : "#74f7d7"}
+                  cx={x(offset(p.hz, r.expected))}
+                  r={p.qualifies ? 6 : 3}
+                  fill={!p.qualifies ? "#8896ac" : i % 2 ? "#ff9278" : "#74f7d7"}
                 >
                   <title>
-                    {p.hz.toFixed(1)} Hz · {p.drift} Hz/s · S/N{" "}
+                    {offset(p.hz, r.expected).toFixed(1)} Hz · {p.drift} Hz/s · S/N{" "}
                     {p.snr.toFixed(1)}
                   </title>
                 </circle>
@@ -93,9 +102,30 @@ export function DriftPlot({
         ))}
       </svg>
       <p>
-        Amber ticks predict linear drift from the first hit. Dots are published
-        hits within the displayed range. An empty row means no listed hit here.
+        {aligned
+          ? "Zero is each pointing’s predicted frequency. Dots show measured minus predicted frequency."
+          : "Amber ticks predict linear drift from the first hit."}{" "}
+        Teal marks the selected hit and eligible repeats. Coral marks control
+        matches. Gray dots are other listed hits in view.
       </p>
+      <details>
+        <summary>Track check · {repeats}/2 repeats · {controls}/3 controls matched</summary>
+        <p>
+          Only these six pointings count here. The archived interference check
+          above uses other sequences. Counts include hits outside the plot.
+          A control hit near both the
+          original and predicted frequency counts once.
+        </p>
+        {line.offsets.slice(1).map((r, j) => (
+          <div className="record" key={j}>
+            <strong>{j % 2 ? "Target" : "Control"} {Math.floor((j + 1) / 2) + 1}</strong>
+            <span>{r.matches} {j % 2 ? "eligible" : "within veto range"}</span>
+          </div>
+        ))}
+        <p>{repeats < 2 ? "Missing a required repeat."
+          : controls ? "Rejected by the control check."
+          : "Retained for follow-up. Origin unknown."}</p>
+      </details>
       <p>
         Drift {line.drift} Hz/s · S/N {line.snr.toFixed(2)} ·{" "}
         {line.inconsistent

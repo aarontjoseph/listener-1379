@@ -44,6 +44,15 @@ export function section(collections, id) {
     hits: scan.hits.filter(([f]) => f >= low - 0.02 && f < low + 100.02),
   }))
 }
+// Test eligibility in the original MHz coordinates, before rounding offsets
+// for display. A control hit inside both veto intervals counts only once.
+function repeats([f, d, s], predicted, drift) {
+  return Math.abs(f - predicted) <= 0.0002 &&
+    Math.abs(d - drift) <= 0.15 && s >= 10
+}
+function vetoes([f], predicted, freq) {
+  return Math.abs(f - predicted) <= 0.0006 || Math.abs(f - freq) <= 0.0006
+}
 export function compare(scans, id, retained) {
   const low = rangeFor(id)
   let input = 0,
@@ -67,22 +76,13 @@ export function compare(scans, id, retained) {
     const predicted = (i) =>
       freq + (drift * (scans[i].mjd - scans[0].mjd) * 86400) / 1e6
     const repeated = [2, 4].every((i) =>
-      scans[i].hits.some(
-        ([f, d, s]) =>
-          Math.abs(f - predicted(i)) <= 0.0002 &&
-          Math.abs(d - drift) <= 0.15 &&
-          s >= 10,
-      ),
+      scans[i].hits.some((hit) => repeats(hit, predicted(i), drift)),
     )
     if (!repeated) continue
     recurring++
     if (
       [1, 3, 5].some((i) =>
-        scans[i].hits.some(
-          ([f]) =>
-            Math.abs(f - predicted(i)) <= 0.0006 ||
-            Math.abs(f - freq) <= 0.0006,
-        ),
+        scans[i].hits.some((hit) => vetoes(hit, predicted(i), freq)),
       )
     ) {
       vetoed++
@@ -137,8 +137,14 @@ export function tracks(scans, id) {
   return retained.map(([freq, drift, snr]) => {
     const offsets = scans.map((scan, i) => {
       const expected = drift * (scan.mjd - scans[0].mjd) * 86400
+      const predicted = freq + expected / 1e6
       const neighbors = scan.hits
-        .map(([f, d, s]) => ({ hz: (f - freq) * 1e6, drift: d, snr: s }))
+        .map((hit) => ({
+          hz: (hit[0] - freq) * 1e6, drift: hit[1], snr: hit[2],
+          qualifies: !i
+            ? hit[0] === freq && hit[1] === drift && hit[2] === snr
+            : i % 2 ? vetoes(hit, predicted, freq) : repeats(hit, predicted, drift),
+        }))
         .filter(
           (hit) =>
             Math.abs(hit.hz) <= 2000 || Math.abs(hit.hz - expected) <= 2000,
@@ -151,16 +157,8 @@ export function tracks(scans, id) {
         .sort(
           (a, b) => Math.abs(a.hz - expected) - Math.abs(b.hz - expected),
         )[0]
-      const alternatives =
-        i % 2
-          ? []
-          : neighbors.filter(
-              (hit) =>
-                Math.abs(hit.hz - expected) <= 200 &&
-                Math.abs(hit.drift - drift) <= 0.15 &&
-                hit.snr >= 10,
-            )
-      return { expected, nearest, neighbors, matches: alternatives.length }
+      const matches = neighbors.filter((hit) => hit.qualifies).length
+      return { expected, nearest, neighbors, matches }
     })
     const inconsistent = offsets
       .filter((_, i) => i === 2 || i === 4)

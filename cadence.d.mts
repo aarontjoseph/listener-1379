@@ -34,7 +34,7 @@ export function compare(
   retained?: number[][],
 ): Comparison
 export function describe(id: number, result: Comparison): string
-type Hit = { hz: number; drift: number; snr: number }
+type Hit = { hz: number; drift: number; snr: number; qualifies: boolean }
 export function tracks(
   scans: Scan[],
   id: number,

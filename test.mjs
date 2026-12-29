@@ -4689,6 +4689,32 @@ test("cadence archive and control veto", () => {
   assert.equal(compare(synthetic, 256).recurring, 0)
 })
 import { tracks } from "./cadence.mjs"
+test("drift plot explains each archived track and counts overlapping vetoes once", () => {
+  let retained = 0
+  for (let id = 256; id < 400; id++) {
+    const scans = section(cadences, id)
+    const result = compare(scans, id)
+    const lines = tracks(scans, id)
+    assert.equal(lines.length, result.hits || Number(result.input > 0))
+    for (const { offsets } of lines) {
+      const passes = [2, 4].every(i => offsets[i].matches > 0) &&
+        [1, 3, 5].every(i => offsets[i].matches === 0)
+      assert.equal(passes, result.hits > 0)
+      if (passes) retained++
+    }
+  }
+  assert.equal(retained, 24)
+  const scans = Array.from({ length: 6 }, (_, i) => ({
+    mjd: 60000 + i / 864,
+    hits: i % 2 ? [] : [[1050 + i / 1e4, 1, 20]],
+  }))
+  // Original only, both, predicted only, neither. No S/N cut on controls.
+  scans[5].hits = [-500, 100, 900, 1150].map(hz => [1050 + hz / 1e6, -2, 3])
+  const [line] = tracks(scans, 256)
+  assert.equal(line.offsets[5].matches, 3)
+  assert.deepEqual(line.offsets[5].neighbors.map(hit => hit.qualifies), [true, true, true, false])
+  assert.equal(compare(scans, 256).vetoed, 1)
+})
 test("display both retained hits with inconsistent drift signs", () => {
   const hits = tracks(section(cadences, 262), 262)
   assert.equal(hits.length, 2)
