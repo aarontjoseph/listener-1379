@@ -89,6 +89,7 @@ type ScanTask = {
   waitForSlot?: boolean
   verify: boolean
   repeatId?: number
+  exclusiveFirst?: boolean
   probe?: string
 }
 const widerCheck =
@@ -1976,7 +1977,7 @@ export function useSurvey(
           return
         }
         let refreshedConflict = false
-        const strictRepeat = !!automatic && verify && firstRepeatOnly
+        const strictRepeat = verify && (automatic ? firstRepeatOnly : task.exclusiveFirst)
         const reservation = await claimWindow(
           automatic
             ? (action, body) =>
@@ -2358,6 +2359,10 @@ export function useSurvey(
   const { rows: coverage, checks: verificationIds } = useMemo(
     () => campaignCoverage(network.network),
     [network.network],
+  )
+  const firstChecks = useMemo(
+    () => supportsFirstRepeat ? verificationWindows(network.network, true) : [],
+    [network.network, supportsFirstRepeat],
   )
   const openHosts = new Set(
     [...coverage].filter(([, row]) => row.free).map(([host]) => host),
@@ -2929,7 +2934,8 @@ export function useSurvey(
     alerts,
     nextAlert: () =>
       setAlerts((old) => (old.length > 1 ? [...old.slice(1), old[0]] : old)),
-    repeatAlert: (id: number) => {
+    firstChecks,
+    repeatWindow: (id: number, source: "alert" | "first") => {
       if (
         !network.ready ||
         network.offline ||
@@ -2937,7 +2943,7 @@ export function useSurvey(
         activeAuto.current ||
         waiting.current.length ||
         reviewing ||
-        !alerts.includes(id) ||
+        !(source === "first" ? firstChecks : alerts).includes(id) ||
         !verificationIds.includes(id)
       )
         return
@@ -2945,7 +2951,10 @@ export function useSurvey(
       if (!target) return
       warn("")
       choose(target)
-      waiting.current.push({ target, verify: true, repeatId: id, manualPilot: network.latestPlayer() })
+      waiting.current.push({
+        target, verify: true, repeatId: id, exclusiveFirst: source === "first",
+        manualPilot: network.latestPlayer(),
+      })
       dispatch()
     },
     dismissAlerts: () => setAlerts([]),
@@ -3706,6 +3715,7 @@ export function Survey({
   const report = s && a.records[s.hostname],
     c = a.config
   const coverage = s && a.coverage.get(s.hostname)
+  const firstCheck = s ? a.firstChecks.find(id => hostFor(id) === s.hostname) : undefined
   const [batchSize, changeBatch] = useState(1)
   const [stopNotice, setStopNotice] = useState("")
   useEffect(() => setStopNotice(""), [mode, c.provider])
@@ -4798,7 +4808,7 @@ export function Survey({
                 disabled={
                   !a.ready || !!a.offline || !!a.queue.length || a.reviewing || a.pilotBusy
                 }
-                onClick={() => a.repeatAlert(a.alerts[0])}
+                onClick={() => a.repeatWindow(a.alerts[0], "alert")}
               >
                 Repeat #{a.alerts[0] + 1}
               </button>
@@ -6675,6 +6685,17 @@ export function Survey({
                         Repeats check the same data. Interference remains
                         possible.
                       </p>
+                    )}
+                    {firstCheck !== undefined && !a.auto && (
+                      <>
+                        <button
+                          disabled={!!a.queue.length || a.reviewing || a.pilotBusy}
+                          onClick={() => a.repeatWindow(firstCheck, "first")}
+                        >
+                          First repeat #{firstCheck + 1} · No AI
+                        </button>
+                        <p>Check this flag only if no other pilot has started its first repeat.</p>
+                      </>
                     )}
                     <div className="bar">
                       {coverage.eligible > 0 && (

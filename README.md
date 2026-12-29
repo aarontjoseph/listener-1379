@@ -589,6 +589,8 @@ Keep window IDs stable. The SQLite server rejects an unexpected hit archive dige
 
 ### Radio coverage on the map
 
+On networks with exclusive first repeats, select a radio star and choose **First repeat #… · No AI** to check the oldest eligible flag there. This numerical scan requests only the displayed window and uses no model tokens. If another pilot claims it first, Listener refreshes coverage without substituting another window. A repeat checks the original data for reproducibility.
+
 Map layers → Radio window coverage shows the fraction of archived windows analyzed at each radio target. An amber glow marks active windows. Violet dots mark targets with checks available to your pilot. Select a target to start a free primary window if one remains. Choose **Verify one** to request one repeat on that star. You can inspect evidence even when no work remains. Coverage counts each window once, regardless of the number of pilots who repeat it. A full ring covers this campaign's data only.
 
 Choose **Network → Active** to see the busiest radio systems first. Each system lists the probes working there, how many distinct windows they occupy and which probes are verifying earlier results. **Center on** brings that star into view without starting a scan or using tokens. Activity refreshes about every 18 seconds while the tab is visible.

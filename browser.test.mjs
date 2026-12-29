@@ -8866,6 +8866,40 @@ test(
         await save.click()
         const packet = JSON.parse(readFileSync(await (await remaining).path(), "utf8"))
         assert.deepEqual(packet.results.map((r) => r.id), [285])
+        // A manual first repeat must stay bound to the exact remaining flag.
+        await q.locator('.markers button[aria-label="HIP 23311"]').dispatchEvent("click")
+        const single = q.getByText("First repeat #286 · No AI", { exact: true })
+        const other = await page(390, 844)
+        const attempts = []
+        let resume
+        const hold = new Promise(resolve => { resume = resolve })
+        await other.route(origin + "/api/claim", async route => {
+          attempts.push(route.request().postDataJSON())
+          await hold
+          await route.continue()
+        })
+        await other.goto(origin)
+        await other.locator('.markers button[aria-label="HIP 23311"]').dispatchEvent("click")
+        const stale = other.getByText("First repeat #286 · No AI", { exact: true })
+        const pending = other.waitForRequest(origin + "/api/claim")
+        await stale.click()
+        await pending
+        const submitted = q.waitForResponse(origin + "/api/submit")
+        try {
+          await single.click()
+          assert.equal((await submitted).status(), 200)
+        } finally {
+          resume()
+        }
+        await stale.waitFor({ state: "detached" })
+        await other.locator(".windowCoverage").getByText(/2 repeated/).waitFor()
+        assert.deepEqual(attempts.map(r => r.firstRepeatId), [285])
+        assert.equal(await other.evaluate(() => localStorage.getItem("survey1")), null)
+        await other.close()
+        await single.waitFor({ state: "detached" })
+        assert.deepEqual(claims.map(r => [r.firstRepeatId, r.verify, r.id]), [
+          [288, true, undefined], [285, true, undefined],
+        ])
         assert.equal(reviews.length, before)
         await q.close()
         await p.close()
