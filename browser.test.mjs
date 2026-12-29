@@ -2962,6 +2962,51 @@ test(
       },
     )
     await t.test(
+      "match teams keep completed systems and freeze the chosen radius filter",
+      async () => {
+        const p = await page(390, 844)
+        const posts = []
+        p.on("request", r => {
+          if (r.method() === "POST") posts.push(r.url())
+        })
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        await mode.selectOption("Matches")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        const log = () => p.evaluate(() => localStorage.getItem("survey1"))
+        const before = await log()
+        await p.getByText("Create team plan · 3 systems").click()
+        await p.getByText(/2 left in part 1 of 1 · 3 total systems/).waitFor()
+        const download = async () => {
+          const event = p.waitForEvent("download")
+          await p.getByText("Download team plan").click()
+          return JSON.parse(readFileSync(await (await event).path(), "utf8"))
+        }
+        const first = await download()
+        assert.deepEqual(Object.keys(first), ["schema", "hosts"])
+        assert.deepEqual([...first.hosts].sort(), ["Gliese 12", "LHS 1140", "TRAPPIST-1"])
+        await p.getByLabel("Team size").selectOption("2")
+        await p.getByLabel("My part").selectOption("2")
+        await mode.selectOption("Matches")
+        await p.getByLabel("Include estimated radii").check()
+        await mode.selectOption("Team")
+        assert.deepEqual(await download(), first)
+        await mode.selectOption("Matches")
+        await p.getByText("Replace team plan · 16 systems").click()
+        await p.getByText(/Matches including estimated radii/).waitFor()
+        assert.equal(await p.getByLabel("Team size").inputValue(), "1")
+        assert.equal(await p.getByLabel("My part").inputValue(), "1")
+        const all = await download()
+        assert.deepEqual(all.hosts.slice(0, 3), first.hosts)
+        assert.equal(new Set(all.hosts).size, 16)
+        assert.equal(await log(), before)
+        assert.deepEqual(posts, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "planet match layer distinguishes published and estimated systems without changing scan consent",
       async () => {
         const p = await page(1440, 900)

@@ -1357,11 +1357,9 @@ export function useSurvey(
     (s) =>
       hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname]?.transit,
   )
-  const matchTargets = matchingSystems.filter(
-    (t) =>
-      !records[t.hostname] &&
-      !queue.includes(t) &&
-      (includeEstimates || published.has(t)),
+  const matchPool = includeEstimates ? matchingSystems : Array.from(published)
+  const matchTargets = matchPool.filter(
+    (t) => !records[t.hostname] && !queue.includes(t),
   )
   function displayLog(next: Records) {
     current.current = next
@@ -2740,28 +2738,25 @@ export function useSurvey(
       setPart(part)
       reportPlan("Team assignment restored from before sign-in. Your Log is unchanged.")
     },
-    planRegion() {
-      if (queue.length || auto || !vicinity.length) return
+    matchPoolSize: matchPool.length,
+    planSelection(source: "Nearby" | "Matches") {
+      const pool = source === "Nearby" ? vicinity : matchPool
+      if (queue.length || auto || !pool.length) return
       // Keep completed hosts so assignments are stable across pilot histories.
       // Ignore any file read that was still pending when this plan was made.
       reading.current++
       const { hosts } = planetPlan(
         planetCatalog,
-        vicinity.map((t) => t.hostname),
+        pool.map((t) => t.hostname),
       )
       setPlan(hosts)
       setSize(1)
       setPart(1)
+      const selection = source === "Nearby"
+        ? `${nearbyFilters[nearbyFilter]} within ${radius} ly of ${center ? name(center) : "Sol"}`
+        : includeEstimates ? "Matches including estimated radii" : "Published radius matches"
       reportPlan(
-        nearbyFilters[nearbyFilter] +
-          " within " +
-          radius +
-          " ly of " +
-          (center ? name(center) : "Sol") +
-          " · " +
-          hosts.length +
-          (hosts.length === 1 ? " system" : " systems") +
-          " in catalog priority order.",
+        `${selection} · ${hosts.length} ${hosts.length === 1 ? "system" : "systems"} in catalog priority order.`,
       )
       scanType("Team")
     },
@@ -5129,7 +5124,7 @@ export function Survey({
                   disabled={!!a.queue.length}
                   onClick={() => {
                     setAutoAI(false)
-                    a.planRegion()
+                    a.planSelection("Nearby")
                   }}
                 >
                   {a.plan.length ? "Replace team plan" : "Create team plan"} ·{" "}
@@ -5189,6 +5184,17 @@ export function Survey({
                 />
                 Include estimated radii
               </label>
+              <button
+                disabled={!!a.queue.length || !a.matchPoolSize}
+                onClick={() => {
+                  setAutoAI(false)
+                  a.planSelection("Matches")
+                }}
+              >
+                {a.plan.length ? "Replace team plan" : "Create team plan"} ·{" "}
+                {a.matchPoolSize} {a.matchPoolSize === 1 ? "system" : "systems"}
+              </button>
+              <p>Team plans include previously screened matches so assignments stay consistent across pilots.</p>
             </>
           )}
           {scanMode === "Registry" && (
