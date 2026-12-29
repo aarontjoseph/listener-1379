@@ -963,7 +963,7 @@ function reviewPrompt(
   )
 }
 // Catalog prompts are immutable. Cache their sizes, never provider credentials
-// or results. A transit prompt depends on measurements made after launch.
+// or results. A transit prompt requires a local measurement first.
 const catalogReserves = new WeakMap<Star, Map<string, number>>()
 function catalogReserve(target: Star, provider: string) {
   if (hasLightCurve(target.hostname)) return undefined
@@ -4269,6 +4269,9 @@ export function Survey({
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
   const [includeAI, setAutoAI] = useState(false)
   const [planning, setPlanning] = useState(false)
+  const [transitBytes, setTransitBytes] = useState(new Map<Star, number>())
+  const [estimating, setEstimating] = useState(false)
+  const [estimateFailed, setEstimateFailed] = useState(false)
   useEffect(() => {
     if (mode !== "AI") {
       setPlanning(false)
@@ -4435,13 +4438,43 @@ export function Survey({
   )
   // Parallel probes can finish in any order. Budget for the largest eligible
   // prompts up to the review cap, not just the first probes to launch.
+  function plannedReserve(target: Star) {
+    const bytes = transitBytes.get(target)
+    return bytes === undefined
+      ? catalogReserve(target, c.provider)
+      : reserveSize(c.provider, "") + bytes
+  }
+  async function estimateTransits() {
+    setEstimating(true)
+    setEstimateFailed(false)
+    try {
+      // Measure only the selected fixtures. Keep byte counts, never a
+      // report, approval or provider setting. A real launch measures again.
+      const sizes = new Map(transitBytes)
+      for (const target of reviewCandidates) {
+        if (!hasLightCurve(target.hostname) || sizes.has(target)) continue
+        const transit = await analyzeLight(target.hostname)
+        const prompt = reviewPrompt(target, { transit })
+        sizes.set(target, new TextEncoder().encode(prompt).length)
+      }
+      setTransitBytes(sizes)
+    } catch {
+      setEstimateFailed(true)
+    } finally {
+      setEstimating(false)
+    }
+  }
+  const measuredTransits = reviewCandidates.filter(target => transitBytes.has(target)).length
   const reserves = reviewCandidates
     .flatMap((target) => {
-      const reserve = catalogReserve(target, c.provider)
+      const reserve = plannedReserve(target)
       return reserve === undefined ? [] : [{ reserve }]
     })
     .sort((a, b) => b.reserve - a.reserve)
   const unknownReserves = reviewCandidates.length - reserves.length
+  const reviewKind = !measuredTransits
+    ? "catalog"
+    : measuredTransits === reserves.length ? "TESS" : "catalog and TESS"
   const estimatedRun = reserves.slice(0, a.reviewLimit || undefined)
   const runTotal = estimatedRun.reduce((sum, item) => sum + item.reserve, 0)
   const runFits = fittingReviews(estimatedRun, runBalance, 0)
@@ -4541,17 +4574,29 @@ export function Survey({
               finish in a different order.
             </p>
             {unknownReserves > 0 && (
-              <p role="status">
-                {unknownReserves} TESS{" "}
-                {unknownReserves === 1 ? "target needs" : "targets need"}{" "}
-                measurements before estimating tokens.
-                {reserves.length > 0 &&
-                  " Catalog totals exclude these reviews."}
-              </p>
+              <>
+                <p role="status">
+                  {unknownReserves} TESS{" "}
+                  {unknownReserves === 1 ? "target needs" : "targets need"}{" "}
+                  measurements before estimating tokens.
+                  {reserves.length > 0 && " Totals exclude these pending reviews."}
+                  {" "}Preview measures the light curves locally without saving
+                  results, launching probes or sending data to AI.
+                </p>
+                <button disabled={estimating} onClick={estimateTransits}>
+                  {estimating ? "Measuring light curves…" : "Estimate TESS reviews"}
+                </button>
+                {estimateFailed && (
+                  <p role="alert">
+                    Could not measure the selected light curves. Check your
+                    connection and reload before retrying the estimate.
+                  </p>
+                )}
+              </>
             )}
             {estimatedRun.length > 0 && (
               <p role="status">
-                Up to {estimatedRun.length} catalog{" "}
+                Up to {estimatedRun.length} {reviewKind}{" "}
                 {estimatedRun.length === 1 ? "review" : "reviews"} ·{" "}
                 {runTotal.toLocaleString()} tokens estimated using the largest
                 prompts first.
@@ -4565,7 +4610,7 @@ export function Survey({
               </p>
             )}
             {reviewCandidates.slice(0, a.slots).map((target) => {
-              const reserve = catalogReserve(target, c.provider)
+              const reserve = plannedReserve(target)
               if (reserve === undefined)
                 return (
                   <p key={target.hostname}>

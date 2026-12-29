@@ -1726,6 +1726,65 @@ test(
       },
     )
     await t.test(
+      "missing TESS files leave review estimates pending and the ledger untouched",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.route("**/assets/tess-261136679-s27-*.js", r => r.abort())
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("TESS")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByText("Plan automatic reviews", { exact: true }).click()
+        await p.getByText("Estimate TESS reviews", { exact: true }).click()
+        await p.getByText(/Could not measure the selected light curves/).waitFor()
+        await p.getByText(/2 TESS targets need measurements/).waitFor()
+        assert.equal(await p.getByText(/tokens to reserve/).count(), 0)
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
+      "TESS review estimates match both dispatched prompts without spending during planning",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("TESS")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("100000")
+        await p.getByText("Plan automatic reviews", { exact: true }).click()
+        const snapshot = () => p.evaluate(() => [
+          localStorage.getItem("survey1"), localStorage.getItem("ledger:ChatGPT"),
+        ])
+        const original = await snapshot()
+        await p.getByText("Estimate TESS reviews", { exact: true }).click()
+        const totals = p.getByText(/Up to 2 TESS reviews/)
+        await totals.waitFor()
+        const estimate = await totals.innerText()
+        await p.getByLabel("Run token budget").selectOption("1000")
+        assert.match(await totals.innerText(), /Only 0 fit/)
+        await p.getByLabel("Run token budget").selectOption("0")
+        assert.deepEqual(await snapshot(), original)
+        assert.equal(reviews.length, before)
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const consent = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await consent.isChecked(), false)
+        await consent.check()
+        assert.equal(await totals.innerText(), estimate)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        const { reserveSize } = await import("./allocation.ts")
+        const sent = reviews.slice(before)
+        assert.equal(sent.length, 2)
+        const total = sent.reduce((n, r) => n + reserveSize("ChatGPT", r.input), 0)
+        assert.ok(estimate.includes(total.toLocaleString() + " tokens estimated"))
+        await p.close()
+      },
+    )
+    await t.test(
       "plan automatic reviews before approval without spending or enabling probes",
       async () => {
         const p = await page(390, 844)
