@@ -5237,6 +5237,85 @@ test(
       },
     )
     await t.test(
+      "radio polling backs off across outages and recovers without duplicate reads or new claims",
+      async () => {
+        const p = await page(390, 844)
+        const writes = []
+        p.on("request", r => {
+          if (r.method() !== "GET") writes.push(r.url())
+        })
+        await p.addInitScript(() => {
+          const start = window.setTimeout.bind(window)
+          const cancel = window.clearTimeout.bind(window)
+          const timers = new Map()
+          window.setTimeout = (fn, ms, ...args) => {
+            const id = start(fn, ms, ...args)
+            if (ms >= 18000 && ms <= 150000) timers.set(id, { ms, fn })
+            return id
+          }
+          window.clearTimeout = id => { timers.delete(id); cancel(id) }
+          window.pollDelays = () => Array.from(timers.values(), t => t.ms)
+          window.tickPoll = () => {
+            const [id, { fn }] = timers.entries().next().value
+            clearTimeout(id)
+            fn()
+          }
+        })
+        const pending = Promise.withResolvers()
+        let reads = 0
+        await p.route(origin + "/api/state", r => {
+          reads++
+          if (reads === 3) return pending.resolve(r)
+          if (reads <= 4) return r.fulfill({ status: 503 })
+          return r.fulfill({ json: {
+            player: "", runs: [], active: [], reviews: [], leaderboard: [],
+          } })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        const retry = p.getByText("Retry research network", { exact: true })
+        const start = p.getByText("Auto scan", { exact: true })
+        await retry.waitFor()
+        assert.ok(await start.isDisabled())
+        const checkDelay = async (low, high) => {
+          await p.waitForFunction(() => window.pollDelays().length > 0)
+          const delays = await p.evaluate(() => window.pollDelays())
+          assert.equal(delays.length, 1)
+          assert.ok(delays[0] >= low && delays[0] <= high, String(delays))
+        }
+        await checkDelay(18000, 22500)
+        await p.evaluate(() => window.tickPoll())
+        await checkDelay(36000, 45000)
+        await retry.click()
+        const held = await pending.promise
+        await p.getByText(/Checking research network/).waitFor()
+        await p.evaluate(() => window.dispatchEvent(new Event("online")))
+        assert.deepEqual(await p.evaluate(() => window.pollDelays()), [])
+        await held.fulfill({ status: 503 })
+        await checkDelay(72000, 90000)
+        await p.evaluate(() => window.tickPoll())
+        await checkDelay(120000, 150000)
+        await p.evaluate(() => window.dispatchEvent(new Event("online")))
+        await retry.waitFor({ state: "detached" })
+        await checkDelay(18000, 18000)
+        assert.ok(await start.isEnabled())
+        assert.equal(reads, 5)
+        await p.evaluate(() => {
+          Object.defineProperty(document, "hidden", { value: true, configurable: true })
+          document.dispatchEvent(new Event("visibilitychange"))
+        })
+        assert.deepEqual(await p.evaluate(() => window.pollDelays()), [])
+        await p.evaluate(() => {
+          delete document.hidden
+          document.dispatchEvent(new Event("visibilitychange"))
+        })
+        await checkDelay(18000, 18000)
+        assert.equal(reads, 6)
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "Watch waits without claims, repeats a new flag once and respects campaign, stop and expiry",
       async () => {
         await seedCadenceFlag()

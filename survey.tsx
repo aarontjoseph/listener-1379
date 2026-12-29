@@ -2789,6 +2789,8 @@ export function useSurvey(
     network: network.network,
     ready: network.ready,
     offline: network.offline,
+    retryNetwork: network.retryNetwork,
+    retrying: network.retrying,
     queue,
     suggestions,
     auto,
@@ -4800,6 +4802,11 @@ export function Survey({
               Auto scan
             </button>
           </div>
+          {usesRadio(scanMode) && a.offline && (
+            <button disabled={a.retrying} onClick={a.retryNetwork}>
+              {a.retrying ? "Checking research network…" : "Retry research network"}
+            </button>
+          )}
           {scanMode === "Saved" && (
             <>
               <p>

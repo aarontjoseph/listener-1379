@@ -691,7 +691,9 @@ Open an evidence report, expand AI review and supply a model ID. The browser cal
 
 ## Hosting status
 
-Run `npm run benchmark` to validate 144 real radio analyses with 24 simulated pilots and check 1,000 conditional status requests with 40 concurrent readers on loopback. The benchmark always uses an in-memory database. The browser polls every 18 seconds while visible, refreshes on return and uses a pilot-specific ETag. Changes to the network or account invalidate the previous snapshot. This test measures local polling overhead under a fixed workload. It does not establish production capacity.
+Run `npm run benchmark` to validate 144 real radio analyses with 24 simulated pilots and check 1,000 conditional status requests with 40 concurrent readers on loopback. The benchmark always uses an in-memory database. The browser schedules its next poll 18 seconds after a successful network read, refreshes on return and uses a pilot-specific ETag. Changes to the network or account invalidate the previous snapshot. This test measures local polling overhead under a fixed workload. It does not establish production capacity.
+
+During an outage, visible tabs space out network checks with randomized delays up to 150 seconds. Hidden tabs skip scheduled checks. Returning to the tab, reconnecting to the internet or choosing **Retry research network** in a radio mode requests fresh state. This check does not restart stopped scans, send a model prompt or reserve a radio window.
 
 After `npm run build:beta`, run `npm run benchmark:shared` for a simulation with 5,000 pilot sessions, 400 first passes and 50 concurrent readers. Add `-- --staggered` to spread a second set of 5,000 polls over 18 seconds across four simulated warm instances. Both tests use an in-memory store and exclude network latency, provider quotas and cold starts.
 

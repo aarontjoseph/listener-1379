@@ -289,8 +289,35 @@ export function useResearch() {
   const [network, set] = useState(empty),
     [offline, error] = useState("")
   const [foreground, setForeground] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const pollTimer = useRef<number | undefined>(undefined)
+  const failures = useRef(0)
+  const mounted = useRef(false)
+  const reading = useRef(false)
   function refresh() {
-    return (pending.current = readState(++latest.current))
+    window.clearTimeout(pollTimer.current)
+    reading.current = true
+    if (failures.current) setRetrying(true)
+    const request = ++latest.current
+    return (pending.current = readState(request).then((ok) => {
+      // Only the latest read schedules another poll. A post-claim refresh
+      // supersedes a timer read even if its response arrives first.
+      if (request !== latest.current) return ok
+      reading.current = false
+      if (failures.current) setRetrying(false)
+      failures.current = ok ? 0 : Math.min(4, failures.current + 1)
+      if (mounted.current && !document.hidden) {
+        const delay = ok ? 18000 :
+          Math.min(120000, 18000 * 2 ** (failures.current - 1)) * (1 + Math.random() / 4)
+        pollTimer.current = window.setTimeout(() => {
+          if (!document.hidden) void refresh()
+        }, delay)
+      }
+      return ok
+    }))
+  }
+  function retryNetwork() {
+    if (!reading.current && failures.current && !document.hidden) void refresh()
   }
   async function readState(request: number): Promise<boolean> {
     try {
@@ -338,12 +365,16 @@ export function useResearch() {
     }
   }
   useEffect(() => {
+    mounted.current = true
     refresh()
     const poll = () => {
       if (!document.hidden) void refresh()
-      else setForeground(false)
+      else {
+        window.clearTimeout(pollTimer.current)
+        setForeground(false)
+      }
     }
-    const timer = setInterval(poll, 18000)
+    window.addEventListener("online", retryNetwork)
     const unsubscribe = onPilotChange((event) => {
       // The account panel already refreshes its own tab after each action.
       if (event.type === "remote") void refresh()
@@ -351,13 +382,17 @@ export function useResearch() {
     document.addEventListener("visibilitychange", poll)
     return () => {
       unsubscribe()
-      clearInterval(timer)
+      mounted.current = false
+      window.clearTimeout(pollTimer.current)
+      window.removeEventListener("online", retryNetwork)
       document.removeEventListener("visibilitychange", poll)
     }
   }, [])
   return {
     network,
     refresh,
+    retryNetwork,
+    retrying,
     offline,
     foreground,
     ready: network !== empty,
