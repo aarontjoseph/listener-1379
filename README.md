@@ -112,6 +112,8 @@ For **Team survey**, choose **Keep team assignment during sign-in** to resume yo
 
 Choose **TESS** under **Autonomous scan targets** to measure known transits in three sectors per system. A previous catalog screen does not count as a transit measurement. Listener keeps that report and its private AI review under **Previous observations**. Once a system has a transit measurement, later TESS runs skip it.
 
+Turn on **Map layers → TESS transit coverage** or **Show TESS coverage on map** in the TESS scan controls. A white dip above a star marks an available light curve. A teal dip means your local Log contains a transit measurement. The symbols show progress only. Use **Center on** to inspect a system without starting a scan or enabling AI.
+
 Enable **Rapid catalog scans** before **Auto scan** to shorten the minimum flight time from 1.15 seconds to 0.28 seconds. Probes still arc from Sol and complete the same catalog checks. Manual launches, radio work and TESS measurements keep their usual timing. Changing speed clears the automatic AI checkbox. Opting in again can use your token allocation sooner.
 
 Choose **Pause auto** to hold new automatic launches while assigned probes finish. **Resume auto** keeps the same targets, progress and remaining scan count. The original time limit still applies while paused. If reviews are enabled, **Pause auto + stop AI** also cancels pending reviews in this tab. Sent requests may still use tokens. Resuming runs numerical checks only. Stop the run and opt in again to use AI.

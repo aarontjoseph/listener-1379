@@ -196,6 +196,7 @@ const matchMarkers = new Map(matchingSystems.map(star =>
   [star.hostname, published.has(star) ? "published" : "estimated"] as const,
 ))
 const planetCatalog = ranked.filter((t) => !radio(t)).map((t) => t.hostname)
+const tessSystems = ranked.filter(t => !radio(t) && hasLightCurve(t.hostname))
 function downloadJSON(data: unknown, filename: string) {
   const link = document.createElement("a")
   link.href = URL.createObjectURL(
@@ -1087,6 +1088,16 @@ export function useSurvey(
   useEffect(() => {
     map.planetMatches = matchLayer ? matchMarkers : new Map()
   }, [matchLayer])
+  const [tessLayer, setTessLayer] = useState(false)
+  useEffect(() => {
+    const next = new Map<string, boolean>()
+    if (tessLayer) {
+      for (const t of tessSystems) next.set(t.hostname, !!records[t.hostname]?.transit)
+    }
+    if (next.size !== map.transits.size ||
+        [...next].some(([host, measured]) => map.transits.get(host) !== measured))
+      map.transits = next
+  }, [tessLayer, records])
   const unsaved = useRef<LogUpdate[]>([])
   const [queue, list] = useState<Star[]>([]),
     waiting = useRef<ScanTask[]>([])
@@ -1353,10 +1364,7 @@ export function useSurvey(
       : undefined
   const widerRadius =
     nextOutside && radii.find((r) => r >= nextOutside.distance)
-  const tessTargets = ranked.filter(
-    (s) =>
-      hasLightCurve(s.hostname) && !radio(s) && !records[s.hostname]?.transit,
-  )
+  const tessTargets = tessSystems.filter(s => !records[s.hostname]?.transit)
   const matchPool = includeEstimates ? matchingSystems : Array.from(published)
   const matchTargets = matchPool.filter(
     (t) => !records[t.hostname] && !queue.includes(t),
@@ -2782,6 +2790,9 @@ export function useSurvey(
     screenedNearby,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
+    tessLayer,
+    setTessLayer,
+    tessSystems,
     matchLayer,
     setMatchLayer,
     publishedTotal: published.size,
@@ -5157,6 +5168,13 @@ export function Survey({
                 )
               )}
             </>
+          )}
+          {scanMode === "TESS" && (
+            <label>
+              <input type="checkbox" checked={a.tessLayer}
+                onChange={e => a.setTessLayer(e.target.checked)} />
+              Show TESS coverage on map
+            </label>
           )}
           {scanMode === "Matches" && (
             <>

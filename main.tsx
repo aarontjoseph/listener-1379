@@ -565,6 +565,25 @@ function App() {
                     {map[k] && <Check />}
                   </button>
                 ))}
+                <button aria-pressed={actions.tessLayer}
+                  onClick={() => actions.setTessLayer(!actions.tessLayer)}>
+                  TESS transit coverage
+                  {actions.tessLayer && <Check />}
+                </button>
+                {actions.tessLayer && (
+                  <>
+                    <p>
+                      {actions.tessSystems.length - actions.tessRemaining} of {actions.tessSystems.length} known
+                      transits measured locally. White dips mark available light curves.
+                      Teal dips mark completed measurements. Catalog screens alone do not count.
+                    </p>
+                    {actions.tessSystems.map(t => (
+                      <button key={t.hostname} onClick={() => choose(t)}>
+                        Center on {name(t)} · {actions.tessTargets.includes(t) ? "Unmeasured" : "Measured"}
+                      </button>
+                    ))}
+                  </>
+                )}
                 <button aria-pressed={actions.matchLayer}
                   onClick={() => actions.setMatchLayer(!actions.matchLayer)}>
                   Planet matches

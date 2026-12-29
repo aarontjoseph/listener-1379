@@ -535,6 +535,20 @@ main .scale {
 .drift .tabs {
   justify-content: flex-start;
 }
+.markers .transitDip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%);
+  width: 26px;
+  height: 8px;
+  background: #f2f7ff;
+  clip-path: polygon(0 0, 34% 0, 42% 75%, 58% 75%, 66% 0, 100% 0, 100% 25%, 72% 25%, 64% 100%, 36% 100%, 28% 25%, 0 25%);
+  pointer-events: none;
+}
+.markers .transitDip.complete {
+  background: #58f4ce;
+}
 .markers .matchDiamond {
   position: absolute;
   inset: -2px;

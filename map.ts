@@ -84,6 +84,7 @@ export const map = {
   coverage: false,
   radioCoverage: true,
   planetMatches: new Map<string, "published" | "estimated">(),
+  transits: new Map<string, boolean>(),
   tour: false,
   quality: "Auto",
   zoom: 1,
@@ -168,6 +169,7 @@ export async function mount(
     lastVisited: string[] | undefined,
     lastBookmarks: Set<string> | undefined,
     lastMatches: typeof map.planetMatches | undefined,
+    lastTransits: typeof map.transits | undefined,
     lastFlights = -1
   let animating = false
   let gpu: ((w: number, h: number, q: number) => void) | undefined
@@ -213,6 +215,7 @@ export async function mount(
       lastVisited !== map.visited ||
       lastBookmarks !== map.bookmarks ||
       lastMatches !== map.planetMatches ||
+      lastTransits !== map.transits ||
       lastFlights !== paths.flightRevision
     const state = [
       w,
@@ -258,25 +261,39 @@ export async function mount(
     }
     previous = state
     if (changed) {
-      if (lastMatches !== map.planetMatches) {
-        for (const host of lastMatches?.keys() ?? []) {
+      if (lastMatches !== map.planetMatches || lastTransits !== map.transits) {
+        const affected = new Set([
+          ...(lastMatches?.keys() ?? []), ...map.planetMatches.keys(),
+          ...(lastTransits?.keys() ?? []), ...map.transits.keys(),
+        ])
+        for (const host of affected) {
           const marker = markers[byHost.get(host)!]
-          marker.querySelector(".matchDiamond")?.remove()
-          marker.removeAttribute("aria-description")
-          marker.title = "Research " + marker.textContent
-        }
-        for (const [host, tier] of map.planetMatches) {
-          const marker = markers[byHost.get(host)!]
-          const symbol = document.createElement("span")
-          symbol.className = "matchDiamond " + tier
-          symbol.setAttribute("aria-hidden", "true")
-          const detail = "Size and starlight match · " +
-            (tier === "published" ? "published radius" : "estimated radius only")
-          marker.title = marker.textContent + " · " + detail
-          marker.setAttribute("aria-description", detail)
-          marker.append(symbol)
+          const tier = map.planetMatches.get(host)
+          const transit = map.transits.get(host)
+          const details: string[] = []
+          function symbol(kind: string, state?: string) {
+            const existing = marker.querySelector("." + kind)
+            if (!state) return existing?.remove()
+            const node = existing ?? document.createElement("span")
+            node.className = kind + " " + state
+            if (!existing) {
+              node.setAttribute("aria-hidden", "true")
+              marker.append(node)
+            }
+          }
+          symbol("matchDiamond", tier)
+          symbol("transitDip", transit === undefined ? undefined : transit ? "complete" : "available")
+          if (tier) details.push("Size and starlight match · " +
+            (tier === "published" ? "published radius" : "estimated radius only"))
+          if (transit !== undefined) details.push(transit
+            ? "TESS transit measured locally" : "TESS light curve available")
+          const detail = details.join(" · ")
+          marker.title = detail ? marker.textContent + " · " + detail : "Research " + marker.textContent
+          if (detail) marker.setAttribute("aria-description", detail)
+          else marker.removeAttribute("aria-description")
         }
         lastMatches = map.planetMatches
+        lastTransits = map.transits
       }
       lastDone = paths.done
       lastTop = paths.top
@@ -290,6 +307,7 @@ export async function mount(
       order = new Set()
       for (const host of [
         ...paths.flights.keys(),
+        ...map.transits.keys(),
         ...map.planetMatches.keys(),
         hosts[0],
         ...lastTop,
