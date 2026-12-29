@@ -2,8 +2,10 @@ import { count, peakTiming } from "./science.mjs"
 import { fetchWindow, checkedPower, checkedCadence } from "./replay.mjs"
 
 self.onmessage = async ({
-  data: { id, evidence },
-}: MessageEvent<{ id: number; evidence: boolean }>) => {
+  data: { id, evidence, task },
+}: MessageEvent<{ id: number; evidence: boolean; task: number }>) => {
+  const reply = (value: unknown, transfer: Transferable[] = []) =>
+    self.postMessage({ task, id, value }, { transfer })
   try {
     const bytes = await fetchWindow(id)
     if (id < count) {
@@ -11,14 +13,14 @@ self.onmessage = async ({
       const result = checkedPower(sample, id)
       // The viewer takes ownership of the verified sample buffer.
       if (evidence)
-        self.postMessage({ result, data: sample }, { transfer: [bytes] })
-      else self.postMessage({ result, timing: peakTiming(sample, result.channel) })
+        reply({ result, data: sample }, [bytes])
+      else reply({ result, timing: peakTiming(sample, result.channel) })
     } else {
       const scans = JSON.parse(new TextDecoder().decode(bytes))
       const result = checkedCadence(scans, id)
-      self.postMessage(evidence ? { result, scans } : { result })
+      reply(evidence ? { result, scans } : { result })
     }
   } catch (error) {
-    self.postMessage({ error: String(error) })
+    self.postMessage({ task, id, error: String(error) })
   }
 }

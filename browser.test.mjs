@@ -2218,6 +2218,10 @@ test(
         const { slice } = await import("./data.mjs")
         const { analyze } = await import("./science.mjs")
         const p = await page(390, 844)
+        const workers = []
+        p.on("worker", w => {
+          if (w.url().includes("/radio.worker-")) workers.push(w)
+        })
         const before = reviews.length
         const player = "Scout"
         const runs = [{
@@ -2259,6 +2263,10 @@ test(
         await p.getByText(/Scan limit reached · 3 scanned/).waitFor()
         await p.getByText(/1 AI review · 37 reported tokens · New radio flags only · 2 outside filter/).waitFor()
         assert.deepEqual(claims, [true, false, false])
+        assert.equal(workers.length, 1)
+        const released = once(workers[0], "close")
+        await p.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+        await released
         assert.deepEqual(runs.slice(1).map((r) => r.points), [25, 10, 10])
         assert.equal(reviews.length, before + 1)
         assert.match(reviews.at(-1).input, /persistent-1\/6"/)
@@ -2272,6 +2280,10 @@ test(
       "filtered AI reviews spend only on published planet matches and validated radio flags",
       async () => {
         const p = await page(390, 844)
+        const threads = []
+        p.on("worker", w => {
+          if (w.url().includes("/radio.worker-")) threads.push(w)
+        })
         const before = reviews.length
         await p.addInitScript(() => {
           Object.defineProperty(navigator, "hardwareConcurrency", { value: 8 })
@@ -2376,6 +2388,7 @@ test(
           )
           .waitFor()
         assert.equal(runs.length, 8)
+        assert.ok(threads.length > 0 && threads.length <= 3)
         assert.equal(reviews.length, before + 5)
         assert.match(reviews.at(-1).input, /persistent-1\/6"/)
         assert.match(reviews.at(-1).input, /HIP 28267 passed 0\/4/)
@@ -8304,6 +8317,10 @@ test(
       "saved radio reviews replay personal windows in priority order without publishing or arming future scans",
       async () => {
         const p = await page(1440, 900)
+        const workers = []
+        p.on("worker", w => {
+          if (w.url().includes("/radio.worker-")) workers.push(w)
+        })
         const runs = []
         for (const id of [262, 256, 257]) {
           const scans = await (
@@ -8398,7 +8415,10 @@ test(
         await secondWindow
         await p.getByText(/Replaying 2 of 2 · #257/).waitFor()
         assert.ok(await start.isDisabled())
+        const cancelled = once(workers.at(-1), "close")
         await p.getByText("Cancel replay", { exact: true }).click()
+        await cancelled
+        const prior = workers.length
         await heldReplay.abort()
         await estimate.waitFor()
         assert.equal(await prompt.count(), 0)
@@ -8412,11 +8432,13 @@ test(
         await p
           .getByText(/Window #257 · Observation checksum mismatch/)
           .waitFor()
+        assert.equal(workers.length, prior + 1)
         assert.ok(await start.isDisabled())
         assert.equal(await prompt.count(), 0)
         await estimate.click()
         const flagged = await prompt.textContent()
         assert.match(flagged, /cadence-v1\/cadence-1\/6/)
+        assert.equal(workers.length, prior + 2)
         const total = p.getByText(/2 planned reviews/)
         await total.click()
         const entries = await p.locator(".autoScan ol li").allTextContents()
