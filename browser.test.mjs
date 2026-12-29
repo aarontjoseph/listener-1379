@@ -1660,6 +1660,19 @@ test(
         await p.getByText("AI setup", { exact: true }).click()
         const keep = p.getByLabel("Keep team assignment during sign-in")
         assert.equal(await keep.isChecked(), false)
+        await p.getByText("Import a follow-up plan", { exact: true }).click()
+        const input = p.getByLabel("Follow-up plan file")
+        for (const invalid of [
+          { ...plan, notes: "private" },
+          { ...plan, hosts: ["55 Cnc"] },
+        ]) {
+          await input.setInputFiles({
+            name: "bad.json", mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(invalid)),
+          })
+          await p.getByText(/The current selection is unchanged/).waitFor()
+          assert.equal(await p.getByText("Replace team plan with follow-up").count(), 0)
+        }
         await p.getByPlaceholder("Enter your total").fill("25000")
         await keep.check()
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
@@ -8402,10 +8415,18 @@ test(
             }),
           ),
         )
-        await local.goto(origin)
-        await local.getByLabel("Autonomous scan targets").selectOption("Team")
-        await local.getByLabel("Planet survey plan").setInputFiles(file)
+        await local.goto(origin + "/?setup=ai")
+        await local.getByText(/ChatGPT connected/).waitFor()
+        await local.getByText("Import a follow-up plan", { exact: true }).click()
+        await local.getByLabel("Follow-up plan file").setInputFiles(file)
+        await local.getByText(/2 of 2 still need a local scan/).waitFor()
+        assert.equal(await local.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        await local.getByText("Use follow-up plan", { exact: true }).click()
+        assert.equal(await local.getByLabel("Autonomous scan targets").inputValue(), "Team")
         await local.getByText(/2 left in part 1 of 1/).waitFor()
+        assert.deepEqual(await local.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1")))), ["Gliese 12"])
+        assert.equal(reviews.length, before)
         await local.getByText("Auto scan", { exact: true }).click()
         await local.getByText(/No available targets left · 2 scanned/).waitFor()
         const log = await local.evaluate(() => localStorage.getItem("survey1"))

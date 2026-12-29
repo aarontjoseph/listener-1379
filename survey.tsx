@@ -28,6 +28,7 @@ import {
 import {
   planetPlan,
   parsePlan,
+  planLimit,
   assignment,
   criteria,
   planetRun,
@@ -2774,8 +2775,10 @@ export function useSurvey(
       reportPlan("Team assignment restored from before sign-in. Your Log is unchanged.")
     },
     matchPoolSize: matchPool.length,
-    planSelection(source: "Nearby" | "Matches") {
-      const pool = source === "Nearby" ? vicinity : matchPool
+    planSelection(source: "Nearby" | "Matches" | "Follow-up", imported?: string[]) {
+      const pool = source === "Follow-up"
+        ? matchingSystems.filter(t => imported?.includes(t.hostname))
+        : source === "Nearby" ? vicinity : matchPool
       if (queue.length || auto || !pool.length) return
       // Keep completed hosts so assignments are stable across pilot histories.
       // Ignore any file read that was still pending when this plan was made.
@@ -2787,7 +2790,8 @@ export function useSurvey(
       setPlan(hosts)
       setSize(1)
       setPart(1)
-      const selection = source === "Nearby"
+      const selection = source === "Follow-up" ? "Local follow-up"
+        : source === "Nearby"
         ? `${nearbyFilters[nearbyFilter]} within ${radius} ly of ${center ? name(center) : "Sol"}`
         : includeEstimates ? "Matches including estimated radii" : "Published radius matches"
       reportPlan(
@@ -3719,6 +3723,58 @@ function SignInCheck() {
     </details>
   )
 }
+function FollowUpImport({ records, replace, apply }: {
+  records: Records
+  replace: boolean
+  apply: (hosts: string[]) => void
+}) {
+  const [hosts, preview] = useState<string[]>([])
+  const [message, report] = useState("")
+  const reading = useRef(0)
+  async function check(file: File) {
+    const request = ++reading.current
+    preview([])
+    report("Checking follow-up plan…")
+    try {
+      if (file.size > planLimit) throw Error()
+      const names = parsePlan(await file.text(), planetCatalog)
+      if (request !== reading.current) return
+      if (!names.every(host => matchMarkers.has(host))) throw Error()
+      preview(names)
+      report("")
+    } catch {
+      if (request === reading.current)
+        report("Use an unchanged follow-up plan from this release. The current selection is unchanged.")
+    }
+  }
+  const remaining = hosts.filter(host => !records[host]).length
+  return (
+    <details>
+      <summary>Import a follow-up plan</summary>
+      <p>Choose the JSON file from the hosted beta. Only matching system names are read.
+        No file upload, sign-in or review starts here.</p>
+      <input type="file" accept=".json" aria-label="Follow-up plan file"
+        style={{ maxWidth: "100%" }}
+        onChange={event => {
+          const file = event.target.files?.[0]
+          event.target.value = ""
+          if (file) void check(file)
+        }} />
+      {message && <p role="status">{message}</p>}
+      {!!hosts.length && (
+        <>
+          <p>{hosts.join(", ")}</p>
+          <p role="status">{remaining} of {hosts.length} still need a local scan.
+            Existing Log entries stay in place. This selects Team survey with one part.</p>
+          <button onClick={() => apply(hosts)}>
+            {replace ? "Replace team plan with follow-up" : "Use follow-up plan"}
+          </button>
+        </>
+      )}
+    </details>
+  )
+}
+
 export function Survey({
   actions: a,
   selected: s,
@@ -4522,7 +4578,7 @@ export function Survey({
         Download follow-up plan
       </button>
       <p>
-        Open the file under Team survey in the local app. Leave team size at 1
+        Open the file under AI setup → Import a follow-up plan or Team survey in the local app. Leave team size at 1
         and choose Auto scan to repeat the catalog screen. For optional AI
         review, use AI setup → Review completed scans afterward.
       </p>
@@ -5950,6 +6006,21 @@ export function Survey({
               )}
             </>
           )}
+          {c.provider === "ChatGPT" && loopback && !loading && !a.auto &&
+            !a.queue.length && !a.credits && !a.reviewing && !a.returnedTarget &&
+            !a.runReview && a.radioScope !== "returned" && (
+              <FollowUpImport records={a.records} replace={!!a.plan.length}
+                apply={hosts => {
+                  setAutoAI(false)
+                  chooseHost("")
+                  chooseRadio(undefined)
+                  chooseSaved("published")
+                  changeBatch(1)
+                  a.planSelection("Follow-up", hosts)
+                  open("")
+                  document.querySelector(".survey")?.scrollTo(0, 0)
+                }} />
+            )}
           {c.provider === "ChatGPT" && loopback && canKeepTeam && !models.length && (
             <>
               <label>
