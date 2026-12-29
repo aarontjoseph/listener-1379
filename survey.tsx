@@ -107,6 +107,10 @@ const scanMinutes = [0, 1, 5, 15, 30, 60, 120]
 const scanLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100, 200, 400]
 const matchGoals = [1, 2, 3]
 const reviewLimits = [0, 1, 2, 3, 5, 10, 25, 50, 100]
+const maxReviewCount = reviewLimits[reviewLimits.length - 1]
+function validReviewLimit(n: number) {
+  return Number.isSafeInteger(n) && n >= 0 && n <= maxReviewCount
+}
 const runTokenLimits = [0, 1000, 5000, 10000, 25000, 50000, 100000]
 const reviewFilters = {
   all: "All eligible results",
@@ -3004,7 +3008,7 @@ export function useSurvey(
           (!scopedChecks.length || !network.ready || !!network.offline)) ||
         (mode === "Watch" &&
           (!minutes || !network.ready || !!network.offline)) ||
-        !reviewLimits.includes(reviewLimit) ||
+        !validReviewLimit(reviewLimit) ||
         !runTokenLimits.includes(runTokenLimit) ||
         !reviewOptions(mode).includes(filter) ||
         !Number.isSafeInteger(scanLimit) ||
@@ -3173,6 +3177,21 @@ function HipPreview({ windows, done }: {
     </>
   )
 }
+function FitReviewLimit({ a, fits, total }: {
+  a: Controls
+  fits: number
+  total: number
+}) {
+  // Zero means unlimited. A budget that cannot fit even the largest
+  // reserve must never turn into an unlimited review count.
+  if (!fits || fits >= total || a.auto || a.queue.length) return null
+  const count = Math.min(fits, maxReviewCount)
+  return (
+    <button onClick={() => a.setReviewLimit(count)}>
+      Limit AI to {count} {count === 1 ? "review" : "reviews"} · Keep scan limit
+    </button>
+  )
+}
 function RadioReviewEstimate({
   a,
   filter,
@@ -3235,6 +3254,9 @@ function RadioReviewEstimate({
             {total.toLocaleString()} tokens estimated, largest prompts first.
             {fits < capped.length && " Only " + fits + " fit in that order."}
           </p>
+          {!firstPass && !pending.length && a.scanMode !== "Watch" && (
+            <FitReviewLimit a={a} fits={fits} total={capped.length} />
+          )}
           <details>
             <summary>Eligible {kind} reserves · {estimates.length}</summary>
             {estimates.map(({ id, reserve }) => (
@@ -4235,7 +4257,7 @@ export function Survey({
         const limits = restored.limits
         if (
           limits &&
-          reviewLimits.includes(limits.count) &&
+          validReviewLimit(limits.count) &&
           runTokenLimits.includes(limits.tokens) &&
           reviewOptions(restored.preset.mode).includes(limits.filter)
         ) {
@@ -4658,7 +4680,7 @@ export function Survey({
   const reserves = reviewCandidates
     .flatMap((target) => {
       const reserve = plannedReserve(target)
-      return reserve === undefined ? [] : [{ reserve }]
+      return reserve === undefined ? [] : [{ reserve, target }]
     })
     .sort((a, b) => b.reserve - a.reserve)
   const unknownReserves = reviewCandidates.length - reserves.length
@@ -4712,7 +4734,8 @@ export function Survey({
           value={a.reviewLimit}
           onChange={(e) => a.setReviewLimit(Number(e.target.value))}
         >
-          {reviewLimits.map((n) => (
+          {(reviewLimits.includes(a.reviewLimit) ? reviewLimits :
+            [...reviewLimits, a.reviewLimit].sort((x, y) => x - y)).map((n) => (
             <option key={n} value={n}>
               {n ? n + (n === 1 ? " review" : " reviews") : "No count limit"}
             </option>
@@ -4800,6 +4823,21 @@ export function Survey({
                   </>
                 )}
               </p>
+            )}
+            {!unknownReserves && (
+              <FitReviewLimit a={a} fits={runFits} total={estimatedRun.length} />
+            )}
+            {reserves.length > a.slots && (
+              <details>
+                <summary>Largest prompts first · {reserves.length} estimates</summary>
+                <p>These are the measured estimates before the review count limit.
+                  Faster probes can finish first.</p>
+                {reserves.map(({ target, reserve }) => (
+                  <p key={target.hostname}>
+                    {target.hostname} · {reserve.toLocaleString()} tokens
+                  </p>
+                ))}
+              </details>
             )}
             {reviewCandidates.slice(0, a.slots).map((target) => {
               const reserve = plannedReserve(target)
