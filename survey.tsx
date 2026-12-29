@@ -9,7 +9,7 @@ import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
 import { checkedPoints, same } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
-import { describeTiming, timingContext } from "./science.mjs"
+import { describeTiming, timingContext, rows as powerRows, width as powerWidth } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, map, type Star } from "./map"
@@ -3053,24 +3053,86 @@ type Controls = ReturnType<typeof useSurvey>
 
 // Estimate repeat reserves from the public snapshot only. The actual
 // review always uses the locally recomputed measurement under the budget lock.
+type HipSizes = Map<number, { result: SavedRun["result"]; bytes: number }>
+function HipPreview({ windows, done }: {
+  windows: SavedRun[]
+  done: (sizes: HipSizes) => void
+}) {
+  const active = useRef<AbortController | null>(null)
+  const [progress, report] = useState("")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => () => active.current?.abort(), [])
+  async function preview() {
+    if (active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    setBusy(true)
+    const sizes: HipSizes = new Map()
+    let number = 0
+    try {
+      for (const item of windows) {
+        number = item.id + 1
+        report("Checking HIP window #" + number + " · " + (sizes.size + 1) + " of " + windows.length)
+        const measurement = await replayRadio(item, controller.signal)
+        controller.signal.throwIfAborted()
+        if (!("timing" in measurement)) throw Error()
+        const prompt = reviewPrompt(initial, { windowId: item.id }, measurement)
+        sizes.set(item.id, { result: measurement.result, bytes: new TextEncoder().encode(prompt).length })
+      }
+      done(sizes)
+    } catch {
+      if (!controller.signal.aborted)
+        report("Could not verify HIP window #" + number + ". No new estimates saved.")
+    } finally {
+      if (active.current === controller) {
+        active.current = null
+        setBusy(false)
+      }
+    }
+  }
+  return (
+    <>
+      <p>
+        {windows.length} HIP repeat {windows.length === 1 ? "check needs" : "checks need"}{" "}
+        local timing data before we can estimate tokens. Replay downloads about{" "}
+        {Math.ceil(windows.length * powerRows * powerWidth * 4 / 1024).toLocaleString()} KiB.
+        No claims, saved scans or AI requests.
+      </p>
+      {progress && <p role="status">{progress}</p>}
+      {busy ? (
+        <button onClick={() => {
+          active.current?.abort()
+          active.current = null
+          setBusy(false)
+          report("HIP estimate cancelled.")
+        }}>Cancel HIP estimate</button>
+      ) : <button onClick={preview}>Estimate HIP repeats</button>}
+    </>
+  )
+}
 function RadioReviewEstimate({
   a,
   filter,
   balance,
+  hipSizes,
+  saveSizes,
 }: {
   a: Controls
   filter: ReviewFilter
   balance: number
+  hipSizes: HipSizes
+  saveSizes: (sizes: HipSizes) => void
 }) {
   const provider = a.config.provider
   const { pending, estimates } = useMemo(() => {
     const estimates: { id: number; reserve: number }[] = []
-    let pending = 0
+    const pending: SavedRun[] = []
     if (a.scanMode === "Radio" || filter === "fresh") return { pending, estimates }
-    const results = new Map(a.networkRuns.map((r) => [r.id, r.result]))
+    const results = new Map(a.networkRuns.map((r) => [r.id, r]))
     for (const id of a.plannedChecks) {
-      const result = results.get(id)
-      if (!result || reviewedWindow(a.records, id)) continue
+      const row = results.get(id)
+      if (!row || reviewedWindow(a.records, id)) continue
+      const result = row.result
       if (
         (filter === "unmatched" || filter === "no-control-100") &&
         !matchesRepeat(filter, id, result)
@@ -3078,7 +3140,10 @@ function RadioReviewEstimate({
         continue
       // HIP timing is measured locally and is absent from public records.
       if (!("input" in result) || result.method !== "cadence-1") {
-        pending++
+        const known = hipSizes.get(id)
+        if (known && same(result, known.result))
+          estimates.push({ id, reserve: reserveSize(provider, "") + known.bytes })
+        else pending.push(row)
         continue
       }
       const star = stars.find((s) => s.hostname === hostFor(id))
@@ -3088,7 +3153,8 @@ function RadioReviewEstimate({
     }
     estimates.sort((x, y) => y.reserve - x.reserve)
     return { pending, estimates }
-  }, [a.scanMode, a.networkRuns, a.plannedChecks, a.records, provider, filter])
+  }, [a.scanMode, a.networkRuns, a.plannedChecks, a.records, provider, filter, hipSizes])
+  const kind = estimates.some(row => hipSizes.has(row.id)) ? "radio" : "cadence"
   const capped = estimates.slice(
     0,
     Math.min(a.scanLimit || Infinity, a.reviewLimit || Infinity),
@@ -3101,13 +3167,13 @@ function RadioReviewEstimate({
       {capped.length > 0 && (
         <>
           <p role="status">
-            Up to {capped.length} cadence repeat{" "}
+            Up to {capped.length} {kind} repeat{" "}
             {capped.length === 1 ? "review" : "reviews"} ·{" "}
             {total.toLocaleString()} tokens estimated, largest prompts first.
             {fits < capped.length && " Only " + fits + " fit in that order."}
           </p>
           <details>
-            <summary>Eligible cadence reserves · {estimates.length}</summary>
+            <summary>Eligible {kind} reserves · {estimates.length}</summary>
             {estimates.map(({ id, reserve }) => (
               <p key={id}>
                 {hostFor(id)} #{id + 1} · {reserve.toLocaleString()} tokens
@@ -3121,19 +3187,16 @@ function RadioReviewEstimate({
           </details>
         </>
       )}
-      {pending > 0 && (
-        <p>
-          {pending} HIP repeat {pending === 1 ? "check needs" : "checks need"}{" "}
-          local timing data before we can estimate tokens.
-        </p>
+      {pending.length > 0 && (
+        <HipPreview key={pending.map(row => row.id).join(",")} windows={pending} done={saveSizes} />
       )}
       {firstPass && (
         <p>First-pass estimates depend on measurements made during the scan.</p>
       )}
-      {!firstPass && !pending && !capped.length && (
+      {!firstPass && !pending.length && !capped.length && (
         <p>No current repeat checks qualify for AI review.</p>
       )}
-      {(firstPass || pending > 0 || a.scanMode === "Watch") && (
+      {(firstPass || pending.length > 0 || a.scanMode === "Watch") && (
         <p>Reviews without estimates share the same review and token limits.</p>
       )}
     </div>
@@ -4280,6 +4343,7 @@ export function Survey({
   const [includeAI, setAutoAI] = useState(false)
   const [planning, setPlanning] = useState(false)
   const [transitBytes, setTransitBytes] = useState(new Map<Star, number>())
+  const [hipSizes, setHipSizes] = useState<HipSizes>(new Map())
   const [estimating, setEstimating] = useState(false)
   const [estimateFailed, setEstimateFailed] = useState(false)
   useEffect(() => {
@@ -4572,6 +4636,8 @@ export function Survey({
       {usesRadio(scanMode) && a.ready && !a.offline && (
         <RadioReviewEstimate
           a={a}
+          hipSizes={hipSizes}
+          saveSizes={next => setHipSizes(previous => new Map([...previous, ...next]))}
           filter={selectedFilter}
           balance={runBalance}
         />

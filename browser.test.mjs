@@ -4866,6 +4866,77 @@ test(
       },
     )
     await t.test(
+      "HIP planning checks timing locally and matches the approved repeat prompt",
+      async () => {
+        const { slice } = await import("./data.mjs")
+        const { analyze } = await import("./science.mjs")
+        const { reserveSize } = await import("./allocation.ts")
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "TimingPilot"
+        const runs = [{ id: 6, at: 1, player: "Other", points: 10, result: analyze(slice(6), 6) }]
+        const claims = []
+        await p.route(origin + "/api/state", r => r.fulfill({
+          json: { player, runs, active: [], reviews: [], leaderboard: [] },
+        }))
+        await p.route(origin + "/api/claim", r => {
+          const body = r.request().postDataJSON()
+          claims.push(body.verify)
+          return r.fulfill({ json: { ...body, id: 6, player, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", r => {
+          const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+        await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Plan automatic reviews", { exact: true }).click()
+        const estimate = p.getByText("Estimate HIP repeats", { exact: true })
+        const pending = Promise.withResolvers()
+        await p.route(origin + "/api/data/6", r => pending.resolve(r), { times: 1 })
+        await estimate.click()
+        const held = await pending.promise
+        await p.getByText("Cancel HIP estimate").click()
+        await p.getByText("HIP estimate cancelled.").waitFor()
+        await held.abort().catch(() => {})
+        await p.route(origin + "/api/data/6", r => r.fulfill({ body: "bad" }), { times: 1 })
+        await estimate.click()
+        await p.getByText(/Could not verify HIP window #7/).waitFor()
+        await estimate.click()
+        const total = p.getByText(/Up to 1 radio repeat review/)
+        const plan = await total.innerText()
+        const original = runs[0].result
+        const refresh = () => p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+        runs[0].result = { ...original, channel: original.channel + 1 }
+        await refresh()
+        await estimate.waitFor()
+        assert.equal(await total.count(), 0)
+        await estimate.click()
+        await p.getByText(/Could not verify HIP window #7/).waitFor()
+        runs[0].result = original
+        await refresh()
+        assert.equal(await total.innerText(), plan)
+        assert.equal(reviews.length, before)
+        assert.deepEqual(claims, [])
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        assert.equal(await total.innerText(), plan)
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        assert.deepEqual(claims, [true])
+        assert.equal(reviews.length, before + 1)
+        const reserve = reserveSize("ChatGPT", reviews[before].input)
+        assert.ok(plan.includes(reserve.toLocaleString() + " tokens estimated"))
+        await p.close()
+      },
+    )
+    await t.test(
       "cadence control distance filters repeat launches separately from AI reviews",
       async () => {
         const p = await page(390, 844)
@@ -4935,6 +5006,10 @@ test(
           .getByText(/1 HIP repeat check needs local timing/)
           .waitFor()
         await estimate.getByText(/Up to 3 cadence repeat reviews/).waitFor()
+        await estimate.getByText("Estimate HIP repeats").click()
+        await estimate.getByText(/Up to 4 radio repeat reviews/).waitFor()
+        assert.deepEqual(claims, [])
+        assert.equal(reviews.length, before)
         await p.getByLabel("Radio campaign").selectOption("cadence-v1")
         assert.equal(await include.isChecked(), false)
         assert.equal(await estimate.count(), 0)
