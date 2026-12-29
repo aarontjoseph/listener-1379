@@ -4621,6 +4621,86 @@ test(
       },
     )
     await t.test(
+      "bookmarked radio runs stay inside the selected campaign and launch snapshot",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "RadioPilot"
+        const runs = [262, 288, 297].map(id => ({
+          id, player: "Other", at: id, points: 10, probe: "Scout",
+          result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+        }))
+        const claims = []
+        await p.route(origin + "/api/state", r => r.fulfill({ json: {
+          player, runs, firstRepeatClaims: true, active: [], reviews: [], leaderboard: [],
+        } }))
+        await p.route(origin + "/api/claim", r => {
+          const { firstRepeatId: id, probe } = r.request().postDataJSON()
+          claims.push(id)
+          return r.fulfill({ json: { id, player, probe, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", r => {
+          const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const mode = p.getByLabel("Autonomous scan targets")
+        const campaign = p.getByLabel("Radio campaign")
+        const system = p.getByLabel("Radio system", { exact: true })
+        const start = p.getByText("Auto scan", { exact: true })
+        const include = p.getByLabel("Include enabled AI reviews")
+        const bookmark = host => p.locator('.markers [aria-label="' + host + '"]')
+          .dispatchEvent("click", { shiftKey: true })
+        await mode.selectOption("Radio")
+        await system.selectOption("@saved")
+        assert.ok(await start.isDisabled())
+        await bookmark("TRAPPIST-1")
+        assert.ok(await start.isDisabled())
+        await bookmark("51 Peg")
+        await include.check()
+        await bookmark("HIP 23311")
+        await p.getByText("16 unassigned windows", { exact: true }).waitFor()
+        assert.equal(await include.isChecked(), false)
+        await campaign.selectOption("hip35136-v1")
+        assert.equal(await system.inputValue(), "@saved")
+        assert.ok(await start.isDisabled())
+        await campaign.selectOption("cadence-v1")
+        await mode.selectOption("Verify")
+        await p.getByLabel("First repeats only").check()
+        await p.getByLabel("1 parallel probes").click()
+        await p.getByText("Compare systems · 2").waitFor()
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        const preset = await p.evaluate(() => localStorage.getItem("scan-preset-1"))
+        assert.doesNotMatch(preset, /51 Peg|HIP 23311|TRAPPIST/)
+        await system.selectOption("")
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.equal(await system.inputValue(), "@saved")
+        assert.deepEqual(claims, [])
+        await start.click()
+        await p.getByText(/Bookmarked at launch/).waitFor()
+        await bookmark("HIP 23311")
+        await p.evaluate(newHost => {
+          const saved = JSON.stringify(["51 Peg", "HIP 35136", newHost])
+          localStorage.setItem("saved", saved)
+          dispatchEvent(new StorageEvent("storage", { key: "saved", newValue: saved }))
+        }, hostFor(297))
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        assert.deepEqual(claims, [262, 288])
+        assert.ok(await start.isEnabled())
+        await start.click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.deepEqual(claims, [262, 288, 297])
+        assert.ok(await start.isDisabled())
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "signal map repeats only frozen eligible peaks after the layer changes",
       async () => {
         const p = await page(1440, 900)

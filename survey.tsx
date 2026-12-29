@@ -1197,6 +1197,8 @@ export function useSurvey(
   }, [regionCandidates, radius, nearbyOrder])
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
+  const [savedRadioOnly, setSavedRadioOnly] = useState(false)
+  const radioRunHosts = useRef(new Set<string>())
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const [firstRepeatOnly, setFirstRepeatOnly] = useState(false)
   const supportsFirstRepeat = network.network.firstRepeatClaims === true
@@ -1235,7 +1237,7 @@ export function useSurvey(
     previousScanMode.current = scanMode
   }, [scanMode])
   const range = scope(campaign || undefined)!
-  const campaignHosts = useMemo(
+  const allCampaignHosts = useMemo(
     () =>
       new Set(
         Array.from({ length: range.end - range.start }, (_, i) =>
@@ -1244,6 +1246,14 @@ export function useSurvey(
       ),
     [range.start, range.end],
   )
+  // Keep a running fleet inside the selection it launched with, even when
+  // another tab edits bookmarks between network polls.
+  const savedRadio = useMemo(
+    () => new Set(bookmarks.filter(host => allCampaignHosts.has(host))),
+    [bookmarks, allCampaignHosts],
+  )
+  const campaignHosts = !savedRadioOnly ? allCampaignHosts
+    : auto && usesRadio(auto) ? radioRunHosts.current : savedRadio
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
@@ -2451,11 +2461,12 @@ export function useSurvey(
         return (
           matches &&
           contains(range, row.id) &&
+          campaignHosts.has(hostFor(row.id)) &&
           (!radioFocus || hostFor(row.id) === radioFocus.hostname) &&
           !matches(row.result)
         )
       }),
-    [network.network, scanMode, shortlist, range.start, range.end, radioFocus],
+    [network.network, scanMode, shortlist, range.start, range.end, radioFocus, campaignHosts],
   )
   const scopedChecks = useMemo(() => {
     const fresh = scanMode === "Watch" && newFlagsOnly
@@ -2466,6 +2477,7 @@ export function useSurvey(
     const inCampaign = eligible.filter(
       (id) =>
         contains(range, id) &&
+        campaignHosts.has(hostFor(id)) &&
         (!fresh || !watchBaseline?.has(id)) &&
         (scanMode !== "Registry" ||
           (!registryConflict && shortlist?.has(id))) &&
@@ -2489,6 +2501,7 @@ export function useSurvey(
     shortlist,
     registryConflict,
     network.network,
+    campaignHosts,
     range.start,
     range.end,
     repeatFilter,
@@ -2743,6 +2756,7 @@ export function useSurvey(
     readingRegistry.current++
     setSelection(selected)
     setRegistrySource(source)
+    setSavedRadioOnly(false)
     if (source === "Leaderboard") setFirstRepeatOnly(true)
     reportRegistry("")
     setCampaign("")
@@ -2964,8 +2978,14 @@ export function useSurvey(
     setNewFlagsOnly,
     campaign,
     campaignHosts,
+    allCampaignHosts,
+    savedRadioOnly,
+    savedRadio,
     radioFocus,
-    setRadioFocus,
+    setRadioFocus(target: Star | null, saved = false) {
+      setRadioFocus(target)
+      setSavedRadioOnly(saved && !target)
+    },
     setCampaign: (next: string) => {
       setCampaign(next)
       setRadioFocus(null)
@@ -3004,6 +3024,7 @@ export function useSurvey(
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
         strictUnavailable(mode) ||
+        (usesRadio(mode) && savedRadioOnly && !savedRadio.size) ||
         (mode === "Registry" &&
           (!scopedChecks.length || !network.ready || !!network.offline)) ||
         (mode === "Watch" &&
@@ -3036,6 +3057,7 @@ export function useSurvey(
       radioReceipts.current.clear()
       publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
+      if (usesRadio(mode) && savedRadioOnly) radioRunHosts.current = savedRadio
       runPilot.current = network.network.player
       awaitingGuest.current = !runPilot.current
       const duration = minutes ? minutes * 60000 : Infinity
@@ -3311,6 +3333,7 @@ function scanPreset(a: Controls) {
     sweep: mode === "Nearby" && a.nearbyOrder === "sweep",
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
+    savedRadio: radioMode && a.savedRadioOnly,
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
     firstRepeatOnly: usesRepeats(mode) && a.firstRepeatOnly,
@@ -3360,6 +3383,8 @@ function applyScanPreset(
     ) ||
     (p.center !== "" && !center) ||
     typeof p.campaign !== "string" ||
+    (p.savedRadio !== undefined && typeof p.savedRadio !== "boolean") ||
+    (p.savedRadio && (!usesRadio(p.mode) || p.focus !== "")) ||
     !range ||
     (p.focus !== "" &&
       (!focus ||
@@ -3378,7 +3403,7 @@ function applyScanPreset(
   a.setStopWhenHidden(p.hidden)
   if (usesRadio(p.mode)) {
     a.setCampaign(p.campaign)
-    a.setRadioFocus(focus ?? null)
+    a.setRadioFocus(focus ?? null, !!p.savedRadio)
     a.setRepeatFilter(p.repeat)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
     a.setFirstRepeatOnly(usesRepeats(p.mode) && !!p.firstRepeatOnly)
@@ -4474,11 +4499,19 @@ export function Survey({
   function focusSystem(host: string) {
     const target = stars.find((t) => t.hostname === host) ?? null
     setAutoAI(false)
-    a.setRadioFocus(target)
+    a.setRadioFocus(target, host === "@saved")
     choose(target)
   }
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
-  const [includeAI, setAutoAI] = useState(false)
+  // Bind opt-in to the exact bookmark selection on this render. A storage
+  // event must disarm the changed list before a launch can be clicked.
+  const selection = usesRadio(scanMode) && a.savedRadioOnly ? a.savedRadio
+    : scanMode === "Saved" ? a.savedPlanets : true
+  const [approvedSelection, approveSelection] = useState<boolean | Set<string> | Star[]>(false)
+  const includeAI = approvedSelection === selection
+  function setAutoAI(enabled: boolean) {
+    approveSelection(enabled ? selection : false)
+  }
   const [planning, setPlanning] = useState(false)
   const [transitBytes, setTransitBytes] = useState(new Map<Star, number>())
   const [hipSizes, setHipSizes] = useState<HipSizes>(new Map())
@@ -4963,6 +4996,7 @@ export function Survey({
                 onClick={() => {
                   scanType("Verify")
                   a.setCampaign("")
+                  a.setRadioFocus(null)
                   a.setRepeatFilter("all")
                   setAutoAI(false)
                   open("")
@@ -5008,6 +5042,7 @@ export function Survey({
               disabled={
                 !!a.queue.length ||
                 a.strictUnavailable ||
+                (usesRadio(scanMode) && a.savedRadioOnly && !a.savedRadio.size) ||
                 ((scanMode === "Verify" || scanMode === "Registry") &&
                   !a.checks) ||
                 (!a.freeWindows &&
@@ -5443,12 +5478,13 @@ export function Survey({
                   aria-label="Radio system"
                   style={{ flex: 1, minWidth: 0 }}
                   disabled={!!a.queue.length}
-                  value={a.radioFocus?.hostname ?? ""}
+                  value={a.savedRadioOnly ? "@saved" : a.radioFocus?.hostname ?? ""}
                   onChange={(e) => focusSystem(e.target.value)}
                 >
                   <option value="">All campaign systems</option>
+                  <option value="@saved">Bookmarked systems · {a.savedRadio.size}</option>
                   {centers
-                    .filter((t) => a.campaignHosts.has(t.hostname))
+                    .filter((t) => a.allCampaignHosts.has(t.hostname))
                     .map((t) => (
                       <option key={t.hostname} value={t.hostname}>
                         {name(t)}
@@ -5456,6 +5492,17 @@ export function Survey({
                     ))}
                 </select>
               </label>
+              {a.savedRadioOnly && (
+                <>
+                  <p>
+                    {a.savedRadio.size
+                      ? "Bookmarked in this campaign · " + [...a.savedRadio].join(", ")
+                      : "Bookmark radio stars in this campaign to start."}
+                    {" "}The list stays fixed during a run.
+                  </p>
+                  <button onClick={() => show("Star catalog")}>Choose radio bookmarks</button>
+                </>
+              )}
               {a.radioFocus && focusedRadio && a.ready && !a.offline && (
                 <p>
                   Only {name(a.radioFocus)} · {focusedRadio.free} unassigned{" "}
@@ -5846,6 +5893,7 @@ export function Survey({
               {a.rapid && !usesRadio(a.auto) && a.auto !== "TESS" && " · Rapid"}
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
               {usesRadio(a.auto) && a.radioFocus && " · " + name(a.radioFocus)}
+              {usesRadio(a.auto) && a.savedRadioOnly && " · Bookmarked at launch · " + [...a.campaignHosts].join(", ")}
             </strong>
           </div>
           <div className="bar">
