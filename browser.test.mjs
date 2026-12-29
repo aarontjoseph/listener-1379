@@ -4670,6 +4670,17 @@ test(
         assert.equal(await system.inputValue(), "@saved")
         assert.ok(await start.isDisabled())
         await campaign.selectOption("cadence-v1")
+        await p.getByText("Send targets to a CPU worker").click()
+        const download = p.waitForEvent("download")
+        await p.getByText("Download radio targets").click()
+        const targetFile = await download
+        assert.equal(targetFile.suggestedFilename(), "listener-radio-targets.json")
+        const content = readFileSync(await targetFile.path(), "utf8")
+        assert.deepEqual(JSON.parse(content), {
+          schema: "listener-radio-targets-1", hosts: ["51 Peg", "HIP 23311"],
+        })
+        const { parseRadioPlan } = await import("./cadence.mjs")
+        assert.deepEqual([...parseRadioPlan(content)], ["51 Peg", "HIP 23311"])
         await mode.selectOption("Verify")
         await p.getByLabel("First repeats only").check()
         await p.getByLabel("1 parallel probes").click()

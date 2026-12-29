@@ -2343,6 +2343,80 @@ test("CPU repeat races redirect only after a competing fleet fills a selected fl
   assert.deepEqual(downloads, [297, 387])
   assert.deepEqual(submissions, [297, 387])
 })
+test("CPU radio plans constrain forecasts, priority fallback and competing claims to bookmarked hosts", async t => {
+  const { radioPlan } = await import("./cadence.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-targets-"))
+  const targetPlan = join(dir, "targets.json")
+  const save = value => writeFileSync(targetPlan, JSON.stringify(value))
+  t.after(() => {
+    unlinkSync(targetPlan)
+    rmdirSync(dir)
+  })
+  const packet = radioPlan(["Gl 49", "51 Peg"])
+  const player = "Volunteer"
+  const runs = [262, 288].map(id => ({
+    id, player: "Other", at: id, points: 10,
+    result: compare(section(cadences, id), id),
+  }))
+  const config = { targetPlan, limit: 3, slots: 3, verify: "priority", log: () => {} }
+  const claims = [], downloads = [], stops = []
+  let requests = 0, busy = false, wrong = false
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests++
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "state") return Response.json({ player, runs, active: [] })
+    if (action === "pilot") return Response.json({ player },
+      { headers: { "set-cookie": "listener=" + "c".repeat(48) } })
+    if (action === "cadence") {
+      downloads.push(Number(index))
+      return Response.json(section(cadences, Number(index)))
+    }
+    const body = JSON.parse(options.body)
+    if (action === "claim") {
+      claims.push(body.id ?? body.host)
+      if (busy && body.host === "Gl 49") return Response.json({ id: null })
+      const id = wrong ? 275 : body.id ?? (body.host === "Gl 49" ? 265 : 256)
+      return Response.json({ id, player, probe: body.probe, expires: Date.now() + 60000 })
+    }
+    if (action === "submit")
+      return Response.json({ points: body.id === 262 ? 25 : 10, result: body.result })
+    if (action === "stop") {
+      stops.push(body.id)
+      return Response.json({})
+    }
+    throw Error("Unexpected action")
+  })
+  for (const value of [
+    { ...packet, hosts: [] }, { ...packet, hosts: ["51 Peg", "51 Peg"] },
+    { ...packet, hosts: ["unknown"] }, { ...packet, origin: "private" },
+    { ...packet, schema: "future" }, { ...packet, hosts: ["Gl 49", "51 Peg"] },
+  ]) {
+    save(value)
+    await assert.rejects(work(config), /TARGET_PLAN/)
+  }
+  save(packet)
+  await assert.rejects(work({ ...config, host: "51 Peg" }), /TARGET_STAR/)
+  await assert.rejects(work({ ...config, verify: true, limit: 1, verifyWindow: 289 }), /VERIFY_WINDOW/)
+  assert.equal(requests, 0)
+  const preview = await work({ ...config, plan: true })
+  assert.equal(preview.firstPasses, 17)
+  assert.equal(preview.repeatChecks, 1)
+  assert.deepEqual(preview.firstWave.map(r => r.window), [263, 266, 257])
+  assert.equal(await work({ ...config, campaign: "hip35136-v1" }), 0)
+  assert.deepEqual(claims, [])
+  assert.equal(await work(config), 3)
+  assert.deepEqual(claims, [262, "Gl 49", "51 Peg"])
+  assert.deepEqual(downloads.sort(), [256, 262, 265])
+  claims.length = 0
+  busy = true
+  const single = { ...config, verify: false, limit: 1, slots: 1 }
+  assert.equal(await work(single), 1)
+  assert.deepEqual(claims, ["Gl 49", "51 Peg"])
+  wrong = true
+  await assert.rejects(work(single), /does not match/)
+  assert.deepEqual(stops, [275])
+  assert.equal(downloads.includes(275), false)
+})
 test("worker plans predict scoped work without creating pilots, taking leases or changing files", async (t) => {
   const origin = "http://127.0.0.1:5190"
   const dir = mkdtempSync(join(tmpdir(), "listener-plan-"))

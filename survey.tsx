@@ -1,4 +1,4 @@
-import { targets, hostFor, describe } from "./cadence.mjs"
+import { targets, hostFor, describe, radioPlan } from "./cadence.mjs"
 import { campaigns, contains, scope, identity } from "./campaigns.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
@@ -5502,6 +5502,19 @@ export function Survey({
                     {" "}The list stays fixed during a run.
                   </p>
                   <button onClick={() => show("Star catalog")}>Choose radio bookmarks</button>
+                  {a.savedRadio.size > 0 && (
+                    <details>
+                      <summary>Send targets to a CPU worker</summary>
+                      <p>
+                        This file lists bookmarked radio stars in this campaign.
+                        It excludes pilot details, AI settings, scan limits and repeat filters.
+                        Set TARGET_PLAN to the file path and preview with node worker.mjs --plan.
+                      </p>
+                      <button onClick={() => downloadJSON(
+                        radioPlan(a.savedRadio), "listener-radio-targets.json",
+                      )}>Download radio targets</button>
+                    </details>
+                  )}
                 </>
               )}
               {a.radioFocus && focusedRadio && a.ready && !a.offline && (

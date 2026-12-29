@@ -5,12 +5,30 @@ export const total = 256 + 9 * targets.length
 export function hostFor(id) {
   return id < 256 ? "HIP 35136" : targets[Math.floor((id - 256) / 9)]
 }
+export function radioPlan(hosts) {
+  const names = new Set(hosts)
+  const selected = [hostFor(0), ...targets].filter(name => names.has(name))
+  if (!selected.length || selected.length !== names.size)
+    throw Error("Unknown or empty radio selection.")
+  return { schema: "listener-radio-targets-1", hosts: selected }
+}
+export function parseRadioPlan(text) {
+  const value = JSON.parse(text)
+  if (!Array.isArray(value?.hosts) || Object.keys(value).length !== 2)
+    throw Error("Invalid radio plan.")
+  const { schema, hosts } = radioPlan(value.hosts)
+  if (value.schema !== schema || hosts.length !== value.hosts.length ||
+      hosts.some((host, i) => host !== value.hosts[i]))
+    throw Error("Invalid radio plan.")
+  return new Set(hosts)
+}
 // Count a band once, even if multiple pilots are checking it.
-export function nextPrimary(occupied, host, range = { start: 0, end: total }) {
+export function nextPrimary(occupied, host, range = { start: 0, end: total }, allowed) {
   const used = new Map()
   const free = new Map()
   for (let id = range.start; id < range.end; id++) {
     const name = hostFor(id)
+    if (allowed && !allowed.has(name)) continue
     if (host !== undefined && host !== name) continue
     if (occupied.has(id)) used.set(name, (used.get(name) || 0) + 1)
     else if (!free.has(name)) free.set(name, id)

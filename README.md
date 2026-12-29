@@ -424,6 +424,17 @@ The `systems` array gives the same per-star breakdown as **Compare systems** in 
 
 **Preview available work** with `node worker.mjs --plan` before launching. The worker reads the network snapshot using your existing session if present. It creates no account or file, reserves no windows and runs no inference. The JSON shows first passes, eligible repeats, available launch slots and the next suggested one-based window and star. It respects the campaign, target, verification filters, registry, probe count and window limit. The preview never waits for future work, even with `WAIT_FOR_WORK=1`. Availability can change between the preview and launch. Run without `--plan` to contribute.
 
+**Move a bookmarked radio selection to a CPU worker.** Choose **Radio system → Bookmarked systems → Send targets to a CPU worker → Download radio targets**. Save the file beside the worker. It contains only a format version and the selected campaign’s bookmarked radio names. It does not carry the browser pilot, AI approval, scan limits, registry or repeat filters. The following PowerShell example previews two probes and up to six windows on the configured server.
+
+```powershell
+$env:TARGET_PLAN = ".\listener-radio-targets.json"
+$env:PROBES = "2"
+$env:WINDOWS = "6"
+node worker.mjs --plan
+```
+
+Check the listed systems before running `node worker.mjs`. Leave `TARGET_STAR` unset when using a plan. The worker reads the file once at startup. Campaign and verification filters can narrow the list. Even priority fallback stays within the listed stars. A campaign with no matching stars yields no work. An invalid file stops the worker before network access. To clear the selection in PowerShell, run `Remove-Item Env:TARGET_PLAN`.
+
 Use `npm run worker` to claim, analyze and submit one real observation on the local server as a persistent guest. It runs the bundled CPU algorithms, with no AI credentials or inference. This adds to the server's leaderboard. For testing, use an isolated server with LISTENER_DB set to `:memory:`. The worker can run from the same Docker image with the command `node worker.mjs`. Set LISTENER_ORIGIN to the trusted server's HTTPS origin or an HTTP loopback address. No remote code is accepted.
 
 - WINDOWS sets a shared limit of 1 to 400 windows. PROBES sets 1–3 concurrent assignments under the same pilot. Each probe can take another window one second after its own validated result, even if another probe is still downloading. In-flight assignments count toward the limit. An empty claim releases its slot and the probe waits for the rest of the fleet to finish. On a failed task, new launches stop while existing reservations finish or are released. With multiple probes, each probe starts one Node worker thread on its first measurement and reuses it for consecutive windows. The thread checks every input checksum before numerical analysis. Threads close when their probe finishes, including before a continuous worker waits for new work. Only the coordinator handles the pilot session. TEAM_CODE assigns future work to a public group. Use a separate private session path for each independent volunteer machine. Do not multiply identities to claim verification credit.

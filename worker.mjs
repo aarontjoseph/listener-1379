@@ -1,7 +1,7 @@
 import { count } from "./science.mjs"
 import { createProbe } from "./compute.mjs"
 import { scope, contains, identity } from "./campaigns.mjs"
-import { hostFor, nextPrimary, total } from "./cadence.mjs"
+import { hostFor, nextPrimary, parseRadioPlan, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import {
   existsSync,
@@ -22,14 +22,14 @@ import { registryFlags, registry } from "./registry.mjs"
 
 // Only use the validated window IDs and measurement predicates. The report
 // cannot direct a download, name a pilot, or authorize a repeat.
-function readSelection(file, range, host) {
+function readSelection(file, inScope) {
   try {
     const stat = statSync(file)
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw Error()
     const packet = JSON.parse(readFileSync(file, "utf8"))
     return new Map(
       [...registryFlags(packet)].filter(
-        ([id]) => contains(range, id) && (!host || hostFor(id) === host),
+        ([id]) => inScope(id),
       ),
     )
   } catch {
@@ -57,6 +57,7 @@ export async function work({
   firstRepeatOnly = false,
   minutes,
   host,
+  targetPlan,
   campaign,
   verify = false,
   verifyWindow,
@@ -73,6 +74,19 @@ export async function work({
   const target = new URL(origin)
   const range = scope(campaign)
   if (!range) throw Error("Unknown CAMPAIGN.")
+  let allowed
+  if (targetPlan !== undefined) {
+    try {
+      const stat = statSync(targetPlan)
+      if (!stat.isFile() || stat.size > 4096) throw Error()
+      allowed = parseRadioPlan(readFileSync(targetPlan, "utf8"))
+    } catch {
+      throw Error("Invalid TARGET_PLAN. Use an unchanged radio targets file up to 4 KiB.")
+    }
+    if (host) throw Error("Use TARGET_PLAN or TARGET_STAR, not both.")
+  }
+  const accepts = name => allowed ? allowed.has(name) : !host || host === name
+  const inScope = id => contains(range, id) && accepts(hostFor(id))
   if (
     host &&
     !Array.from({ length: range.end - range.start }, (_, i) =>
@@ -147,8 +161,9 @@ export async function work({
   const selection =
     verifyRegistry === undefined
       ? null
-      : readSelection(verifyRegistry, range, host)
-  const scoped = firstRepeatOnly || newFlagsOnly || filtered || selection !== null
+      : readSelection(verifyRegistry, inScope)
+  const scoped = firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
+    (!!allowed && !!verify)
   if (
     filtered &&
     (!verify ||
@@ -164,8 +179,7 @@ export async function work({
       limit !== 1 ||
       continuous ||
       !Number.isSafeInteger(verifyWindow) ||
-      !contains(range, verifyWindow - 1) ||
-      (host && hostFor(verifyWindow - 1) !== host))
+      !inScope(verifyWindow - 1))
   )
     throw Error(
       "VERIFY_WINDOW needs a window number in the selected campaign and target, VERIFY=1, WINDOWS=1 and WAIT_FOR_WORK off.",
@@ -336,7 +350,7 @@ export async function work({
   }
   // Check support before a new guest or team can be created. A resumed
   // session and a read-only preview can share this same initial snapshot.
-  const initial = cookie || plan || firstRepeatOnly ? await request("poll") : null
+  const initial = cookie || plan || firstRepeatOnly || allowed ? await request("poll") : null
   const resumed = cookie ? initial : null
   if (
     cookie &&
@@ -363,7 +377,7 @@ export async function work({
       !Number.isInteger(r?.id) || r.id < 0 || r.id >= total))
       throw Error("Cannot establish the initial window list. Check the network snapshot.")
     for (const { id } of state.runs)
-      if (contains(range, id) && (!host || hostFor(id) === host)) baseline.add(id)
+      if (inScope(id)) baseline.add(id)
     return { newFlagsOnly: true, excludedWindows: baseline.size, pollSeconds: 60 }
   }
   if (plan) {
@@ -375,7 +389,7 @@ export async function work({
     const repeats = verify ? repeatCandidates(state, firstRepeatOnly ? undefined : checks) : []
     // Keep coverage visible even when a filter leaves this pilot no work.
     const systems = systemPlan(rows, repeats, verify !== true).filter(
-      (row) => !host || row.host === host,
+      (row) => accepts(row.host),
     )
     const firstPasses = systems.reduce((n, row) => n + row.firstPasses, 0)
     const available = firstPasses + repeats.length
@@ -386,7 +400,7 @@ export async function work({
     // Keep the legacy next suggestion even when all pilot slots are busy.
     const forecast = []
     for (let i = 0; i < Math.min(available, Math.max(1, launchableNow)); i++) {
-      const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range)
+      const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range, allowed)
       if (id === undefined) throw Error("Inconsistent campaign coverage.")
       occupied.add(id)
       forecast.push({
@@ -409,6 +423,17 @@ export async function work({
       next: forecast[0] ?? null,
     }
   }
+  // The local forecast spreads concurrent claims across selected systems.
+  // The server still chooses and leases the actual window at each host.
+  let forecast, openHosts
+  function forecastTargets(state) {
+    if (!allowed) return
+    forecast = new Set([...state.runs, ...state.active].map(row => row.id))
+    openHosts = new Set(allowed)
+  }
+  forecastTargets(initial)
+  if (allowed && !Array.from({ length: range.end - range.start },
+      (_, i) => range.start + i).some(inScope)) return 0
   // Earlier processes can still hold leases for this pilot. Never take over
   // or release those probes, even when this process uses the same session.
   if (resumed) capacity = freeProbes(resumed)
@@ -478,8 +503,7 @@ export async function work({
         !baseline.has(id) &&
         (!exact || id === verifyWindow - 1) &&
         (!selection || selection.has(id)) &&
-        contains(range, id) &&
-        (!host || hostFor(id) === host) &&
+        inScope(id) &&
         (!filtered || matchesRepeat(verifyFilter, id, results.get(id))),
     )
   }
@@ -530,6 +554,7 @@ export async function work({
       return state
     }
     let rejectedState
+    let requestedHost = host
     const claim = async (repeat) => {
       rejectedState = undefined
       try {
@@ -545,7 +570,7 @@ export async function work({
           next: true,
           expectedPlayer: pilot.player,
           campaign,
-          host: host || undefined,
+          host: requestedHost || undefined,
           verify: repeat,
           probe,
         })
@@ -596,7 +621,7 @@ export async function work({
       }
     }
     let lease = { id: null }
-    for (let retries = 0; !scoped || repeatId !== undefined; retries++) {
+    for (let retries = 0; (!allowed && !scoped) || repeatId !== undefined; retries++) {
       try {
         lease = await claim(verify !== false)
         break
@@ -621,8 +646,20 @@ export async function work({
           await waitForLaunch(1000)
       }
     }
-    if (
+    if (allowed && verify !== true && repeatId === undefined) {
+      while (capacity && !halted && remainingMs()) {
+        const predicted = nextPrimary(forecast, undefined, range, openHosts)
+        if (predicted === undefined) return false
+        forecast.add(predicted)
+        requestedHost = hostFor(predicted)
+        lease = await claim(false)
+        if (lease.id !== null) break
+        // A different pilot filled this host. Try another listed star only.
+        openHosts.delete(requestedHost)
+      }
+    } else if (
       lease.id === null &&
+      !allowed &&
       capacity &&
       verify === "priority" &&
       repeatId === undefined
@@ -639,10 +676,10 @@ export async function work({
     let committed = false
     try {
       if (
-        !contains(range, id) ||
+        !inScope(id) ||
         (repeatId !== undefined && id !== repeatId) ||
         lease.player !== pilot.player ||
-        (host && hostFor(id) !== host)
+        (requestedHost && hostFor(id) !== requestedHost)
       )
         throw Error("Assignment does not match the current pilot or target.")
       const bytes = await request((id < count ? "data/" : "cadence/") + id)
@@ -775,9 +812,10 @@ export async function work({
     if (verify !== true && available < free) {
       const occupied = new Set([...state.runs, ...state.active].map((r) => r.id))
       for (let id = range.start; id < range.end && available < free; id++)
-        if (!occupied.has(id) && (!host || hostFor(id) === host)) available++
+        if (!occupied.has(id) && inScope(id)) available++
     }
     capacity = Math.min(free, available)
+    forecastTargets(state)
     if (capacity && scoped) wakeSnapshot = state
   }
   let failedProbe
@@ -924,6 +962,7 @@ if (
       registryDir: process.env.REGISTRY_DIR,
       team: process.env.TEAM_CODE,
       host: process.env.TARGET_STAR,
+      targetPlan: process.env.TARGET_PLAN,
       campaign: process.env.CAMPAIGN,
       verifyRegistry: process.env.VERIFY_REGISTRY,
       verifyFilter: process.env.VERIFY_FILTER,
