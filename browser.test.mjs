@@ -8009,6 +8009,15 @@ test(
           Object.keys(JSON.parse(localStorage.getItem("survey1"))).sort(),
         )
         assert.deepEqual(hosts, ["Gliese 12", "LHS 1140", "TRAPPIST-1"])
+        await p.getByText(/Full catalog run ·/).click()
+        await p.getByText("Compare planet cutoffs").click()
+        await p.getByText(/2 of 6 matches retained · 1 system · 0 estimated/).waitFor()
+        await p.getByText("LHS 1140 b · Excluded by radius, starlight").waitFor()
+        await p.getByLabel("Starlight range").selectOption("2")
+        await p.getByLabel("Maximum radius").selectOption("1.8")
+        await p.getByText(/1 of 6 matches retained/).waitFor()
+        await p.getByLabel("Starlight range").selectOption("0")
+        await p.getByText(/6 of 6 matches retained/).waitFor()
         await estimates.check()
         assert.equal(
           await mode.locator("option:checked").textContent(),
@@ -8023,6 +8032,15 @@ test(
         })
         await p.reload()
         await p.getByText("Log", { exact: true }).click()
+        await p.getByText("Compare planet cutoffs").click()
+        await p.getByText(/12 of 24 matches retained · 10 systems · 10 estimated/).waitFor()
+        await p.getByLabel("Require published radii").check()
+        await p.getByText(/2 of 24 matches retained · 1 system · 0 estimated/).waitFor()
+        const filtered = p.waitForEvent("download")
+        await p.getByText("Download filtered planet plan").click()
+        assert.deepEqual(JSON.parse(readFileSync(await (await filtered).path(), "utf8")), {
+          schema: "listener-planet-plan-1", hosts: ["TRAPPIST-1"],
+        })
         const saved = p.waitForEvent("download")
         await p.getByText("Download planet matches").click()
         const file = await saved

@@ -31,6 +31,9 @@ import {
   planLimit,
   assignment,
   criteria,
+  compareCuts,
+  radiusCuts,
+  fluxCuts,
   planetRun,
   parseSurvey,
   partReport,
@@ -304,6 +307,64 @@ function TransitResults({
     </details>
   )
 }
+function MatchSensitivity({ systems, choose }: {
+  systems: Star[]
+  choose: (s: Star) => void
+}) {
+  const [radius, setRadius] = useState(1.5)
+  const [band, setBand] = useState(1)
+  const [publishedOnly, setPublishedOnly] = useState(false)
+  const { matches, kept, hosts } = compareCuts(
+    planetCatalog, systems.map(s => s.hostname), catalogScreen, radius, band, publishedOnly,
+  )
+  const estimates = kept.filter(p => p.estimated).length
+  return (
+    <details className="autoScan">
+      <summary>Compare planet cutoffs</summary>
+      <p>
+        Try narrower limits on the original matches. These choices leave the
+        scan and Log unchanged. They do not predict life.
+      </p>
+      <label>
+        Maximum radius
+        <select value={radius} onChange={e => setRadius(Number(e.target.value))}>
+          {radiusCuts.map(r => <option key={r} value={r}>{r} × Earth</option>)}
+        </select>
+      </label>
+      <label>
+        Starlight range
+        <select value={band} onChange={e => setBand(Number(e.target.value))}>
+          {fluxCuts.map(([lo, hi], i) =>
+            <option key={i} value={i}>{lo}–{hi} × Earth</option>)}
+        </select>
+      </label>
+      <label>
+        <input type="checkbox" checked={publishedOnly}
+          onChange={e => setPublishedOnly(e.target.checked)} />
+        Require published radii
+      </label>
+      <p role="status">
+        {kept.length} of {matches.length} matches retained · {hosts.length}{" "}
+        {hosts.length === 1 ? "system" : "systems"} · {estimates} estimated
+      </p>
+      <p>
+        Select a planet to center its star. The team plan includes only retained
+        system names. Team scans use the original catalog criteria.
+      </p>
+      <button disabled={!hosts.length} onClick={() => downloadPlan(hosts)}>
+        Download filtered planet plan
+      </button>
+      {[...kept, ...matches.filter(p => !p.kept)].map(p => (
+        <button className="systemPlan" key={p.planet} onClick={() => choose(planetStars.get(p.host)!)}>
+          {p.planet} · {p.kept ? "Kept" : "Excluded by " + [
+            !p.radius && "radius", !p.flux && "starlight", !p.source && "source",
+          ].filter(Boolean).join(", ")}
+          <span>{p.estimated ? "Estimated" : "Published"} radius</span>
+        </button>
+      ))}
+    </details>
+  )
+}
 function CatalogResults({
   systems,
   choose,
@@ -415,6 +476,7 @@ function CatalogResults({
           <button onClick={() => choose(current.star)}>
             Center on {name(current.star)}
           </button>
+          {matches > 0 && <MatchSensitivity systems={systems} choose={choose} />}
         </>
       )}
       <p>
@@ -7193,6 +7255,10 @@ export function Survey({
                   <button onClick={() => downloadMatches(completedMatches)}>
                     Download planet matches
                   </button>
+                  <MatchSensitivity systems={completedMatches} choose={s => {
+                    choose(s)
+                    open("")
+                  }} />
                   {followUp}
                 </>
               )}

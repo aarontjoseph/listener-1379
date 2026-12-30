@@ -92,6 +92,44 @@ export const criteria = {
   excludeLimits: true,
 }
 
+// A sensitivity check can only narrow the original matches. Keep the
+// catalog method and its reproducible team reports independent of these cuts.
+export const radiusCuts = [criteria.maxRadiusEarth, 1.5, 1.25, 1]
+export const fluxCuts = [
+  [criteria.minFluxEarth, criteria.maxFluxEarth],
+  [0.5, 1.5],
+  [0.75, 1.25],
+] as const
+
+export function compareCuts(
+  catalog: readonly string[],
+  hosts: readonly string[],
+  screen: Screen,
+  maxRadius: number,
+  band: number,
+  publishedOnly: boolean,
+) {
+  if (!radiusCuts.includes(maxRadius) || !Number.isInteger(band) || !fluxCuts[band])
+    throw Error("Unknown planet screen.")
+  const [minFlux, maxFlux] = fluxCuts[band]
+  const matches = planetPlan(catalog, hosts).hosts.flatMap(host =>
+    screen(host).filter(p => p.match).map(p => {
+      const radius = p.radiusEarth !== null && p.radiusEarth > 0 && p.radiusEarth <= maxRadius
+      const flux = p.fluxEarth !== null && p.fluxEarth >= minFlux && p.fluxEarth <= maxFlux
+      const source = !publishedOnly || !p.estimatedRadius
+      return {
+        host, planet: p.planet, estimated: p.estimatedRadius, radius, flux, source,
+        kept: radius && flux && source,
+      }
+    }),
+  )
+  const kept = matches.filter(p => p.kept)
+  return {
+    matches, kept,
+    hosts: [...new Set(kept.map(p => p.host))],
+  }
+}
+
 // The file describes completed targets only. Its host list can be reused
 // as a plan after every field has been reproduced from this release.
 export function planetRun(

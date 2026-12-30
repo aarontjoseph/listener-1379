@@ -5026,6 +5026,29 @@ test("planet plans restrict input to ranked catalog hosts and allocate each once
   ])
     assert.throws(() => assignment(catalog, size, part))
 })
+test("narrower planet cuts retain inclusive boundaries, unique ranked hosts and only original matches", async () => {
+  const { compareCuts } = await import("./planet-plan.ts")
+  const row = (planet, radiusEarth, fluxEarth, estimatedRadius = false, match = true) =>
+    ({ planet, radiusEarth, fluxEarth, estimatedRadius, match })
+  const rows = {
+    A: [row("b", 1.5, 0.5), row("c", 1, 1.5), row("d", 1.6, 1.6)],
+    B: [row("e", 1, 1, true), row("f", 1, 1, false, false), row("g", null, null, false, false)],
+    C: [row("h", 1, 1)],
+  }
+  const check = (r, band, published) =>
+    compareCuts(["A", "B", "C"], ["B", "A", "A"], h => rows[h], r, band, published)
+  const result = check(1.5, 1, false)
+  assert.deepEqual(result.hosts, ["A", "B"])
+  assert.deepEqual(result.kept.map(p => p.planet), ["b", "c", "e"])
+  assert.equal(result.matches.length, 4)
+  assert.equal(result.matches[2].flux, false)
+  assert.equal(result.matches[2].radius, false)
+  assert.deepEqual(check(1.5, 1, true).hosts, ["A"])
+  assert.deepEqual(check(1, 2, true).hosts, [])
+  assert.equal(check(1.8, 0, false).kept.length, 4)
+  assert.throws(() => check(2, 1, false))
+  assert.throws(() => check(1, -1, false))
+})
 test("team reports reproduce only assigned catalog screens, including partial and overlapping submissions", async () => {
   const { partReport, combineReports, reportLimit } =
     await import("./planet-plan.ts")
