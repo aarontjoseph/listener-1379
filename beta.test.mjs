@@ -601,7 +601,9 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     )
   }
   const reachable = probe(
-    'return Response.json({keys:[{kty:"RSA",kid:"PRIVATE fixture"}]})',
+    `const { generateKeyPairSync } = await import("node:crypto")
+     const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+     return Response.json({keys:[{...publicKey.export({format:"jwk"}),kid:"PRIVATE fixture"}]})`,
   )
   assert.equal(reachable.status, 0)
   assert.match(reachable.stdout, /Public ChatGPT sign-in keys reached/)
@@ -614,6 +616,7 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   assert.doesNotMatch(dns.stdout + dns.stderr, /PRIVATE/)
   for (const reply of [
     'throw Error("PRIVATE transport")',
+    'return Response.json({keys:[{kty:"RSA",kid:"PRIVATE fixture"}]})',
     "return Response.json({keys:[]})",
   ]) {
     const failed = probe(reply)

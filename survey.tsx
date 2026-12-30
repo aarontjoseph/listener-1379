@@ -4390,6 +4390,20 @@ export function Survey({
           "Could not verify the ChatGPT identity. Check this computer's clock and connection.",
         signingkeys:
           "Listener could not get the signing key for this return. Run node listener.mjs --check-auth in the local app folder to check access to the public keys, then start a new sign-in.",
+        "signingkeys-missing":
+          "No public key matched this sign-in. Open Trouble signing in? and choose Check sign-in keys to refresh them, then start a new sign-in.",
+        "signingkeys-invalid":
+          "The signing key response was invalid. Check whether a network filter replaced the response from auth.openai.com.",
+        "signingkeys-dns":
+          "DNS lookup failed while fetching signing keys. Check that this computer can resolve auth.openai.com.",
+        "signingkeys-timeout":
+          "The signing key request timed out. Check connectivity to auth.openai.com and try signing in again.",
+        "signingkeys-clock":
+          "The certificate date check failed while fetching signing keys. Check this computer’s date and time before retrying.",
+        "signingkeys-trust":
+          "HTTPS verification failed while fetching signing keys. Check trusted certificates with your network administrator. Keep certificate checks enabled.",
+        "signingkeys-connection":
+          "The connection failed while fetching signing keys. Check firewall and proxy access to auth.openai.com.",
         identityexpired:
           "The signed ChatGPT identity expired. Check this computer’s date and time, then start a new sign-in.",
         invalid:

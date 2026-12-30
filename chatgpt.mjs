@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto"
-import { createRemoteJWKSet, jwtVerify } from "jose"
+import { createLocalJWKSet, createRemoteJWKSet, jwtVerify } from "jose"
 import { receiptTokens } from "./allocation.ts"
 
 const issuer = "https://auth.openai.com",
@@ -12,7 +12,22 @@ const keys = createRemoteJWKSet(new URL(issuer + "/.well-known/jwks.json"))
 export async function checkIssuer(source = keys) {
   try {
     await source.reload()
-    if (source.jwks()?.keys.length) return { reachable: true }
+    // A nonempty response can still contain only encryption keys, keys
+    // for another algorithm, or metadata without usable public material.
+    const set = source.jwks()
+    if (Array.isArray(set?.keys) && set.keys.length) {
+      const resolve = createLocalJWKSet(set)
+      for (const key of set.keys) {
+        if (key?.kty !== "RSA") continue
+        try {
+          const publicKey = await resolve({ alg: "RS256", kid: key.kid })
+          if (publicKey.type === "public" && publicKey.algorithm.modulusLength >= 2048)
+            return { reachable: true }
+        } catch {
+          // Another key in the same set may still be usable.
+        }
+      }
+    }
     return { reachable: false, hint: invalidKeys }
   } catch (error) {
     return { reachable: false, hint: issuerHint(error) }
@@ -452,6 +467,13 @@ export function connection(db, request = fetch, jwks = keys) {
         res.setHeader("Set-Cookie", [...cookies, stamp("discovery", id, ttl)])
         return back("connected")
       } catch (error) {
+        if (step === "signingkeys") {
+          if (error?.code === "ERR_JWKS_NO_MATCHING_KEY")
+            return back("signingkeys-missing")
+          const reason = issuerFailure(error)
+          if (reason === "keys") return back("signingkeys-invalid")
+          if (reason) return back("signingkeys-" + reason)
+        }
         if (step === "exchange") {
           const reason = issuerFailure(error)
           if (reason && reason !== "keys") return back("exchange-" + reason)

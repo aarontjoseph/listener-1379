@@ -3691,7 +3691,7 @@ test("ChatGPT uses only final assistant text and retains metered refusals withou
     { message: "Incomplete review", tokens: 57 },
   )
 })
-import { generateKeyPair, SignJWT } from "jose"
+import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { DatabaseSync } from "node:sqlite"
 import { stability, peakTiming, channelTrace } from "./science.mjs"
 import { createHash } from "node:crypto"
@@ -3915,6 +3915,14 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
     ["ERR_JWKS_INVALID", /empty or invalid/],
     ["PRIVATE unsupported code", /HTTPS access/],
   ]
+  const rsa = await exportJWK((await generateKeyPair("RS256")).publicKey)
+  const unusable = [
+    [],
+    [{ kid: "metadata" }],
+    [{ kty: "RSA", kid: "broken" }],
+    [{ ...rsa, use: "enc" }],
+    [{ ...rsa, alg: "RS512" }],
+  ]
   const chat = connection(db, () => requests++, {
     async reload() {
       const fault = faults[attempts++]
@@ -3923,7 +3931,10 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
         throw Object.assign(Error("PRIVATE transport"), attempts % 2 ? { cause } : cause)
       }
     },
-    jwks: () => ({ keys: attempts === faults.length + 1 ? [] : [{ kid: "test-only" }] }),
+    jwks: () => ({
+      keys: unusable[attempts - faults.length - 1] ??
+        [{ kid: "bad", kty: "RSA" }, { ...rsa, kid: "good" }],
+    }),
   })
   const host = "127.0.0.1:5190"
   const local = "http://" + host
@@ -3948,7 +3959,7 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
     )
   assert.equal((await check("https://example.com")).status, 403)
   assert.equal(attempts, 0)
-  for (const [, pattern] of [...faults, ["empty", /empty or invalid/]]) {
+  for (const [, pattern] of [...faults, ...unusable.map(() => ["keys", /empty or invalid/])]) {
     const { status, result } = await check(local)
     assert.equal(status, 200)
     assert.equal(result.reachable, false)
@@ -3962,6 +3973,7 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
 
 test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
+  let keyFailure
   let auth,
     duringExchange,
     duringCatalog,
@@ -4029,7 +4041,10 @@ test("local ChatGPT registration, callback validation and streamed inference", a
         'data: {"type":"response.output_text.delta","delta":"review"}\n\ndata: {"type":"response.completed","response":{"usage":{"total_tokens":51}}}\n\n',
       )
     },
-    publicKey,
+    async () => {
+      if (keyFailure) throw Object.assign(Error("PRIVATE"), keyFailure)
+      return publicKey
+    },
   )
   const origin = "http://127.0.0.1:5190",
     cookies = {}
@@ -4221,6 +4236,23 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   tokenOverrides = {}
   const callbackPath = () =>
     "/auth/callback?state=" + auth.get("state") + "&code=test"
+  for (const [failure, expected] of [
+    [{ code: "ERR_JWKS_NO_MATCHING_KEY" }, "signingkeys-missing"],
+    [{ code: "ERR_JWKS_INVALID" }, "signingkeys-invalid"],
+    [{ cause: { code: "ENOTFOUND" } }, "signingkeys-dns"],
+    [{ code: "ERR_JWKS_TIMEOUT" }, "signingkeys-timeout"],
+    [{ code: "CERT_HAS_EXPIRED" }, "signingkeys-clock"],
+    [{ code: "SELF_SIGNED_CERT_IN_CHAIN" }, "signingkeys-trust"],
+    [{ code: "ECONNRESET" }, "signingkeys-connection"],
+    [{ code: "PRIVATE" }, "signingkeys"],
+  ]) {
+    auth = new URL((await call("/api/chat/start")).url).searchParams
+    keyFailure = failure
+    assert.equal(await call(callbackPath()), "/?discovery=" + expected)
+    assert.equal((await call("/api/chat/status")).connected, false)
+    assert.equal(await call(callbackPath()), "/?discovery=expired")
+  }
+  keyFailure = undefined
   for (const [error, expected] of [
     ["invalid_client", "registration"],
     ["unauthorized_client", "registration"],

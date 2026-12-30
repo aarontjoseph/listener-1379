@@ -475,6 +475,13 @@ test(
         )
         for (const [code, notice] of [
           ["signingkeys", /node listener.mjs --check-auth/],
+          ["signingkeys-missing", /No public key matched this sign-in/],
+          ["signingkeys-invalid", /signing key response was invalid/],
+          ["signingkeys-dns", /DNS lookup failed while fetching signing keys/],
+          ["signingkeys-timeout", /signing key request timed out/],
+          ["signingkeys-clock", /certificate date check failed while fetching/],
+          ["signingkeys-trust", /HTTPS verification failed while fetching/],
+          ["signingkeys-connection", /connection failed while fetching signing keys/],
           ["identityexpired", /signed ChatGPT identity expired/],
           ["exchange-dns", /Could not resolve auth.openai.com/],
           ["exchange-timeout", /sign-in code exchange timed out/],
