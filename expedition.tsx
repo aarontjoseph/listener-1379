@@ -737,6 +737,21 @@ function EvidenceCheck({ id, network }: { id: number; network: Network }) {
     </section>
   )
 }
+function radioPrompt(result: Result | Comparison, timing: ReturnType<typeof peakTiming> | undefined, id: number) {
+  return "host" in result
+      ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
+        JSON.stringify({ ...result, archiveChecks: radioContext(id) })
+      : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
+        JSON.stringify(
+          timing
+            ? {
+                ...result,
+                ...timingContext(timing),
+                archiveChecks: gridContext(result.channel),
+              }
+            : result,
+        )
+}
 function Review({
   result,
   timing,
@@ -749,6 +764,13 @@ function Review({
   id: number
   canShare: boolean
   refresh: () => Promise<unknown>
+}) {
+  return <ReviewForm input={radioPrompt(result, timing, id)}
+    vote={canShare ? { id, refresh } : undefined} />
+}
+function ReviewForm({ input, vote }: {
+  input: string
+  vote?: { id: number; refresh: () => Promise<unknown> }
 }) {
   const [review, setReview] = useState<{
     provider: string
@@ -794,20 +816,6 @@ function Review({
   const modelWait = useModelWait(modelRetryAt, expiresAt)
   const [connectionError, setConnectionError] = useState("")
   const [labels, setLabels] = useState<Record<string, string>>({})
-  const input =
-    "host" in result
-      ? "Critique this GBT turboSETI reanalysis. Three target pointings and three adjacent controls. Matches use a 200 Hz linear drift tolerance, controls veto within 600 Hz, input S/N at least 10. State a likely interference mechanism and a follow-up test in 75 words. No claims of life. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
-        JSON.stringify({ ...result, archiveChecks: radioContext(id) })
-      : "Review the HIP 35136 Green Bank radio observation as a skeptical SETI researcher. Give one follow-up and one uncertainty in 75 words. No alien probability. Single pointing, no off-source control, 2861 Hz bins, 273 rows. Score is robust deviation. Persistent counts rows above 1.25 times row median. Begin with one line chosen from Control pointing, Instrument check, Repeat observation, No follow-up. " +
-        JSON.stringify(
-          timing
-            ? {
-                ...result,
-                ...timingContext(timing),
-                archiveChecks: gridContext(result.channel),
-              }
-            : result,
-        )
   function clearConnection() {
     setConnectionError("")
     setModelError("")
@@ -1134,7 +1142,7 @@ function Review({
         )
       )}
       <p>{output}</p>
-      {canShare && review && (
+      {vote && review && (
         <>
           <p>
             Share only “{review.followup}”, your pilot name and{" "}
@@ -1144,8 +1152,8 @@ function Review({
           <button
             onClick={async () => {
               try {
-                await api("review", { id, ...review })
-                await refresh()
+                await api("review", { id: vote.id, ...review })
+                await vote.refresh()
                 notify("Suggestion shared")
               } catch (e) {
                 notify(String(e))
@@ -1616,7 +1624,7 @@ export function Expedition({
                   ))}
               </>
             )}
-            {page === "Research lab" && <Laboratory />}
+            {page === "Research lab" && <Laboratory ReviewPanel={ReviewForm} />}
             {page === "Missions" && (
               <>
                 <button onClick={() => nav("Research lab")}>

@@ -569,10 +569,37 @@ function PulsePlot({ values }: { values: number[] }) {
     </>
   )
 }
-function PulseSweep({ windows }: { windows: PulseWindow[] }) {
+type ReviewProps = { ReviewPanel: React.ComponentType<{ input: string }> }
+
+function PulseSweep({ windows, ReviewPanel, busy }: ReviewProps & {
+  windows: PulseWindow[]
+  busy: boolean
+}) {
   const [index, setIndex] = useState(0)
   const result = useMemo(() => simultaneousPulses(windows), [windows])
   const selected = windows[index]
+  // Use only locally recomputed measurements. Imported file contents,
+  // account details and the user's research log never enter this prompt.
+  const row = result.windows[index]
+  const input =
+    "Review this Lighthouse radio pulse screen of HIP 35136 from Green Bank. " +
+    "Give a skeptical interpretation in 100 words, one plausible instrumental or interference " +
+    "explanation and a specific follow-up test. Do not infer life or statistical significance. " +
+    "One recording, no off-source control or dispersion correction. Each of 273 integrations " +
+    "lasts 1.074 s. A crossing is a 256-channel mean at least 8 scaled median absolute deviations " +
+    "above the median. A flat series is unassessable. For each crossing, below and flat list " +
+    "which of eight 32-channel blocks, omitted one at a time, remove the crossing or leave zero spread. " +
+    "Other windows crossing in the same integration are not independent observations. " +
+    JSON.stringify({
+      method: "lighthouse-1", window: row.window, band: band(selected.id),
+      checkedWindows: result.windows.map(w => w.window),
+      flat: row.flat, maximumScore: row.flat ? null : row.score,
+      crossings: selected.omissions.map(({ sample, below, flat }) => ({
+        sample, below, flat,
+        coincidentWindows: result.events.find(e => e.sample === sample)!.windows
+          .filter(n => n !== row.window),
+      })),
+    })
   function download() {
     const data = pulseReport(windows)
     const a = document.createElement("a")
@@ -657,10 +684,11 @@ function PulseSweep({ windows }: { windows: PulseWindow[] }) {
         </details>
       )}
       <button onClick={download}>Download pulse measurements</button>
+      {!busy && <ReviewPanel key={selected.id} input={input} />}
     </>
   )
 }
-function Search({ mode }: { mode: string }) {
+function Search({ mode, ReviewPanel }: ReviewProps & { mode: string }) {
   const [message, status] = useState(""),
     [values, series] = useState<number[]>([]),
     [target, setTarget] = useState(2)
@@ -1053,7 +1081,8 @@ function Search({ mode }: { mode: string }) {
               </>
             )}
           </details>
-          {!!sweep.length && <PulseSweep key={sweep[0].id + "-" + sweep.length} windows={sweep} />}
+          {!!sweep.length && <PulseSweep key={sweep[0].id + "-" + sweep.length}
+            windows={sweep} ReviewPanel={ReviewPanel} busy={busy} />}
           <a href={source}>Original GBT filterbank</a>
         </>
       )}
@@ -1714,7 +1743,7 @@ function RegistryCheck() {
     </>
   )
 }
-export function Laboratory() {
+export function Laboratory({ ReviewPanel }: ReviewProps) {
   const [mode, choose] = useState(methods[0])
   return (
     <>
@@ -1729,7 +1758,8 @@ export function Laboratory() {
           </button>
         ))}
       </div>
-      <p>Local research exercises · no model usage or leaderboard points</p>
+      <p>Local research exercises · no leaderboard points.
+        {mode === "Lighthouse" && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
       {mode === "Radio registry" ? (
         <RegistryCheck />
       ) : mode === "Replay file" ? (
@@ -1743,7 +1773,7 @@ export function Laboratory() {
       ) : mode === "Drifter" ? (
         <Drifter />
       ) : (
-        <Search key={mode} mode={mode} />
+        <Search key={mode} mode={mode} ReviewPanel={ReviewPanel} />
       )}
     </>
   )

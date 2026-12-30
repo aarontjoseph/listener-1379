@@ -545,6 +545,8 @@ Updated clients echo the claim's expiry and probe name when submitting or releas
 
 In **Research lab → Lighthouse**, select **209–212** and scan the four windows. Sample 75 crosses the threshold in all four. Inspect each frequency window and download the numerical results. You can also choose a different starting window and compare up to 16 consecutive windows. Each run stays local and unscored. See [the detector and its limits](METHODS.md#lighthouse).
 
+For a second look at a window, open **Request an AI review** and **Preview review prompt**. The prompt describes the selected window, the effect of omitting channel blocks and simultaneous crossings in other windows from the same sweep. It asks for an interference explanation and a follow-up test. Only **Send for review** requests inference. Remote reviews share the provider’s daily allocation with star scans. The reply is unverified and disappears when you change windows or close the panel. Lighthouse keeps AI replies out of downloads, votes and scores.
+
 To check another pilot’s download, open **Reproduce a pulse report**, choose their JSON file and review the window count and transfer size. **Reproduce with CPU** fetches those telescope windows from Listener and compares the measurements locally. The file stays in your tab. A stopped or failed replay leaves the previous results visible.
 
 For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-212.json` in the source or extracted app folder. Supply the original HIP 35136 recording as `hip.fil` or set `LISTENER_RECORDING` to its path. This command never downloads a missing recording. Success prints the event list and number of samples shared across windows. A mismatch or missing input returns a nonzero exit code.
