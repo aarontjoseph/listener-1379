@@ -227,6 +227,7 @@ import {
   gpuAgrees,
   color,
   screenInfrared,
+  infraredSensitivity,
   wiseExample,
   wiseHeader,
   trajectory,
@@ -409,6 +410,28 @@ test("Lighthouse finds exact simultaneous rows across the GBT recording and reje
   const spike = near.slice()
   spike[75] += 2e-6
   assert.ok(!gpuAgrees(near, spike))
+})
+test("Afterglow tests the full correlation interval and preserves independent ranks", () => {
+  const base = screenInfrared([
+    wiseExample,
+    "J081823.16-123806.1,0.35,0,0.021,0.001,0000,BBAA,0,0",
+    "J081825.16-123806.1,0.75,0,0.125,0.125,0000,BBAA,0,0",
+    "J081826.16-123806.1,0.375,0,0.25,0.125,0000,BBAA,0,0",
+  ].join("\n"))
+  const before = structuredClone(base)
+  const result = infraredSensitivity(base)
+  assert.deepEqual(base, before)
+  assert.deepEqual([result.always, result.sometimes, result.never], [2, 1, 1])
+  assert.deepEqual(result.sources.map(s => s.independentRank), [2, 1, 3, 4])
+  assert.equal(result.sources[2].minLowerMag, 0)
+  assert.equal(result.sources[3].maxLowerMag, 0)
+  for (const s of result.sources) {
+    for (let i = -100; i <= 100; i++) {
+      const a = s.w3sigmpro, b = s.w4sigmpro
+      const bound = s.colorMag - 3 * Math.sqrt(a*a + b*b - 2*(i/100)*a*b)
+      assert.ok(bound >= s.minLowerMag - 1e-12 && bound <= s.maxLowerMag + 1e-12)
+    }
+  }
 })
 test("Afterglow ranks conservative color bounds and rejects ambiguous or incomplete photometry", () => {
   const ref = screenInfrared(wiseExample).sources[0]

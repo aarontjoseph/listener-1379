@@ -216,6 +216,30 @@ export function screenInfrared(csv: string) {
       "Three independent-error units either side of W3 minus W4. No stellar model, origin inference or contamination correction.",
   }
 }
+// Var(W3 − W4) = u3² + u4² − 2ρu3u4. Positive errors make the
+// lower endpoint monotone in ρ. Evaluate the extrema without squaring.
+export function infraredSensitivity(report: ReturnType<typeof screenInfrared>) {
+  const sources = report.sources.map((s, i) => {
+    const minLowerMag = s.colorMag - 3 * (s.w3sigmpro + s.w4sigmpro)
+    const maxLowerMag = s.colorMag - 3 * Math.abs(s.w3sigmpro - s.w4sigmpro)
+    return {
+      ...s, independentRank: i + 1, minLowerMag, maxLowerMag,
+      positive: minLowerMag > 0 ? "always" : maxLowerMag > 0 ? "sometimes" : "never",
+    }
+  }).sort((a, b) => b.minLowerMag - a.minLowerMag ||
+    (a.designation < b.designation ? -1 : 1))
+  const always = sources.filter(s => s.positive === "always").length
+  const sometimes = sources.filter(s => s.positive === "sometimes").length
+  return {
+    method: "afterglow-correlation-1",
+    baseline: report.method,
+    limits: "Strictly positive W3 minus W4 lower bound at three error units. " +
+      "Minimum at correlation -1, maximum at +1. Hypothetical correlations only. " +
+      "No systematic error model, photosphere fit or significance claim.",
+    always, sometimes, never: sources.length - always - sometimes,
+    sources,
+  }
+}
 export const originalOrbit = Object.freeze({
   object: "1I",
   solution: 16,

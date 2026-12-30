@@ -77,6 +77,12 @@ Rank by W3 − W4 minus three times the combined error, breaking ties by designa
 
 This publication makes use of data products from the Wide-field Infrared Survey Explorer, which is a joint project of the University of California, Los Angeles, and the Jet Propulsion Laboratory/California Institute of Technology, funded by the National Aeronautics and Space Administration. This publication also uses data products from NEOWISE, a project of the Jet Propulsion Laboratory/California Institute of Technology, funded by the Planetary Science Division of NASA.
 
+### Afterglow correlation sensitivity
+
+The optional `afterglow-correlation-1` check keeps the accepted measurements and varies only the assumed correlation ρ between W3 and W4 errors. For positive magnitude uncertainties a and b, the variance of the difference is a² + b² − 2ρab. The lower endpoint is the color minus three times the square root of that variance. It increases monotonically from color − 3(a + b) at ρ = −1 to color − 3|a − b| at ρ = +1. Testing these endpoints covers every intermediate correlation.
+
+An always-positive source has a strictly positive minimum. A never-positive source has a maximum at or below zero. Other classifications depend on the assumed correlation. The calculation uses unrounded values. Sort by descending minimum and then designation. The export includes the original independent-error rank for comparison. The end cases are hypothetical and cannot resolve contamination, systematic offsets or the physical origin of a color.
+
 ## Drifter
 
 In the Drifter panel, use **Angle from perihelion** to compare all three paths at the same angle, in whole degrees from −120° to 120°. The parabolic comparison uses e = 1 with the same q. Use reciprocal semimajor axis (1−e)/q so this boundary is represented by zero. The comparisons are hypothetical. The positions do not correspond to equal elapsed times.

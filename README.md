@@ -559,6 +559,12 @@ For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-
 
 **Download verified pulse comparison** saves the window numbers, duplicate count and event list without file names. Keep the input reports to reproduce the comparison. The summary alone cannot be used as a measurement file.
 
+## Afterglow · Infrared color
+
+Open **Research lab → Afterglow → Test correlated errors** to see which AllWISE sources keep a positive color lower bound across all possible correlations between W3 and W4 errors. The HD 69830 example stays positive from 0.278 to 0.368 mag. Import a local CSV to rank up to 5,000 sources by their lowest bound and compare their ranks with the independent-error screen. A red color alone cannot identify technology.
+
+**Download all correlation checks** includes every accepted designation and its measurements, even with a filter active. The file omits coordinate columns, rejected rows and the input filename. See the [calculation and limitations](METHODS.md#afterglow-correlation-sensitivity).
+
 ## Atmosphere · Spectral checks
 
 Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The calculation runs locally without AI or public submissions. For each width, Listener identifies the sample whose removal changes the contrast most. At 100 nm, omitting the 4.2548 µm sample raises the contrast by 44.7 ppm.

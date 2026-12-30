@@ -9077,6 +9077,19 @@ test(
           ].join("\n"),
         )
         await p.getByText(/1 of 2 accepted/).waitFor()
+        await p.getByText("Test correlated errors", { exact: true }).click()
+        await p.getByText(/Lower bound 0.278 to 0.368 mag/).waitFor()
+        const sensitivity = p.getByLabel("Correlation sensitivity")
+        await sensitivity.selectOption("sometimes")
+        await p.getByText("No sources in this group.").waitFor()
+        const checks = p.waitForEvent("download")
+        await p.getByText("Download all correlation checks").click()
+        const raw = readFileSync(await (await checks).path(), "utf8")
+        const comparison = JSON.parse(raw)
+        assert.equal(comparison.method, "afterglow-correlation-1")
+        assert.equal(comparison.always, 1)
+        assert.equal(comparison.sources.length, 1)
+        assert.doesNotMatch(raw, /private|124\.60|081823|tokens|session/i)
         await load("bad header\n1")
         await p.getByText(/Previous results retained/).waitFor()
         const saved = p.waitForEvent("download")
@@ -9093,6 +9106,7 @@ test(
         )
         await p.getByText("Restore HD 69830").click()
         await p.getByText(/1 of 1 accepted/).waitFor()
+        assert.equal(await sensitivity.inputValue(), "all")
         assert.ok(
           await p
             .locator(".console")

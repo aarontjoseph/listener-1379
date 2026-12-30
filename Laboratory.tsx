@@ -24,6 +24,7 @@ import {
 } from "./replay.mjs"
 import {
   screenInfrared,
+  infraredSensitivity,
   wiseExample,
   wiseHeader,
   trajectory,
@@ -304,7 +305,16 @@ function Afterglow() {
   const [error, warn] = useState("")
   const [busy, working] = useState(false)
   const [limit, show] = useState(10)
-  const report = batch ?? screenInfrared(wiseExample)
+  const report = useMemo(() => batch ?? screenInfrared(wiseExample), [batch])
+  const sensitivity = useMemo(() => infraredSensitivity(report), [report])
+  const [filter, setFilter] = useState("all")
+  const [rows, setRows] = useState(10)
+  const matches = sensitivity.sources.filter(s => filter === "all" || s.positive === filter)
+  function resetView() {
+    show(10)
+    setFilter("all")
+    setRows(10)
+  }
   async function load(file: File) {
     working(true)
     warn("")
@@ -312,7 +322,7 @@ function Afterglow() {
       if (file.size > 1048576) throw Error("Choose a CSV up to 1 MiB.")
       const result = screenInfrared(await file.text())
       setBatch(result)
-      show(10)
+      resetView()
     } catch (e) {
       warn(
         "File rejected. Previous results retained. " +
@@ -322,13 +332,13 @@ function Afterglow() {
       working(false)
     }
   }
-  function download() {
+  function download(data: typeof report | typeof sensitivity) {
     const link = document.createElement("a")
     link.href = URL.createObjectURL(
       new Blob(
         [
           JSON.stringify(
-            { ...report, input: batch ? "local CSV" : "HD 69830 · AllWISE" },
+            { ...data, input: batch ? "local CSV" : "HD 69830 · AllWISE" },
             null,
             2,
           ),
@@ -336,7 +346,7 @@ function Afterglow() {
         { type: "application/json" },
       ),
     )
-    link.download = report.method + ".json"
+    link.download = data.method + ".json"
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
@@ -386,6 +396,41 @@ function Afterglow() {
             .join(" · ")}
         </p>
       )}
+      <details>
+        <summary>Test correlated errors</summary>
+        <p>
+          Does the lower bound stay above zero if the two bands’ errors
+          are correlated? This checks all correlations from −1 to +1. These
+          extremes are hypothetical. Sources rank by the lowest possible bound.
+        </p>
+        <p role="status">
+          {sensitivity.always} always positive · {sensitivity.sometimes} depend on
+          correlation · {sensitivity.never} never positive
+        </p>
+        <label>
+          Lower bound
+          <select aria-label="Correlation sensitivity" value={filter}
+            onChange={e => { setFilter(e.target.value); setRows(10) }}>
+            <option value="all">All accepted sources</option>
+            <option value="always">Always positive</option>
+            <option value="sometimes">Depends on correlation</option>
+            <option value="never">Never positive</option>
+          </select>
+        </label>
+        {!matches.length && <p>No sources in this group.</p>}
+        {matches.slice(0, rows).map(s => (
+          <div className="record" key={s.designation}>
+            <strong>{s.designation}</strong>
+            <span>Lower bound {s.minLowerMag.toFixed(3)} to {s.maxLowerMag.toFixed(3)} mag</span>
+            <span>Rank with independent errors · {s.independentRank}</span>
+          </div>
+        ))}
+        {matches.length > rows && <button onClick={() => setRows(rows + 10)}>Show more bounds</button>}
+        <button disabled={busy || !sensitivity.sources.length} onClick={() => download(sensitivity)}>
+          Download all correlation checks
+        </button>
+      </details>
+      <h2>Independent errors</h2>
       {report.sources.slice(0, limit).map((s) => (
         <div className="record" key={s.designation}>
           <strong>{s.designation}</strong>
@@ -408,7 +453,7 @@ function Afterglow() {
         {limit < report.sources.length && (
           <button onClick={() => show(limit + 10)}>Show more sources</button>
         )}
-        <button disabled={busy} onClick={download}>
+        <button disabled={busy} onClick={() => download(report)}>
           Download infrared checks
         </button>
         {batch && (
@@ -416,6 +461,7 @@ function Afterglow() {
             disabled={busy}
             onClick={() => {
               setBatch(null)
+              resetView()
               warn("")
             }}
           >
