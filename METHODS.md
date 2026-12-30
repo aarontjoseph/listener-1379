@@ -144,6 +144,8 @@ Select one of the 256 HIP 35136 windows. Average the 256 frequency bins in each 
 
 Optional WebGPU verification sums each integration in parallel, checks the mean values against the CPU within 0.001% relative tolerance or 1e-10 absolute tolerance, and compares the complete list of flagged rows. On mismatch or unsupported hardware the CPU reference is used. Only this screen requests GPU compute for analysis. The map renderer has a separate graphics backend.
 
+One sweep reuses its compute pipeline and three GPU buffers. Each window supplies fresh samples, and Listener copies out all 273 means before reusing the read buffer. A failed comparison, device error or ten-second verification timeout ends GPU checks for the rest of that sweep. The export marks a window verified only if its own comparison passed. Stopping the sweep releases the device and discards the unfinished batch.
+
 ## Archive
 
 ### Ideal repeat control check

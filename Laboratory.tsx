@@ -38,7 +38,7 @@ import {
   coincidences,
 } from "./methods"
 import spectrumData from "./wasp39.json"
-import { gpuSeries } from "./pulse-gpu.mjs"
+import { pulseVerifier } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
 import { source, band, sha } from "./science.mjs"
@@ -731,7 +731,7 @@ function Search({ mode }: { mode: string }) {
     task.current = ctl
     resetSweep()
     const batch: PulseWindow[] = []
-    let tryGpu = gpu
+    let verifier = gpu ? pulseVerifier(ctl.signal) : undefined
     try {
       for (let id = target; id < target + width; id++) {
         report(
@@ -745,10 +745,13 @@ function Search({ mode }: { mode: string }) {
         const data = new Float32Array(await fetchWindow(id, ctl.signal))
         ctl.signal.throwIfAborted()
         const values = timeSeries(data)
-        const output = tryGpu ? await gpuSeries(data).catch(() => null) : null
+        const output = verifier ? await verifier.series(data) : null
         ctl.signal.throwIfAborted()
         const gpuVerified = gpuAgrees(values, output)
-        if (!gpuVerified) tryGpu = false
+        if (!gpuVerified) {
+          verifier?.close()
+          verifier = undefined
+        }
         batch.push({ id, values, gpuVerified, omissions: pulseOmissions(data) })
       }
       setSweep(batch)
@@ -759,7 +762,7 @@ function Search({ mode }: { mode: string }) {
               " of " +
               width +
               " windows. CPU results shown." +
-              (tryGpu
+              (verifier
                 ? ""
                 : " GPU unavailable or inconsistent. Remaining checks stopped.")
           : "CPU · " + width + " checked",
@@ -769,6 +772,7 @@ function Search({ mode }: { mode: string }) {
       if (!ctl.signal.aborted) throw e
       status("Pulse scan stopped. No partial results saved.")
     } finally {
+      verifier?.close()
       task.current = null
     }
   }

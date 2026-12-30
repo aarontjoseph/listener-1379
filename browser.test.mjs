@@ -8531,6 +8531,95 @@ test(
       },
     )
     await t.test(
+      "Lighthouse reuses a GPU pipeline, falls back on disagreement and stops stalled readback",
+      async () => {
+        const p = await page(390, 844)
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText("Lighthouse", { exact: true }).click()
+        await p.getByText(/Select example · 209/).click()
+        // A compute-only test device with independently summed rows. The
+        // second sweep deliberately disagrees on the second window.
+        await p.evaluate(() => {
+          const stats = window.pulseStats = { devices: 0, pipelines: 0, buffers: 0,
+            submissions: 0, unmaps: 0, releases: 0 }
+          if (!window.GPUBufferUsage)
+            window.GPUBufferUsage = { STORAGE: 1, COPY_DST: 2, COPY_SRC: 4, MAP_READ: 8 }
+          if (!window.GPUMapMode) window.GPUMapMode = { READ: 1 }
+          Object.defineProperty(navigator, "gpu", { value: {
+            requestAdapter: async () => ({
+              async requestDevice() {
+                const sweep = ++stats.devices
+                let inputs, mapped = false, runs = 0
+                return {
+                  createBuffer() {
+                    stats.buffers++
+                    return {
+                      async mapAsync() {
+                        if (sweep === 3) return new Promise(() => {})
+                        if (mapped) throw Error("Still mapped")
+                        mapped = true
+                      },
+                      getMappedRange() {
+                        const output = new Float32Array(273)
+                        for (let row = 0; row < 273; row++) {
+                          let sum = 0
+                          for (let i = 0; i < 256; i++) sum += inputs[row * 256 + i]
+                          output[row] = sum / 256
+                        }
+                        if (sweep === 2 && runs === 2) output[0] = NaN
+                        return output.buffer
+                      },
+                      unmap() { mapped = false; stats.unmaps++ },
+                    }
+                  },
+                  queue: {
+                    writeBuffer(_, offset, data) { inputs = data.slice() },
+                    submit() { runs++; stats.submissions++ },
+                  },
+                  createShaderModule() {},
+                  async createComputePipelineAsync() {
+                    stats.pipelines++
+                    return { getBindGroupLayout() {} }
+                  },
+                  createBindGroup() {},
+                  createCommandEncoder: () => ({
+                    beginComputePass: () => ({
+                      setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {},
+                    }),
+                    copyBufferToBuffer() {}, finish() {},
+                  }),
+                  destroy() { stats.releases++ },
+                }
+              },
+            }),
+          } })
+        })
+        await p.getByText("WebGPU verification · Off").click()
+        const start = p.getByText("Scan 4 windows", { exact: true })
+        const results = []
+        for (const verified of [4, 1]) {
+          await start.click()
+          await p.getByText(new RegExp("WebGPU agreed with CPU on " + verified + " of 4")).waitFor()
+          const saved = p.waitForEvent("download")
+          await p.getByText("Download pulse measurements").click()
+          const { windows } = JSON.parse(readFileSync(await (await saved).path(), "utf8"))
+          assert.deepEqual(windows.map(w => w.gpuVerified), windows.map((_, i) => i < verified))
+          results.push(windows.map(w => w.means))
+        }
+        assert.deepEqual(results[0], results[1])
+        await start.click()
+        await p.waitForFunction(() => window.pulseStats.submissions === 7)
+        await p.getByText("Stop pulse scan").click()
+        await p.getByText(/Pulse scan stopped/).waitFor({ timeout: 3000 })
+        assert.equal(await p.getByText("Download pulse measurements").count(), 0)
+        assert.deepEqual(await p.evaluate(() => window.pulseStats), {
+          devices: 3, pipelines: 3, buffers: 9, submissions: 7, unmaps: 6, releases: 3,
+        })
+        await p.close()
+      },
+    )
+    await t.test(
       "Lighthouse stops a pending batch and compares four real windows locally on mobile",
       async () => {
         const p = await page(390, 844)
