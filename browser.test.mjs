@@ -2848,6 +2848,84 @@ test(
       },
     )
     await t.test(
+      "dragging or pinching from star markers moves the camera without launching or spending AI",
+      async () => {
+        const p = await page(1440, 900)
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        const point = async () => p.evaluate(() => {
+          for (const marker of document.querySelectorAll(".markers button:not(.radioNode)")) {
+            const box = marker.getBoundingClientRect()
+            const x = Math.round(box.left + box.width / 2)
+            const y = Math.round(box.top + box.height / 2)
+            if (x < 80 || x > innerWidth - 80 || y < 180 || y > innerHeight * 0.55 ||
+                document.elementFromPoint(x, y)?.closest("button") !== marker) continue
+            return { x, y, host: marker.getAttribute("aria-label"), transform: marker.style.transform }
+          }
+          throw Error("No accessible star in viewport")
+        })
+        const labels = () => p.locator(".markers button.label").evaluateAll(
+          buttons => buttons.map(b => b.getAttribute("aria-label")))
+        const first = await point()
+        const marker = p.getByLabel(first.host, { exact: true }).and(p.locator(".markers button"))
+        const initial = await labels()
+        assert.ok(initial.length)
+        await p.mouse.move(first.x, first.y)
+        await p.mouse.down()
+        await p.mouse.move(first.x + 120, first.y + 40, { steps: 8 })
+        assert.notEqual(await marker.evaluate(b => b.style.transform), first.transform)
+        assert.deepEqual(await labels(), initial)
+        await p.mouse.up()
+        await p.mouse.move(10, 10)
+        const idle = async () => {
+          assert.equal(await p.locator(".markers .scanning, .markers .selected").count(), 0)
+          assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), null)
+          assert.equal(reviews.length, before)
+        }
+        await idle()
+        await p.setViewportSize({ width: 390, height: 844 })
+        await p.getByLabel("Fit probe routes").click()
+        await p.waitForFunction(() => document.querySelector("#scale").textContent.includes("ROUTES"))
+        const touch = await p.context().newCDPSession(p)
+        await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 })
+        const finger = await point()
+        const sign = finger.x < 195 ? 1 : -1
+        const pinch = (type, gap) => touch.send("Input.dispatchTouchEvent", {
+          type, touchPoints: gap ? [
+            { id: 0, x: finger.x, y: finger.y },
+            { id: 1, x: finger.x + sign * gap, y: finger.y },
+          ] : [],
+        })
+        await pinch("touchStart", 44)
+        await pinch("touchMove", 90)
+        // Release the two emulated contacts separately so Chromium ends
+        // the pinch before interpreting the next tap.
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd",
+          touchPoints: [{ id: 1, x: finger.x + sign * 90, y: finger.y }] })
+        await pinch("touchEnd", 0)
+        await p.waitForFunction(() => document.querySelector("#scale").textContent.includes("LOG SCALE"))
+        await idle()
+        await p.waitForFunction(() => {
+          const pos = document.querySelector(".markers button").style.transform
+          window.steady = window.prevPos === pos ? window.steady + 1 : 0
+          window.prevPos = pos
+          return window.steady > 10
+        })
+        const tap = await point()
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
+          touchPoints: [{ x: tap.x, y: tap.y, id: 0 }] })
+        await pinch("touchEnd", 0)
+        await p.waitForFunction(() => !!document.querySelector(".markers button.screened"))
+        assert.equal(await p.locator(".markers button.selected").getAttribute("aria-label"), tap.host)
+        assert.equal(await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("survey1"))).length), 1)
+        await touch.detach()
+        await p.close()
+      },
+    )
+    await t.test(
       "fit probe routes keeps Sol and all destinations visible across survey launches and phone rotation",
       async () => {
         const p = await page(1440, 900)

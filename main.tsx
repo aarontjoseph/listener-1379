@@ -67,7 +67,8 @@ function App() {
     [, update] = useState(0)
   const research = useResearch()
   const field = useRef<HTMLDivElement>(null),
-    drag = useRef(new Map<number, number[]>())
+    drag = useRef(new Map<number, number[]>()),
+    navigating = useRef(false)
   const art = useMemo(() => sun(s?.st_teff || 3500), [s])
   const saved = useMemo(() => bookmarks ?? [], [bookmarks])
   const selected = s && saved.includes(s.hostname)
@@ -192,17 +193,31 @@ function App() {
       (name(t) + " " + t.hostname).toLowerCase().includes(query.toLowerCase()),
   )
   const menu = ["Star cloud", "Missions", "Network", "Star catalog", "Saved"]
+  function begin(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return
+    const d = drag.current
+    // Keep a short tap on its original star, even if the camera is easing.
+    // A crowded map must also allow a rotation or pinch starting on a star.
+    const capture = (e.target as Element).closest("button") ?? e.currentTarget
+    capture.setPointerCapture(e.pointerId)
+    navigating.current = d.size > 0
+    d.set(e.pointerId, [e.clientX, e.clientY])
+  }
   function move(e: React.PointerEvent) {
     const d = drag.current,
       a = d.get(e.pointerId)
     if (!a) return
     const b = [e.clientX, e.clientY]
+    if (!navigating.current) {
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 6) return
+      navigating.current = true
+    }
     d.set(e.pointerId, b)
     if (d.size === 2) {
       const other = [...d.values()].find((t) => t !== b)!
       const dist = (x: number[]) => Math.hypot(x[0] - other[0], x[1] - other[1])
-      if (dist(a)) changeZoom(dist(b) / dist(a))
-    } else {
+      if (dist(a) && dist(b)) changeZoom(dist(b) / dist(a))
+    } else if (d.size === 1) {
       map.yaw += (b[0] - a[0]) * 0.005
       map.pitch = Math.max(
         -1.57,
@@ -216,13 +231,24 @@ function App() {
         ref={field}
         id="field"
         onWheel={(e) => changeZoom(Math.exp(-e.deltaY * 0.0012))}
-        onPointerDown={(e) => {
-          if (e.target instanceof HTMLButtonElement) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          drag.current.set(e.pointerId, [e.clientX, e.clientY])
-        }}
+        onPointerDown={begin}
         onPointerMove={move}
+        onPointerUp={(e) => {
+          const start = drag.current.get(e.pointerId)
+          if (start && Math.hypot(e.clientX - start[0], e.clientY - start[1]) >= 6)
+            navigating.current = true
+          drag.current.delete(e.pointerId)
+        }}
+        onPointerCancel={(e) => drag.current.delete(e.pointerId)}
         onLostPointerCapture={(e) => drag.current.delete(e.pointerId)}
+        onClickCapture={(e) => {
+          // The browser can synthesize a click after releasing capture.
+          // Do not launch a scan, spend a review or bookmark after a drag.
+          if (navigating.current && e.detail !== 0) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
       />
       <div className="vignette" />
       {system && s && (
@@ -539,7 +565,8 @@ function App() {
                   ))}
                 </div>
                 <p>
-                  Drag to rotate. Scroll or pinch to zoom. Select a star to
+                  Drag to rotate. Scroll or pinch to zoom. You can start either
+                  gesture on a star without launching. Tap a star to
                   queue research. Shift-click to toggle a bookmark without
                   scanning. Distance uses a logarithmic scale. The solar orbits
                   and dotted transmissions are illustrations.
