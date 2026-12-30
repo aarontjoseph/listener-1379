@@ -9129,6 +9129,20 @@ test(
         const file = await saved
         const report = JSON.parse(readFileSync(await file.path(), "utf8"))
         assert.equal(report.method, "wasp39-contrast-1")
+        await p.getByText("Reproduce an Atmosphere report", { exact: true }).click()
+        const input = p.getByLabel("Atmosphere report", { exact: true })
+        await input.setInputFiles(await file.path())
+        await p.getByText(/Reproduced 3 band widths and 135 omission checks from 120/).waitFor()
+        const upload = buffer => input.setInputFiles({
+          name: "private.json", mimeType: "application/json", buffer,
+        })
+        await upload(Buffer.alloc(128 * 1024 + 1))
+        await p.getByText(/Choose a report up to 128 KiB/).waitFor()
+        const altered = structuredClone(report)
+        altered.samples[0].plntransdep += 0.001
+        await upload(Buffer.from(JSON.stringify(altered)))
+        await p.getByText(/Could not reproduce this report/).waitFor()
+        assert.ok(await p.locator(".console").evaluate(e => e.scrollWidth <= e.clientWidth))
         assert.equal(report.samples.length, 120)
         assert.deepEqual(
           report.checks.map((c) => c.omissions.length),

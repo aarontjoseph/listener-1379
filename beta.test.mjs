@@ -6,6 +6,7 @@ import references from "./.generated/references.json" with { type: "json" }
 import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
 import { replay } from "./replay.mjs"
+import { atmosphereReport } from "./atmosphere.mjs"
 import { registry } from "./registry.mjs"
 import { claimWindow, submitMeasurement } from "./submission.ts"
 import { community } from "./community.mjs"
@@ -533,6 +534,18 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     /offline-model|offline-only|oaiapp_|connectionId|Bearer|id_token/,
   )
   assert.match(output, /Two CPU probes validated separate radio windows/)
+  const reportFile = join(dir, "spectrum.json")
+  const spectrumReport = atmosphereReport()
+  writeFileSync(reportFile, JSON.stringify(spectrumReport))
+  const verifySpectrum = () => spawnSync(process.execPath,
+    ["verify-evidence.mjs", "--atmosphere", reportFile],
+    { cwd: root, encoding: "utf8", timeout: 10000 })
+  const spectrumCheck = verifySpectrum()
+  assert.equal(spectrumCheck.status, 0, spectrumCheck.stderr)
+  assert.equal(JSON.parse(spectrumCheck.stdout).omissions, 135)
+  spectrumReport.checks[2].omissions[62].contrastPpm++
+  writeFileSync(reportFile, JSON.stringify(spectrumReport))
+  assert.equal(verifySpectrum().status, 1)
   assert.match(
     execFileSync(
       process.execPath,

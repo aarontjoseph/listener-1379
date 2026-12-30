@@ -28,8 +28,6 @@ import {
   wiseHeader,
   trajectory,
   orbitChecks,
-  spectrum,
-  spectralChecks,
   timeSeries,
   simultaneousPulses,
   pulseOmissions,
@@ -37,7 +35,7 @@ import {
   pulse,
   coincidences,
 } from "./methods"
-import spectrumData from "./wasp39.json"
+import { atmosphereLimit, atmosphereReport, reproduceAtmosphere } from "./atmosphere.mjs"
 import { pulseVerifier } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
@@ -141,8 +139,24 @@ function Chart({
   )
 }
 function Atmosphere() {
-  const result = spectrum(spectrumData)
-  const checks = useMemo(() => spectralChecks(spectrumData), [])
+  const report = useMemo(atmosphereReport, [])
+  const { samples: spectrumData, checks } = report
+  const [verification, setVerification] = useState("")
+  const attempt = useRef(0)
+  async function verify(file?: File) {
+    const id = ++attempt.current
+    if (!file) return setVerification("")
+    if (file.size > atmosphereLimit) return setVerification("Choose a report up to 128 KiB.")
+    setVerification("Checking the spectrum…")
+    try {
+      const summary = reproduceAtmosphere(await file.text())
+      if (id === attempt.current)
+        setVerification(`Reproduced ${summary.bands.length} band widths and ${summary.omissions} omission checks from ${summary.samples} reference samples. This checks the same observation.`)
+    } catch {
+      if (id === attempt.current)
+        setVerification("Could not reproduce this report. Check the spectrum, calculations and release.")
+    }
+  }
   const [selected, select] = useState(1)
   const active = checks[selected]
   const indices = (bands: number[]) =>
@@ -154,19 +168,6 @@ function Atmosphere() {
         : [],
     )
   function download() {
-    const report = {
-      method: "wasp39-contrast-1",
-      planet: "WASP-39 b",
-      instrument: "JWST NIRSpec G395H",
-      source: "https://arxiv.org/abs/2211.10488",
-      inputUnits:
-        "Wavelength and bandwidth in micrometers. Depth and upper uncertainty in percent.",
-      assumptions:
-        "Independent symmetric errors from upper uncertainties. No covariance or instrument systematics. Widths share samples. No biological inference.",
-      medianContrastPpm: result.difference,
-      checks,
-      samples: spectrumData,
-    }
     const link = document.createElement("a")
     link.href = URL.createObjectURL(
       new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
@@ -235,12 +236,23 @@ function Atmosphere() {
           Each sample is weighted by inverse variance. We subtract a straight
           line between the two reference bands from the feature depth. The
           original 100 nm comparison using medians gives{" "}
-          {result.difference.toFixed(2)} ppm.
+          {report.medianContrastPpm.toFixed(2)} ppm.
         </p>
       </details>
       <div className="record">
         <button onClick={download}>Download spectrum and checks</button>
       </div>
+      <details>
+        <summary>Reproduce an Atmosphere report</summary>
+        <p>Choose a downloaded JSON file to check it against the original spectrum. The file stays in this tab.</p>
+        <input type="file" accept=".json" aria-label="Atmosphere report"
+          style={{ maxWidth: "100%" }}
+          onChange={e => {
+            void verify(e.target.files?.[0])
+            e.target.value = ""
+          }} />
+        <p role="status">{verification}</p>
+      </details>
       <a
         href="https://arxiv.org/abs/2211.10488"
         target="_blank"

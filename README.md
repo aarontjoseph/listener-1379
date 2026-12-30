@@ -563,6 +563,10 @@ For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-
 
 Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The exercise runs locally without AI or public submissions.
 
+To check another participant’s download, choose **Reproduce an Atmosphere report** and open the JSON file. The browser compares the 120 samples with the spectrum bundled in this release and recalculates all three band widths and 135 omission checks. The file stays on your device.
+
+For an offline check in the source or extracted local app folder, run `node verify-evidence.mjs --atmosphere wasp39-contrast-1.json`. A successful check prints the contrasts and propagated errors in parts per million. A disagreement returns a nonzero exit code. The verifier accepts one file up to 128 KiB and allows a rounding difference of up to 0.0000000001 ppm in the three propagated contrast errors. Reproducing the calculation uses the same telescope observation. It provides no independent evidence of life.
+
 ## Eclipse · Stellar dimming
 
 Choose **TESS** in the star cloud and select **Auto scan** to check systems missing TESS measurements. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.

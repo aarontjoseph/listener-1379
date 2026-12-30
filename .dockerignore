@@ -24,6 +24,8 @@
 !RadioChecks.tsx
 !allocation.ts
 !art.ts
+!atmosphere.d.mts
+!atmosphere.mjs
 !audit-cadence.mjs
 !backup.mjs
 !benchmark-fleet.mjs

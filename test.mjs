@@ -236,6 +236,33 @@ import {
   coincidences,
 } from "./methods.ts"
 import wasp from "./wasp39.json" with { type: "json" }
+test("Atmosphere replay checks reference samples, provenance and all computed quantities", async () => {
+  const { atmosphereReport, reproduceAtmosphere, atmosphereLimit } = await import("./atmosphere.mjs")
+  const report = atmosphereReport()
+  const replay = r => reproduceAtmosphere(JSON.stringify(r))
+  assert.equal(replay(report).samples, 120)
+  assert.throws(() => reproduceAtmosphere(" ".repeat(atmosphereLimit + 1)), /size/)
+  assert.throws(() => replay({ ...report, pilot: "extra" }))
+  assert.throws(() => replay({ ...report, source: "other" }))
+  assert.throws(() => replay({ ...report, medianContrastPpm: 0 }))
+  for (const change of [
+    r => r.checks[1].bands[2].count++,
+    r => r.checks[0].errorPpm += 0.001,
+    r => r.checks[2].omissions[62].contrastPpm++,
+    r => r.samples[0].bandwidth++,
+    r => {
+      r.samples.forEach(p => p.plntransdep += 1)
+      r.checks = spectralChecks(r.samples)
+      r.medianContrastPpm = spectrum(r.samples).difference
+    },
+  ]) {
+    const copy = structuredClone(report)
+    change(copy)
+    assert.throws(() => replay(copy))
+  }
+  report.checks[0].errorPpm += 1e-13
+  assert.equal(replay(report).omissions, 135)
+})
 test("WASP-39 contrast propagates band errors and tests every single-sample omission", () => {
   const rows = spectralChecks(wasp)
   assert.deepEqual(

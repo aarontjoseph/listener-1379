@@ -2,7 +2,18 @@ import { readFileSync, statSync } from "node:fs"
 import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (recordFile === "--lighthouse") {
+if (recordFile === "--atmosphere") {
+  try {
+    const { atmosphereLimit, reproduceAtmosphere } = await import("./atmosphere.mjs")
+    if (process.argv.length !== 4) throw Error()
+    const stat = statSync(observationFile)
+    if (!stat.isFile() || stat.size > atmosphereLimit) throw Error()
+    console.log(JSON.stringify(reproduceAtmosphere(readFileSync(observationFile, "utf8")), null, 2))
+  } catch {
+    console.error("Could not reproduce the WASP-39 b spectrum and checks. Supply one unmodified report from this release.")
+    process.exitCode = 1
+  }
+} else if (recordFile === "--lighthouse") {
   try {
     const { pulseReportLimit, pulseBatchLimit, reproducePulseBatch } = await import("./lighthouse.mjs")
     const { loadRecording } = await import("./power.mjs")
