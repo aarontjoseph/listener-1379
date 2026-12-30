@@ -561,7 +561,9 @@ For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-
 
 ## Atmosphere · Spectral checks
 
-Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The exercise runs locally without AI or public submissions.
+Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The calculation runs locally without AI or public submissions. For each width, Listener identifies the sample whose removal changes the contrast most. At 100 nm, omitting the 4.2548 µm sample raises the contrast by 44.7 ppm.
+
+For an optional interpretation, open **Request an AI review** and **Preview review prompt**. Only **Send for review** submits the selected band measurements and a summary across the three widths. Imported reports stay private. Remote reviews share your daily provider budget. Changing the width clears the unverified reply. Downloads and scores exclude AI interpretations.
 
 To check another participant’s download, choose **Reproduce an Atmosphere report** and open the JSON file. The browser compares the 120 samples with the spectrum bundled in this release and recalculates all three band widths and 135 omission checks. The file stays on your device.
 

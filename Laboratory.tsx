@@ -138,7 +138,7 @@ function Chart({
     </figure>
   )
 }
-function Atmosphere() {
+function Atmosphere({ ReviewPanel }: ReviewProps) {
   const report = useMemo(atmosphereReport, [])
   const { samples: spectrumData, checks } = report
   const [verification, setVerification] = useState("")
@@ -159,6 +159,37 @@ function Atmosphere() {
   }
   const [selected, select] = useState(1)
   const active = checks[selected]
+  // Compare each omission to its own full-width calculation. The windows
+  // overlap, so these changes are sensitivity checks on one spectrum.
+  const sensitivity = useMemo(() => checks.map(row => {
+    const largest = row.omissions.reduce((best, next) =>
+      Math.abs(next.contrastPpm - row.contrastPpm) > Math.abs(best.contrastPpm - row.contrastPpm)
+        ? next : best)
+    return {
+      widthNm: row.widthNm,
+      contrastPpm: row.contrastPpm,
+      errorPpm: row.errorPpm,
+      omissions: row.omissions.length,
+      minPpm: row.minPpm,
+      maxPpm: row.maxPpm,
+      omittedUm: largest.omittedUm,
+      largestChangePpm: largest.contrastPpm - row.contrastPpm,
+    }
+  }), [checks])
+  const { omittedUm, largestChangePpm } = sensitivity[selected]
+  const input =
+    "Review the known WASP-39 b carbon dioxide feature in this JWST NIRSpec G395H transmission spectrum. " +
+    "In 100 words, explain the selected width's sensitivity to sample removal and band width, " +
+    "one source of systematic error and one specific follow-up test. Do not infer life or statistical significance. " +
+    "All widths share one spectrum. Each contrast subtracts a linear interpolation between the two " +
+    "reference bands from the middle band using inverse-variance weighted wavelengths and depths. " +
+    "Errors assume independent symmetric uncertainties. Min and max are the contrasts after omitting " +
+    "one sample at a time, not confidence limits. omittedUm identifies the omission with the largest " +
+    "absolute change, reported as the signed difference from the full calculation. " +
+    JSON.stringify({
+      method: "wasp39-contrast-1", selectedWidthNm: active.widthNm,
+      selectedBands: active.bands, sensitivity,
+    })
   const indices = (bands: number[]) =>
     spectrumData.flatMap(({ centralwavelng: w }, i) =>
       bands.some(
@@ -215,7 +246,9 @@ function Atmosphere() {
       <p>
         Removing each of the {active.omissions.length} samples in turn gives{" "}
         {active.minPpm.toFixed(0)}–{active.maxPpm.toFixed(0)} ppm. The widths
-        share data.
+        share data. Removing the sample at {omittedUm} µm has the largest
+        effect. It {largestChangePpm < 0 ? "lowers" : "raises"} the contrast
+        by {Math.abs(largestChangePpm).toFixed(1)} ppm.
       </p>
       <p>
         Error bars use the reported upper uncertainties as symmetric,
@@ -253,6 +286,7 @@ function Atmosphere() {
           }} />
         <p role="status">{verification}</p>
       </details>
+      <ReviewPanel key={active.widthNm} input={input} />
       <a
         href="https://arxiv.org/abs/2211.10488"
         target="_blank"
@@ -1771,7 +1805,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
         ))}
       </div>
       <p>Local research exercises · no leaderboard points.
-        {mode === "Lighthouse" && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
+        {(mode === "Lighthouse" || mode === "Atmosphere") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
       {mode === "Radio registry" ? (
         <RegistryCheck />
       ) : mode === "Replay file" ? (
@@ -1779,7 +1813,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
       ) : mode === "Calibration" ? (
         <CalibrationPanel />
       ) : mode === "Atmosphere" ? (
-        <Atmosphere />
+        <Atmosphere ReviewPanel={ReviewPanel} />
       ) : mode === "Afterglow" ? (
         <Afterglow />
       ) : mode === "Drifter" ? (

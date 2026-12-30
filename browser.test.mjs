@@ -9103,6 +9103,66 @@ test(
       },
     )
     await t.test(
+      "Atmosphere reviews compare omission effects without sharing imported files or private replies",
+      async () => {
+        const p = await page(390, 844)
+        const sent = [], writes = []
+        p.on("request", r => {
+          const path = new URL(r.url()).pathname
+          if (r.method() !== "GET" && !path.startsWith("/api/chat/")) writes.push(path)
+        })
+        await p.route(origin + "/api/chat/review", r => {
+          sent.push(r.request().postDataJSON().input)
+          return r.fulfill({ json: { ai: "PRIVATE interpretation", tokens: 65 } })
+        })
+        await p.goto(origin)
+        await p.getByText(/Open research lab/).click()
+        await p.getByText(/4.2548 µm.*raises the contrast by 44.7 ppm/).waitFor()
+        await p.getByText("60 nm", { exact: true }).click()
+        await p.getByText(/4.128 µm.*lowers the contrast by 33.0 ppm/).waitFor()
+        await p.getByText("Reproduce an Atmosphere report").click()
+        await p.getByLabel("Atmosphere report", { exact: true }).setInputFiles({
+          name: "PRIVATE-name.json", mimeType: "application/json",
+          buffer: Buffer.from('{"samples":"PRIVATE input"}'),
+        })
+        await p.getByText(/Could not reproduce this report/).waitFor()
+        const toggle = p.getByText("Request an AI review", { exact: true })
+        await toggle.click()
+        const provider = p.getByLabel("Evidence review provider")
+        await provider.selectOption("ChatGPT")
+        await p.getByLabel("Evidence review model").waitFor()
+        await p.getByText("Preview review prompt").click()
+        const prompt = await p.locator("details pre").filter({ hasText: "WASP-39" }).textContent()
+        const facts = JSON.parse(prompt.slice(prompt.indexOf("{")))
+        assert.equal(facts.selectedWidthNm, 60)
+        assert.equal(facts.selectedBands.length, 3)
+        assert.deepEqual(facts.sensitivity.map(r => r.omissions), [27, 45, 63])
+        assert.deepEqual(facts.sensitivity.map(r => Math.round(r.largestChangePpm)), [-33, 45, 29])
+        assert.doesNotMatch(prompt, /PRIVATE|tokens|pilot|session|filename/i)
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        const budget = p.getByPlaceholder("Enter your total")
+        const send = p.getByText("Send for review", { exact: true })
+        await budget.fill("100")
+        assert.ok(await send.isDisabled())
+        await budget.fill("50000")
+        assert.deepEqual(sent, [])
+        await send.click()
+        await p.getByText(/PRIVATE interpretation · 65 tokens/).waitFor()
+        assert.deepEqual(sent, [prompt])
+        const saved = p.waitForEvent("download")
+        await p.getByText("Download spectrum and checks").click()
+        assert.doesNotMatch(readFileSync(await (await saved).path(), "utf8"), /PRIVATE|tokens|review/i)
+        await p.getByText("140 nm", { exact: true }).click()
+        assert.equal(await p.getByText(/PRIVATE interpretation/).count(), 0)
+        await toggle.click()
+        await provider.selectOption("ChatGPT")
+        await p.getByText(/65 reported/).waitFor()
+        assert.deepEqual(sent, [prompt])
+        assert.deepEqual(writes, [])
+        await p.close()
+      },
+    )
+    await t.test(
       "mobile Atmosphere checks three widths and exports public measurements only",
       async () => {
         const p = await page(390, 844)
