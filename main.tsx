@@ -78,6 +78,7 @@ function App() {
     row.peak ? [{ host, ...row.peak }] : []
   ).sort((a, b) => b.snr - a.snr || a.id - b.id), [actions.coverage])
   const [saveError, setSaveError] = useState(bookmarks === null)
+  const [savingStars, setSavingStars] = useState(false)
   function bookmark(target: Star) {
     try {
       const list = read("saved")
@@ -159,7 +160,7 @@ function App() {
     mount(
       field.current!,
       (star, saveOnly) =>
-        saveOnly ? bookmark(star) : selectStar.current(star),
+        saveOnly || map.saveOnly ? bookmark(star) : selectStar.current(star),
       render,
       () => {
         choose(null)
@@ -364,7 +365,17 @@ function App() {
                   <span className="dash" /> MILKY WAY <ChevronRight /> ORION ARM
                 </small>
                 <h1>{s ? name(s) : "Search for life"}</h1>
-                {s ? (
+                {savingStars ? (
+                  <button
+                    className="finishSaving"
+                    onClick={() => {
+                      map.saveOnly = false
+                      setSavingStars(false)
+                    }}
+                  >
+                    Tap stars to save or remove · {saved.length} saved · Done
+                  </button>
+                ) : s ? (
                   <button
                     className="returnSol"
                     onClick={() => {
@@ -406,6 +417,17 @@ function App() {
                 }}
               >
                 <Crosshair />
+              </button>
+              <button
+                aria-label="Bookmark mode"
+                aria-pressed={savingStars}
+                title="Bookmark mode · Tap stars to save or remove without scanning"
+                onClick={() => {
+                  map.saveOnly = !savingStars
+                  setSavingStars(!savingStars)
+                }}
+              >
+                <Bookmark fill={savingStars ? "currentColor" : "none"} />
               </button>
             </div>
           )}
@@ -567,7 +589,7 @@ function App() {
                 <p>
                   Drag to rotate. Scroll or pinch to zoom. You can start either
                   gesture on a star without launching. Tap a star to
-                  queue research. Shift-click to toggle a bookmark without
+                  queue research. Turn on Bookmark mode or Shift-click to toggle a bookmark without
                   scanning. Distance uses a logarithmic scale. The solar orbits
                   and dotted transmissions are illustrations.
                 </p>

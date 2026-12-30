@@ -340,6 +340,17 @@ footer,
 .zoom button + button {
   border-top: 1px solid var(--line);
 }
+.zoom button[aria-pressed="true"],
+.skyHeading .finishSaving {
+  color: #ffc46b;
+  background: #312315ed;
+}
+.skyHeading .finishSaving {
+  padding: 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  max-width: 73vw;
+}
 footer {
   left: 50%;
   transform: translateX(-50%);

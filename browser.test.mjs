@@ -2915,9 +2915,25 @@ test(
           return window.steady > 10
         })
         const tap = await point()
-        await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
-          touchPoints: [{ x: tap.x, y: tap.y, id: 0 }] })
-        await pinch("touchEnd", 0)
+        const tapStar = async () => {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
+            touchPoints: [{ x: tap.x, y: tap.y, id: 0 }] })
+          await pinch("touchEnd", 0)
+        }
+        const mode = p.getByLabel("Bookmark mode", { exact: true })
+        await mode.click({ timeout: 3000 })
+        await tapStar()
+        const savedStar = p.locator(".markers button.bookmarked[aria-pressed=true]")
+        await savedStar.waitFor({ timeout: 3000 })
+        assert.equal(await savedStar.getAttribute("aria-label"), tap.host)
+        assert.match(await savedStar.getAttribute("title"), /^Remove bookmark/)
+        await idle()
+        await tapStar()
+        await savedStar.waitFor({ state: "detached", timeout: 3000 })
+        await idle()
+        await p.getByRole("button", { name: /0 saved · Done/ }).click()
+        assert.equal(await mode.getAttribute("aria-pressed"), "false")
+        await tapStar()
         await p.waitForFunction(() => !!document.querySelector(".markers button.screened"))
         assert.equal(await p.locator(".markers button.selected").getAttribute("aria-label"), tap.host)
         assert.equal(await p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("survey1"))).length), 1)

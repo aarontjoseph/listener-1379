@@ -94,6 +94,7 @@ export const map = {
   pitch: 0.4,
   visited: [] as string[],
   bookmarks: new Set<string>(),
+  saveOnly: false,
 }
 export function changeZoom(f: number) {
   map.fitRoutes = false
@@ -143,6 +144,17 @@ export async function mount(
     return b
   })
   const scale = document.querySelector<HTMLElement>("#scale")!
+  function updateAction(i: number) {
+    const b = markers[i]
+    const label = name(stars[i])
+    const detail = b.getAttribute("aria-description")
+    const saved = map.bookmarks.has(stars[i].hostname)
+    const action = map.saveOnly ? (saved ? "Remove bookmark for " : "Bookmark ") : detail ? "" : "Research "
+    b.title = action + label + (detail ? " · " + detail : "")
+    if (map.saveOnly) b.setAttribute("aria-pressed", String(saved))
+    else b.removeAttribute("aria-pressed")
+  }
+  let lastSaveOnly = false
   let lastRadio: typeof paths.coverage | undefined
   let lastCoverage = false, lastPeaks = false
   function updateRadioLabels() {
@@ -183,12 +195,12 @@ export async function mount(
       const detail = details.join(" · ")
       if (detail && b.dataset.coverage !== detail) {
         b.dataset.coverage = detail
-        b.title = name(stars[i]) + " · " + detail
         b.setAttribute("aria-description", detail)
+        updateAction(i)
       } else if (!detail && b.dataset.coverage) {
         delete b.dataset.coverage
-        b.title = "Research " + name(stars[i])
         b.removeAttribute("aria-description")
+        updateAction(i)
       }
     }
   }
@@ -264,6 +276,7 @@ export async function mount(
       lastQueued !== paths.queued ||
       lastVisited !== map.visited ||
       lastBookmarks !== map.bookmarks ||
+      lastSaveOnly !== map.saveOnly ||
       lastMatches !== map.planetMatches ||
       lastTransits !== map.transits ||
       lastFlights !== paths.flightRevision
@@ -319,7 +332,8 @@ export async function mount(
           ...(lastTransits?.keys() ?? []), ...map.transits.keys(),
         ])
         for (const host of affected) {
-          const marker = markers[byHost.get(host)!]
+          const i = byHost.get(host)!
+          const marker = markers[i]
           const tier = map.planetMatches.get(host)
           const transit = map.transits.get(host)
           const details: string[] = []
@@ -340,9 +354,9 @@ export async function mount(
           if (transit !== undefined) details.push(transit
             ? "TESS transit measured locally" : "TESS light curve available")
           const detail = details.join(" · ")
-          marker.title = detail ? marker.textContent + " · " + detail : "Research " + marker.textContent
           if (detail) marker.setAttribute("aria-description", detail)
           else marker.removeAttribute("aria-description")
+          updateAction(i)
         }
         lastMatches = map.planetMatches
         lastTransits = map.transits
@@ -351,6 +365,9 @@ export async function mount(
       lastTop = paths.top
       lastQueued = paths.queued
       lastVisited = map.visited
+      if (lastSaveOnly !== map.saveOnly || (map.saveOnly && lastBookmarks !== map.bookmarks))
+        markers.forEach((_, i) => updateAction(i))
+      lastSaveOnly = map.saveOnly
       lastBookmarks = map.bookmarks
       lastFlights = paths.flightRevision
       done = new Set(lastDone)
