@@ -748,7 +748,7 @@ function takeSignInReturn() {
     sessionStorage.removeItem(returnKey)
     const outcome = new URLSearchParams(location.search).get("discovery")
     if (!raw || !outcome) return
-    const { at, plan, windows, preset, target, limits, repeats, team } = JSON.parse(raw)
+    const { at, plan, windows, preset, target, limits, repeats, team, radio } = JSON.parse(raw)
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
     // An unsuccessful return can still restore the numerical scan controls.
@@ -758,7 +758,10 @@ function takeSignInReturn() {
     if (preset && typeof preset === "object") {
       if (preset.mode === "Team" && outcome !== "connected" && outcome !== "registration")
         return
-      return { preset, limits, repeats, team }
+      return {
+        preset, limits, repeats, team,
+        radio: outcome === "connected" && preset.fileRadio ? radio : undefined,
+      }
     }
     if (outcome !== "connected" && outcome !== "registration") return
     if (target !== undefined) {
@@ -3008,6 +3011,16 @@ export function useSurvey(
     radioList,
     fileMessage,
     fileCount: fileHosts.size,
+    fileHosts,
+    restoreRadio(input: unknown) {
+      // Keep the empty file filter in place on invalid input. Never fall
+      // back to the entire campaign or a previously loaded selection.
+      try {
+        setFileHosts(parseRadioPlan(JSON.stringify(input)))
+      } catch {
+        setFileMessage("Could not restore radio targets. Reopen the file before starting.")
+      }
+    },
     loadRadioTargets,
     selectedRadio,
     savedRadio,
@@ -4164,6 +4177,11 @@ export function Survey({
   const canKeepTeam = a.teamReview && a.plan.length > 0 && !a.runReview &&
     !selectedHost && !a.returnedTarget && !a.auto
   useEffect(() => setKeepTeam(false), [canKeepTeam, a.plan, a.size, a.part, mode, c.provider])
+  const [keepRadio, setKeepRadio] = useState(false)
+  const canKeepRadio = usesRadio(a.scanMode) && a.radioList === "file" &&
+    a.fileCount > 0 && !a.auto && !a.runReview && !a.teamReview &&
+    !selectedHost && !a.returnedTarget && !selectedRun && a.radioScope === "all"
+  useEffect(() => setKeepRadio(false), [canKeepRadio, a.fileHosts, mode, c.provider])
   async function connect(newAccount = false) {
     if (pendingSignIn.current || signInWait) return
     const request = new AbortController()
@@ -4232,6 +4250,7 @@ export function Survey({
               at: Date.now(),
               preset: scanPreset(a),
               team,
+              radio: canKeepRadio && keepRadio ? radioPlan(a.fileHosts) : undefined,
               repeats: a.scanMode === "Registry" ? a.repeatPacket : undefined,
               // Temporary constraints only. Never carry approval, keys,
               // model choice or the daily allowance through the redirect.
@@ -4314,6 +4333,7 @@ export function Survey({
     if (restored?.preset) {
       try {
         const target = applyScanPreset(a, JSON.stringify(restored.preset), restored.repeats, restored.team)
+        if (restored.radio !== undefined) a.restoreRadio(restored.radio)
         if (target) {
           restoringFocus.current = target
           choose(target)
@@ -5563,7 +5583,7 @@ export function Survey({
                   <p role="status">{a.fileMessage || (a.fileCount
                     ? a.selectedRadio.size + " of " + a.fileCount + " in this campaign" +
                       (a.selectedRadio.size ? " · " + [...a.selectedRadio].join(", ") : ". Change campaign or file.")
-                    : "Choose a file before starting. Reopen it after sign-in or loading a preset.")}</p>
+                    : "Choose a file before starting. Loading a preset clears the file.")}</p>
                 </>
               )}
               {a.radioList === "saved" && (
@@ -6196,6 +6216,22 @@ export function Survey({
                   document.querySelector(".survey")?.scrollTo(0, 0)
                 }} />
             )}
+          {c.provider === "ChatGPT" && loopback && canKeepRadio && !models.length && (
+            <>
+              <label>
+                <input type="checkbox" disabled={loading} checked={keepRadio}
+                  onChange={(e) => setKeepRadio(e.target.checked)} />
+                Keep radio targets during sign-in
+              </label>
+              {keepRadio && (
+                <p>
+                  This tab keeps all {a.fileCount} system names from your file,
+                  including other campaigns, for a successful return within 10 minutes.
+                  Scans and AI reviews stay off.
+                </p>
+              )}
+            </>
+          )}
           {c.provider === "ChatGPT" && loopback && canKeepTeam && !models.length && (
             <>
               <label>

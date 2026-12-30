@@ -4632,6 +4632,69 @@ test(
       },
     )
     await t.test(
+      "radio file sign-in restores opted-in names across campaigns without granting reviews",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const { radioPlan } = await import("./cadence.mjs")
+        const radio = radioPlan(["HIP 35136", "51 Peg"])
+        await p.route("**/api/chat/status", r =>
+          r.fulfill({ json: { connected: false } }), { times: 1 })
+        await p.route("**/api/chat/start", r => r.fulfill({ json: {
+          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+        } }))
+        await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
+        await p.addInitScript(() => {
+          const raw = sessionStorage.getItem("review-return")
+          if (raw) window.radioReturn = JSON.parse(raw)
+        })
+        await p.goto(origin)
+        await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+        const campaign = p.getByLabel("Radio campaign")
+        await campaign.selectOption("cadence-v1")
+        const system = p.getByLabel("Radio system", { exact: true })
+        await system.selectOption("@file")
+        await p.getByLabel("Radio targets file", { exact: true }).setInputFiles({
+          name: "private-file.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(radio)),
+        })
+        await p.getByText(/1 of 2 in this campaign · 51 Peg/).waitFor()
+        await p.getByText("AI setup", { exact: true }).click()
+        const keep = p.getByLabel("Keep radio targets during sign-in")
+        assert.equal(await keep.isChecked(), false)
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await keep.check()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const saved = await p.evaluate(() => window.radioReturn)
+        assert.deepEqual(saved.radio, radio)
+        assert.doesNotMatch(JSON.stringify(saved), /private-file|50000|ChatGPT|session|summary/i)
+        assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await system.inputValue(), "@file")
+        await p.getByText(/1 of 2 in this campaign · 51 Peg/).waitFor()
+        assert.equal(await p.getByLabel("Include enabled AI reviews").isChecked(), false)
+        await campaign.selectOption("hip35136-v1")
+        await p.getByText(/1 of 2 in this campaign · HIP 35136/).waitFor()
+        for (const [outcome, payload] of [
+          ["denied", saved],
+          ["connected", { ...saved, radio: { ...radio, extra: "private" } }],
+        ]) {
+          await p.evaluate(data =>
+            sessionStorage.setItem("review-return", JSON.stringify(data)), payload)
+          await p.goto(origin + "/?discovery=" + outcome)
+          await p.getByText(/ChatGPT connected/).waitFor()
+          await p.getByText("Enable automatic reviews", { exact: true }).click()
+          assert.equal(await system.inputValue(), "@file")
+          assert.ok(await p.getByText("Auto scan", { exact: true }).isDisabled())
+          assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+        }
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "shared radio targets restrict mobile scans and never widen on sign-in, presets or a failed import",
       async () => {
         const p = await page(390, 844)
