@@ -7798,6 +7798,76 @@ test(
       },
     )
     await t.test(
+      "planet scan cutoffs scope launches, sign-in, review estimates and team plans",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.route("**/api/chat/status", r =>
+          r.fulfill({ json: { connected: false } }), { times: 1 })
+        await p.route("**/api/chat/start", r => r.fulfill({ json: {
+          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+        } }))
+        await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
+        await p.goto(origin)
+        const mode = p.getByLabel("Autonomous scan targets")
+        const radius = p.getByLabel("Maximum planet radius for scans")
+        const flux = p.getByLabel("Starlight for scans")
+        const estimates = p.getByLabel("Include estimated radii")
+        const start = p.getByText("Auto scan", { exact: true })
+        await mode.selectOption("Matches")
+        await p.getByText(/6 qualifying planets · 3 of 3 systems left/).waitFor()
+        await radius.selectOption("1.5")
+        await flux.selectOption("1")
+        await estimates.check()
+        await p.getByText(/12 qualifying planets · 10 of 10 systems left/).waitFor()
+        await estimates.uncheck()
+        await p.getByText(/2 qualifying planets · 1 of 1 system left/).waitFor()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await radius.inputValue(), "1.5")
+        assert.equal(await flux.inputValue(), "1")
+        const consent = p.getByLabel("Include enabled AI reviews")
+        assert.equal(await consent.isChecked(), false)
+        await consent.check()
+        await p.getByText(/TRAPPIST-1 · .* tokens to reserve/).waitFor()
+        assert.equal(await p.getByText(/Gliese 12 · .* tokens to reserve/).count(), 0)
+        await flux.selectOption("2")
+        assert.equal(await consent.isChecked(), false)
+        await consent.check()
+        await radius.selectOption("1")
+        assert.equal(await consent.isChecked(), false)
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        await radius.selectOption("1.8")
+        await flux.selectOption("0")
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.equal(await radius.inputValue(), "1")
+        assert.equal(await flux.inputValue(), "2")
+        await p.getByText(/1 qualifying planet · 1 of 1 system left/).waitFor()
+        await p.getByText("Inspect qualifying planets").click()
+        const candidate = p.getByRole("button", { name: /TRAPPIST-1 d · .*Published radius/ })
+        await candidate.click()
+        await p.locator('.markers .selected[aria-label="TRAPPIST-1"]').waitFor({ state: "attached" })
+        assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), null)
+        await start.click()
+        await p.getByText(/No available targets left · 1 scanned/).waitFor()
+        assert.ok(await start.isDisabled())
+        assert.deepEqual(await p.evaluate(() =>
+          Object.keys(JSON.parse(localStorage.getItem("survey1")))), ["TRAPPIST-1"])
+        await p.getByText("Create team plan · 1 system").click()
+        const pending = p.waitForEvent("download")
+        await p.getByText("Download team plan", { exact: true }).click()
+        assert.deepEqual(JSON.parse(readFileSync(await (await pending).path(), "utf8")),
+          { schema: "listener-planet-plan-1", hosts: ["TRAPPIST-1"] })
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "published match goals count systems per run and restore without AI approval",
       async () => {
         const p = await page(390, 844)

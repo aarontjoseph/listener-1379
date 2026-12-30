@@ -119,6 +119,7 @@ export function compareCuts(
       const source = !publishedOnly || !p.estimatedRadius
       return {
         host, planet: p.planet, estimated: p.estimatedRadius, radius, flux, source,
+        radiusEarth: p.radiusEarth, fluxEarth: p.fluxEarth,
         kept: radius && flux && source,
       }
     }),

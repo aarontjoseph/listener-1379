@@ -1376,6 +1376,8 @@ export function useSurvey(
     Date.now() >= deadline.current.wall ||
     performance.now() >= deadline.current.monotonic
   const [includeEstimates, setIncludeEstimates] = useState(false)
+  const [matchRadius, setMatchRadius] = useState(criteria.maxRadiusEarth)
+  const [matchBand, setMatchBand] = useState(0)
   // Reserve capacity on dispatch, before several probes can finish together.
   const remainingScans = useRef(Infinity)
   const claimedElsewhere = useRef(new Set<Star>())
@@ -1471,7 +1473,19 @@ export function useSurvey(
   const widerRadius =
     nextOutside && radii.find((r) => r >= nextOutside.distance)
   const tessTargets = tessSystems.filter(s => !records[s.hostname]?.transit)
-  const matchPool = includeEstimates ? matchingSystems : Array.from(published)
+  // Narrow the launch list before skipping local work. Every pilot can
+  // still export the same team assignment, regardless of their Log.
+  const matchSelection = useMemo(() => {
+    const result = compareCuts(
+      planetCatalog, matchingSystems.map(s => s.hostname), catalogScreen,
+      matchRadius, matchBand, !includeEstimates,
+    )
+    return {
+      systems: result.hosts.map(host => planetStars.get(host)!),
+      planets: result.kept.map(row => ({ ...row, target: planetStars.get(row.host)! })),
+    }
+  }, [matchRadius, matchBand, includeEstimates])
+  const matchPool = matchSelection.systems
   const matchTargets = matchPool.filter(
     (t) => !records[t.hostname] && !queue.includes(t),
   )
@@ -2784,7 +2798,7 @@ export function useSurvey(
     radioFocus,
     repeatFilter,
     firstRepeatOnly,
-    includeEstimates,
+    matchPool,
     vicinity,
   ])
   useEffect(() => {
@@ -2828,7 +2842,7 @@ export function useSurvey(
     network.ready,
     network.offline,
     scopedChecks,
-    includeEstimates,
+    matchPool,
     vicinity,
     savedPool,
     teamPool,
@@ -2884,6 +2898,11 @@ export function useSurvey(
       reportPlan("Team assignment restored from before sign-in. Your Log is unchanged.")
     },
     matchPoolSize: matchPool.length,
+    qualifyingPlanets: matchSelection.planets,
+    matchRadius,
+    setMatchRadius,
+    matchBand,
+    setMatchBand,
     planSelection(source: "Nearby" | "Matches" | "Follow-up", imported?: string[]) {
       const pool = source === "Follow-up"
         ? matchingSystems.filter(t => imported?.includes(t.hostname))
@@ -3130,6 +3149,7 @@ export function useSurvey(
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
         strictUnavailable(mode) ||
+        (mode === "Matches" && !matchTargets.length) ||
         (usesRadio(mode) && radioList && !selectedRadio.size) ||
         (mode === "Registry" &&
           (!scopedChecks.length || !network.ready || !!network.offline)) ||
@@ -3432,6 +3452,8 @@ function scanPreset(a: Controls) {
     published: catalog && a.stopOnPublished,
     matchGoal: catalog && a.stopOnPublished ? a.matchGoal : 1,
     estimates: mode === "Matches" && a.includeEstimates,
+    matchRadius: mode === "Matches" ? a.matchRadius : undefined,
+    matchBand: mode === "Matches" ? a.matchBand : undefined,
     center: mode === "Nearby" ? (a.center?.hostname ?? "") : "",
     radius: mode === "Nearby" ? a.radius : 10,
     nearby: mode === "Nearby" ? a.nearbyFilter : "all",
@@ -3472,6 +3494,9 @@ function applyScanPreset(
       : p.mode === "Registry" ? !repeats : !presetModes.includes(p.mode)) ||
     !scanLimits.includes(p.limit) ||
     (p.matchGoal !== undefined && !matchGoals.includes(p.matchGoal)) ||
+    (p.matchRadius !== undefined && !radiusCuts.includes(p.matchRadius)) ||
+    (p.matchBand !== undefined && (!Number.isInteger(p.matchBand) || !fluxCuts[p.matchBand])) ||
+    ((p.matchRadius === undefined) !== (p.matchBand === undefined)) ||
     !scanMinutes.includes(p.minutes) ||
     (p.mode === "Watch" && !p.minutes) ||
     !radii.includes(p.radius) ||
@@ -3523,7 +3548,11 @@ function applyScanPreset(
     a.setRapid(p.rapid)
     a.setStopOnPublished(p.published)
     a.setMatchGoal(p.matchGoal ?? 1)
-    if (p.mode === "Matches") a.setIncludeEstimates(p.estimates)
+    if (p.mode === "Matches") {
+      a.setIncludeEstimates(p.estimates)
+      a.setMatchRadius(p.matchRadius ?? criteria.maxRadiusEarth)
+      a.setMatchBand(p.matchBand ?? 0)
+    }
     if (p.mode === "Nearby") {
       a.setCenter(center ?? null)
       a.setRadius(p.radius)
@@ -5507,6 +5536,52 @@ export function Survey({
                 />
                 Include estimated radii
               </label>
+              <label>
+                Scan radius cutoff
+                <select aria-label="Maximum planet radius for scans"
+                  value={a.matchRadius} disabled={!!a.queue.length}
+                  onChange={e => {
+                    setAutoAI(false)
+                    a.setMatchRadius(Number(e.target.value))
+                  }}>
+                  {radiusCuts.map(r => <option key={r} value={r}>{r} × Earth</option>)}
+                </select>
+              </label>
+              <label>
+                Scan starlight
+                <select aria-label="Starlight for scans"
+                  value={a.matchBand} disabled={!!a.queue.length}
+                  onChange={e => {
+                    setAutoAI(false)
+                    a.setMatchBand(Number(e.target.value))
+                  }}>
+                  {fluxCuts.map(([lo, hi], i) =>
+                    <option key={i} value={i}>{lo}–{hi} × Earth</option>)}
+                </select>
+              </label>
+              <p role="status">
+                {a.qualifyingPlanets.length} qualifying {a.qualifyingPlanets.length === 1 ? "planet" : "planets"}
+                {" · "}{a.matchTargets.length} of {a.matchPoolSize}{" "}
+                {a.matchPoolSize === 1 ? "system" : "systems"} left.
+                {" "}These limits select stars. Reports still screen every planet
+                at each star with the original catalog criteria.
+              </p>
+              {a.qualifyingPlanets.length > 0 && (
+                <details>
+                  <summary>Inspect qualifying planets</summary>
+                  <p>Select a planet to center its star without launching. Each system needs one screen.</p>
+                  {a.qualifyingPlanets.map(p => (
+                    <button key={p.planet} className="systemPlan" onClick={() => choose(p.target)}>
+                      {p.planet} · {a.records[p.target.hostname] ? "Screened" :
+                        a.queue.includes(p.target) ? "In flight" : ly(p.target) + " ly"}
+                      <span>
+                        {p.estimated ? "Estimated" : "Published"} radius · {p.radiusEarth} × Earth
+                        {" · "}Starlight {p.fluxEarth} × Earth
+                      </span>
+                    </button>
+                  ))}
+                </details>
+              )}
               <button
                 disabled={!!a.queue.length || !a.matchPoolSize}
                 onClick={() => {
@@ -6026,7 +6101,7 @@ export function Survey({
                       region +
                       ". Probes launch from Sol."
                     : scanMode === "Matches"
-                      ? "Only unvisited systems with a planet up to 1.8 Earth radii receiving 0.25–1.75× Earth’s starlight. The chance of life is unknown."
+                      ? "Only unvisited systems meeting both limits on the same planet. The chance of life is unknown."
                       : scanMode === "TESS"
                         ? "Checks three TESS sectors for each system missing a transit measurement. Earlier catalog reports stay in Log."
                         : scanMode === "Planets"
