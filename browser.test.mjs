@@ -2202,6 +2202,66 @@ test(
       },
     )
     await t.test(
+      "Ollama discovery is explicit and leaves model selection, budget and scans under pilot control",
+      async () => {
+        const p = await page(390, 844)
+        const calls = []
+        const late = Promise.withResolvers()
+        await p.route("http://localhost:11434/**", async r => {
+          const request = r.request()
+          calls.push([request.method(), request.url(), request.postData()])
+          const headers = await request.allHeaders()
+          assert.ok(!headers.cookie && !headers.authorization && !headers.referer)
+          if (calls.length === 1) return r.fulfill({ json: { models: [
+            { name: "local:7b", digest: "PRIVATE" }, { name: "local:7b" },
+            { name: "remote:cloud" }, { name: "cloud-model", remote_host: "PRIVATE" },
+            { name: "proxy", remote_model: "PRIVATE" }, { name: "bad name" },
+            null, { name: "lab/small:latest" },
+          ] } })
+          if (calls.length === 2) return r.fulfill({ json: { models: [] } })
+          if (calls.length === 3) return r.fulfill({ status: 500, body: "PRIVATE" })
+          late.resolve(r)
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const provider = p.getByLabel("AI provider")
+        await provider.selectOption("OpenAI")
+        await p.getByPlaceholder("Provider key").fill("PRIVATE")
+        await provider.selectOption("Ollama")
+        const list = p.getByText("List Ollama models", { exact: true })
+        const input = p.getByPlaceholder("Model ID")
+        await input.fill("custom")
+        assert.deepEqual(calls, [])
+        await list.click()
+        const select = p.getByLabel("Ollama model", { exact: true })
+        await select.waitFor()
+        assert.deepEqual(await select.locator("option").allTextContents(),
+          ["Choose a model", "lab/small:latest", "local:7b"])
+        assert.equal(await input.inputValue(), "custom")
+        await select.selectOption("local:7b")
+        assert.equal(await input.inputValue(), "local:7b")
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        assert.ok(await p.getByText("Enable automatic reviews", { exact: true }).isDisabled())
+        await list.click()
+        await p.getByText(/No eligible models listed/).waitFor()
+        assert.equal(await select.count(), 0)
+        await list.click()
+        await p.getByText(/Could not list models/).waitFor()
+        assert.equal(await input.inputValue(), "local:7b")
+        assert.doesNotMatch(await p.locator("body").innerText(), /PRIVATE/)
+        await list.click()
+        const pending = await late.promise
+        await provider.selectOption("OpenRouter")
+        await pending.fulfill({ json: { models: [{ name: "late" }] } })
+        assert.equal(await input.inputValue(), "")
+        assert.equal(await select.count(), 0)
+        assert.deepEqual(calls, Array(4).fill(["GET", "http://localhost:11434/api/tags", null]))
+        assert.doesNotMatch(await p.evaluate(() => JSON.stringify(localStorage)),
+          /PRIVATE|local:7b|lab\/small|ledger:Ollama|allocation:Ollama/)
+        await p.close()
+      },
+    )
+    await t.test(
       "failed HTTP reviews count reported overages without exposing provider errors or stopping numerical work",
       async () => {
         const p = await page(390, 844)
@@ -4449,6 +4509,12 @@ test(
         await toggle.click()
         assert.equal(await privateKey.inputValue(), "")
         await provider.selectOption("Ollama")
+        await p.route("http://localhost:11434/api/tags", r =>
+          r.fulfill({ json: { models: [{ name: "local:latest" }] } }))
+        await p.getByText("List Ollama models", { exact: true }).click()
+        await p.getByLabel("Ollama model", { exact: true }).selectOption("local:latest")
+        assert.equal(await p.getByPlaceholder("Model ID").inputValue(), "local:latest")
+        assert.equal(reviews.length, initial + 1)
         assert.equal(
           await p.getByText(/Simulated review · 37 tokens/).count(),
           0,

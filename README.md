@@ -735,7 +735,9 @@ This one-time batch uses your daily allocation (initially 20% of the total you e
 
 If only part of a previewed batch fits, **Reduce to … reviews** sets the maximum to the number of consecutive targets that fit both estimates, starting at the top of the list. It preserves priority order and sends no AI requests. For radio windows, replay the shorter selection to see its updated estimate. Review the selection before starting.
 
-Open an evidence report, expand AI review and supply a model ID. The browser calls Ollama on localhost port 11434, OpenAI or OpenRouter only after Send. Provider support depends on local CORS configuration, credentials and compatibility with chat completions. The app does not store keys. Reviewers can explicitly share an allowed follow-up category with model ID and provider. These self-reported suggestions are separate from scoring. Never paste secrets into public fields. Provider spending and availability are not verified by the server.
+In **AI setup** or an evidence review, select **Ollama** and choose **List Ollama models** to check the [Ollama model list](https://docs.ollama.com/api/tags) on localhost port 11434. The check sends no measurements, credentials or inference requests. Choose a model explicitly or type its ID. Listener skips entries marked with cloud tags or remote metadata. Confirm the model supports chat and runs locally before sending data. Custom aliases can still route to another service. If the check fails, confirm Ollama is running and permits requests from the Listener origin.
+
+Open an evidence report, expand AI review and supply a model ID. The browser sends the review prompt only after Send. Provider support depends on local CORS configuration, credentials and compatibility with chat completions. The app does not store keys. Reviewers can explicitly share an allowed follow-up category with model ID and provider. These self-reported suggestions are separate from scoring. Never paste secrets into public fields. Provider spending and availability are not verified by the server.
 
 ## Hosting status
 

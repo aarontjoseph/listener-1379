@@ -53,6 +53,7 @@ import { Vessel, hulls, factory, type Ship } from "./Fleet"
 import { flightDuration, launch as launchRoute } from "./routes"
 import { measureWithEvidence } from "./probe"
 import { AllocationPanel, useModelWait, useReviewWait } from "./AllocationPanel"
+import { OllamaModels } from "./OllamaModels"
 import {
   approve,
   reserveSize,
@@ -916,6 +917,7 @@ function Review({
             })
           : await fetch(url + "/chat/completions", {
               method: "POST",
+              redirect: "error",
               signal: requestSignal,
               headers: {
                 "Content-Type": "application/json",
@@ -1074,6 +1076,12 @@ function Review({
           }}
         />
       )}
+      {expanded && provider === "Ollama" && !busy && (
+        <OllamaModels model={model} choose={name => {
+          clearReview()
+          modelSet(name)
+        }} />
+      )}
       {provider !== "Ollama" && provider !== "ChatGPT" && (
         <input
           autoComplete="off"
@@ -1091,7 +1099,7 @@ function Review({
         {provider === "ChatGPT"
           ? ""
           : provider === "Ollama"
-            ? "Requires a running local model with browser access."
+            ? "Choose a local model. Cloud models can send measurements off this computer."
             : "Provider charges apply at your model’s rates."}
       </p>
       <details>

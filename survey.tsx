@@ -747,6 +747,7 @@ function LifeSearch({ target }: { target: Star }) {
   )
 }
 import { AllocationPanel, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
+import { OllamaModels } from "./OllamaModels"
 import {
   approve,
   dayKey,
@@ -1115,6 +1116,7 @@ async function interpret(
       }
       const response = await fetch(base + "/chat/completions", {
         method: "POST",
+        redirect: "error",
         signal,
         headers: {
           "Content-Type": "application/json",
@@ -6573,7 +6575,7 @@ export function Survey({
               {c.provider === "ChatGPT"
                 ? "One request per target uses ChatGPT plan allowance or credits. Output length varies."
                 : c.provider === "Ollama"
-                  ? "Requires a local model."
+                  ? "Choose a model configured for local inference. Cloud models can send measurements off this computer."
                   : "One request per system. Paid provider rates apply."}
             </p>
           )}
@@ -6651,6 +6653,9 @@ export function Survey({
                         a.configure({ ...c, model: e.target.value.trim() })
                       }
                     />
+                  )}
+                  {c.provider === "Ollama" && (
+                    <OllamaModels model={c.model} choose={model => a.configure({ ...c, model })} />
                   )}
                   {c.provider !== "Ollama" && c.provider !== "ChatGPT" && (
                     <input

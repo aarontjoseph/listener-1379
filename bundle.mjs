@@ -17,7 +17,7 @@ build-diagnostics.mjs radio-diagnostics.json RadioChecks.tsx radio-review.ts com
 detector-check.mjs detector-trial.mjs channel-check.mjs channel-check.d.mts
 cases.mjs cases.d.mts case-history.json .github/ISSUE_TEMPLATE/measurement-review.yml
 replay.mjs replay.d.mts verify-evidence.mjs registry.mjs registry.d.mts verify-registry.mjs radio-audit.mjs radio-cluster.mjs radio-fingerprints.json compute.mjs crosscheck.mjs window-hashes.json
-index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx art.ts map.ts
+index.html public/listener.svg public/privacy.html allocation.ts AllocationPanel.tsx OllamaModels.tsx art.ts map.ts
 probe.ts radio.worker.ts routes.ts standings.ts submission.ts DriftPlot.tsx expedition.tsx Fleet.tsx main.tsx survey.tsx planet-plan.ts
 expedition.css style.css survey.css
 stars.json planets.json cadences.json radio-stars.json hipparcos.xml
