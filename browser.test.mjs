@@ -2677,6 +2677,42 @@ test(
       },
     )
     await t.test(
+      "lost sign-in selections require checking current targets before either AI approval",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.evaluate(() => localStorage.setItem("survey1", JSON.stringify({
+          "Gliese 12": { summary: "saved" },
+        })))
+        for (const raw of [
+          JSON.stringify({ at: Date.now() - 660000, plan: null }),
+          "{",
+          JSON.stringify({ at: Date.now(), windows: [-1] }),
+          JSON.stringify({ at: Date.now(), preset: { mode: "Team" } }),
+        ]) {
+          await p.evaluate(raw => sessionStorage.setItem("review-return", raw), raw)
+          await p.goto(origin + "/?discovery=connected")
+          await p.getByText(/ChatGPT connected/).waitFor()
+          const confirm = p.getByText("Use current selection with AI off", { exact: true })
+          await confirm.waitFor({ timeout: 5000 })
+          assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
+          await p.getByPlaceholder("Enter your total").fill("50000")
+          assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+          const saved = p.getByText("Review planet matches", { exact: true })
+          const auto = p.getByText("Enable automatic reviews", { exact: true })
+          assert.ok(await saved.isDisabled())
+          assert.ok(await auto.isDisabled())
+          await confirm.click()
+          assert.ok(await saved.isEnabled())
+          assert.ok(await auto.isEnabled())
+          assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+          assert.equal(reviews.length, before)
+        }
+        await p.close()
+      },
+    )
+    await t.test(
       "bookmark review selection survives edits and sign-in without spending on unrelated planets",
       async () => {
         const p = await page(390, 844, true)

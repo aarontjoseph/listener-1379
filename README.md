@@ -18,6 +18,8 @@ If you leave sign-in unfinished, use the browser’s Back button to return to AI
 
 If sign-in stalls, open **AI setup → Trouble signing in? → Check this browser** in the local app. It checks a temporary cookie, storage writes and Web Locks on this computer without contacting OpenAI or changing your registration. If the app reports blocked storage on startup, allow cookies and site data for the displayed host and retry. Keep your existing site data to preserve your Log and token history.
 
+If the saved selection expires or Listener cannot read it when you return from ChatGPT, AI setup warns that the current targets may differ. Check the targets and limits, then choose **Use current selection with AI off**. This dismisses the warning without approving a review. You can also rebuild the selection first. Numerical scans remain available.
+
 If sign-in fails after you return from ChatGPT, follow the local app’s advice for DNS, timeouts, certificate checks or connection failures. After correcting the problem, start a fresh sign-in. Reloading the callback cannot reuse the code.
 
 If Listener cannot retrieve a signing key, open **AI setup → Trouble signing in? → Check sign-in keys** in the local app. This refreshes the keys used by that running app. Start a fresh sign-in after the check succeeds. You can also diagnose connectivity in a separate process with `node listener.mjs --check-auth`. Both checks load public keys from auth.openai.com and verify that the sign-in library can import at least one compatible RSA signing key. They send no account credentials and spend no model tokens. Success does not establish account or model access. If the signed identity expired, check your computer’s time and start a fresh sign-in.

@@ -806,14 +806,19 @@ function matchesReceipt(row: RunReceipt, receipt?: RunReceipt) {
 }
 const returnKey = workspaceKey("review-return")
 function takeSignInReturn() {
+  const outcome = new URLSearchParams(location.search).get("discovery")
+  const invalid = outcome === "connected" || outcome === "registration"
+    ? { issue: "Listener could not read the targets or limits saved before sign-in." }
+    : undefined
   try {
     const raw = sessionStorage.getItem(returnKey)
     sessionStorage.removeItem(returnKey)
-    const outcome = new URLSearchParams(location.search).get("discovery")
-    if (!raw || !outcome) return
+    if (raw === null || !outcome) return
     const { at, plan, windows, preset, target, limits, repeats, team, radio } = JSON.parse(raw)
     const age = Date.now() - at
-    if (!Number.isSafeInteger(at) || age < 0 || age > 10 * 60000) return
+    if (!Number.isSafeInteger(at) || age < 0) return invalid
+    if (age > 10 * 60000)
+      return invalid && { issue: "The 10-minute window to restore your pre-sign-in selection expired." }
     // An unsuccessful return can still restore the numerical scan controls.
     // Keep the selection narrow across a rejected registration so a fresh
     // sign-in cannot unexpectedly default to reviewing the entire history.
@@ -833,7 +838,7 @@ function takeSignInReturn() {
         !["published", "estimated", "tess"].includes(kind) ||
         !planetCatalog.includes(host)
       )
-        return
+        return invalid
       return { target: { kind, host } as SavedTarget }
     }
     if (windows !== undefined) {
@@ -843,7 +848,7 @@ function takeSignInReturn() {
         windows.length > range.end ||
         !windows.every((id) => contains(range, id))
       )
-        return
+        return invalid
       return { windows: new Set<number>(windows) }
     }
     return {
@@ -852,7 +857,7 @@ function takeSignInReturn() {
       ),
     }
   } catch {
-    return
+    return invalid
   }
 }
 function readLog(): Records {
@@ -4044,7 +4049,9 @@ export function Survey({
       clearInterval(timer)
     }
   }, [mode])
+  const [selectionIssue, setSelectionIssue] = useState("")
   const unavailable =
+    !!selectionIssue ||
     !navigator.locks ||
     budgetUnsaved(c.provider) ||
     !!a.auto ||
@@ -4430,7 +4437,9 @@ export function Survey({
   useEffect(() => {
     const callback = new URLSearchParams(location.search).get("discovery")
     const restored = loopback ? takeSignInReturn() : undefined
-    if (restored?.preset) {
+    if (restored && "issue" in restored) {
+      setSelectionIssue(restored.issue)
+    } else if (restored?.preset) {
       try {
         const target = applyScanPreset(a, JSON.stringify(restored.preset), restored.repeats, restored.team)
         if (restored.radio !== undefined) a.restoreRadio(restored.radio)
@@ -4451,9 +4460,11 @@ export function Survey({
           setLimitsRestored(
             !!(limits.count || limits.tokens || limits.filter !== "all"),
           )
+        } else if (limits !== undefined) {
+          setSelectionIssue("Listener could not restore your review limits.")
         }
       } catch {
-        // Ignore expired or incompatible controls without blocking sign-in.
+        setSelectionIssue("Listener could not restore your scan plan.")
       }
     } else if (restored?.target) {
       a.setReturnedTarget(restored.target)
@@ -6723,6 +6734,17 @@ export function Survey({
                     </p>
                   )}
                   <AllocationPanel key={c.provider} provider={c.provider} />
+                  {selectionIssue && (
+                    <div role="alert">
+                      <p>
+                        {selectionIssue} The current list may include other targets.
+                        Check the targets and limits before approving any reviews.
+                      </p>
+                      <button onClick={() => setSelectionIssue("")}>
+                        Use current selection with AI off
+                      </button>
+                    </div>
+                  )}
                   {limitsRestored && planBeforeApproval && (
                     <p role="status">
                       Review plan restored. Check the limits below. AI is off.
