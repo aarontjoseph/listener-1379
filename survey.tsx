@@ -1666,6 +1666,9 @@ export function useSurvey(
   const [radioScope, setRadioScope] = useState<RadioScope>("all")
   const [returnedWindows, setReturnedWindows] = useState<Set<number>>()
   const [runReview, setRunReview] = useState(false)
+  // Freeze the selection before previewing prompts. Bookmark edits in
+  // another tab must never broaden the batch a participant is approving.
+  const [bookmarkReview, setBookmarkReview] = useState<Set<string>>()
   const [returnedHosts, setReturnedHosts] = useState<Set<string>>()
   const [returnedTarget, setReturnedTarget] = useState<SavedTarget>()
   const pendingRadio = useMemo(() => {
@@ -1703,12 +1706,13 @@ export function useSurvey(
       r.result,
     )
   })
+  const selectedMatches = bookmarkReview ?? returnedHosts
   const reviewMatches = pendingMatches.filter(
     (s) =>
       (!teamReview || teamPool.includes(s)) &&
       (!runReview ||
-        (returnedHosts
-          ? returnedHosts.has(s.hostname)
+        (selectedMatches
+          ? selectedMatches.has(s.hostname)
           : runMatches.current.has(s))),
   )
   const catalogOnly = teamReview || runReview
@@ -3180,6 +3184,7 @@ export function useSurvey(
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
       setReturnedHosts(undefined)
+      setBookmarkReview(undefined)
       setReturnedTarget(undefined)
       setRunReview(false)
       radioReceipts.current.clear()
@@ -3244,6 +3249,8 @@ export function useSurvey(
     reviewing,
     savedQueues,
     runReview,
+    bookmarkReview,
+    setBookmarkReview,
     returnedHosts,
     setReturnedHosts,
     returnedTarget,
@@ -6298,6 +6305,40 @@ export function Survey({
           {!a.auto &&
             !a.credits &&
             !a.reviewing &&
+            !a.returnedHosts && !a.returnedTarget && !a.teamReview &&
+            a.radioScope === "all" &&
+            (a.bookmarkReview || (!a.runReview && a.savedPlanets.length > 0)) && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!a.bookmarkReview}
+                    onChange={(e) => {
+                      a.setBookmarkReview(e.target.checked
+                        ? new Set(a.savedPlanets.map(t => t.hostname))
+                        : undefined)
+                      a.setRunReview(e.target.checked)
+                      chooseHost("")
+                      chooseSaved("published")
+                      changeBatch(1)
+                    }}
+                  />
+                  Only bookmarked planet matches
+                </label>
+                {a.bookmarkReview && (
+                  <p role="status">
+                    {a.reviewMatches.length} unreviewed catalog {a.reviewMatches.length === 1 ? "match" : "matches"} in your bookmark selection.
+                    {" "}Toggle off and on to include bookmark edits.
+                    {loopback && " This tab keeps the selected names for up to 10 minutes during ChatGPT sign-in."}
+                    {" "}Reloading or starting a new run clears this selection.
+                  </p>
+                )}
+              </>
+            )}
+          {!a.auto &&
+            !a.credits &&
+            !a.reviewing &&
+            !a.bookmarkReview &&
             (a.returnedHosts || a.runMatches.length > 0) && (
               <>
                 <label>
@@ -6317,7 +6358,7 @@ export function Survey({
                 </label>
                 {a.runReview && (
                   <p role="status">
-                    {a.reviewMatches.length} unreviewed catalog matches{" "}
+                    {a.reviewMatches.length} unreviewed catalog {a.reviewMatches.length === 1 ? "match" : "matches"}{" "}
                     {a.returnedHosts ? "from before sign-in" : "in this run"}.
                     {loopback &&
                       " This tab keeps the target names for up to 10 minutes during ChatGPT sign-in."}{" "}

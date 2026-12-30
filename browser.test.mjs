@@ -2677,6 +2677,48 @@ test(
       },
     )
     await t.test(
+      "bookmark review selection survives edits and sign-in without spending on unrelated planets",
+      async () => {
+        const p = await page(390, 844, true)
+        const before = reviews.length
+        await p.goto(origin)
+        await p.evaluate(() => {
+          localStorage.setItem("saved", JSON.stringify(["Gliese 12", "HIP 35136"]))
+          localStorage.setItem("survey1", JSON.stringify({
+            "Gliese 12": { summary: "saved" },
+            "TRAPPIST-1": { summary: "saved" },
+          }))
+        })
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        const filter = p.getByLabel("Only bookmarked planet matches")
+        await filter.check()
+        await p.getByText(/1 unreviewed catalog match in your bookmark selection/).waitFor()
+        const q = await p.context().newPage()
+        await q.goto(origin)
+        await q.evaluate(() => localStorage.setItem("saved", JSON.stringify(["TRAPPIST-1"])))
+        await p.locator('.markers .bookmarked[aria-label="TRAPPIST-1"]').waitFor({ state: "attached" })
+        await p.route("**/api/chat/disconnect", r => r.fulfill({ json: {} }))
+        await p.route("**/api/chat/start", r => r.fulfill({
+          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+        }))
+        await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
+        await p.getByText("Disconnect ChatGPT", { exact: true }).click()
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/1 unreviewed catalog match from before sign-in/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        assert.equal(reviews.length, before)
+        assert.ok(await p.getByText("Enable automatic reviews", { exact: true }).isDisabled())
+        await p.getByText("Review planet matches", { exact: true }).click()
+        await p.getByText(/0 unreviewed catalog matches from before sign-in/).waitFor()
+        assert.equal(reviews.length, before + 1)
+        assert.match(reviews[before].input, /Gliese 12/)
+        assert.doesNotMatch(reviews[before].input, /TRAPPIST-1|HIP 35136/)
+        assert.equal(await p.getByText("Review planet matches", { exact: true }).count(), 0)
+        await p.context().close()
+      },
+    )
+    await t.test(
       "two saved reviews of the same planet use one request across tabs",
       async () => {
         const p = await page(1440, 900, true)
