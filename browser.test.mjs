@@ -2690,12 +2690,17 @@ test(
           "{",
           JSON.stringify({ at: Date.now(), windows: [-1] }),
           JSON.stringify({ at: Date.now(), preset: { mode: "Team" } }),
+          null,
+          JSON.stringify({ at: Date.now(), selectionId: "earlier", plan: null }),
         ]) {
-          await p.evaluate(raw => sessionStorage.setItem("review-return", raw), raw)
-          await p.goto(origin + "/?discovery=connected")
+          if (raw !== null)
+            await p.evaluate(raw => sessionStorage.setItem("review-return", raw), raw)
+          const fragment = raw === null || raw.includes("earlier") ? "#selection=current" : ""
+          await p.goto(origin + "/?discovery=connected" + fragment)
           await p.getByText(/ChatGPT connected/).waitFor()
           const confirm = p.getByText("Use current selection with AI off", { exact: true })
           await confirm.waitFor({ timeout: 5000 })
+          assert.equal(new URL(p.url()).hash, "")
           assert.equal(await p.evaluate(() => sessionStorage.getItem("review-return")), null)
           await p.getByPlaceholder("Enter your total").fill("50000")
           assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
@@ -2736,9 +2741,12 @@ test(
         await p.locator('.markers .bookmarked[aria-label="TRAPPIST-1"]').waitFor({ state: "attached" })
         await p.route("**/api/chat/disconnect", r => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", r => r.fulfill({
-          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+          json: { url: origin + "/?discovery=connected&state=test#selection=current", checkCookie: true },
         }))
-        await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
+        await p.route("**/api/chat/ready", r => {
+          assert.deepEqual(r.request().postDataJSON(), { state: "test", bindSelection: true })
+          return r.fulfill({ json: { ready: true, selectionId: "current" } })
+        })
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
         await p.getByText("Continue with ChatGPT", { exact: true }).click()
         await p.getByText(/1 unreviewed catalog match from before sign-in/).waitFor()

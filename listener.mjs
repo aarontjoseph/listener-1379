@@ -304,7 +304,16 @@ async function checkSignIn(origin) {
         code: "offline",
         client_id: client,
       })
-      return call("/auth/callback?" + query)
+      const ready = await call("/api/chat/ready", {
+        state: query.get("state"), bindSelection: true,
+      })
+      assert.equal(ready.ready, true)
+      assert.match(ready.selectionId, /^[0-9a-f-]{36}$/)
+      const redirect = await call("/auth/callback?" + query)
+      const returned = new URL(redirect, origin)
+      assert.equal(returned.hash, returned.search === "?discovery=connected"
+        ? "#selection=" + ready.selectionId : "")
+      return returned.pathname + returned.search
     }
     stage = "checking rejection of a mismatched signed return offline"
     assert.equal(await signIn(true), "/?discovery=invalid")

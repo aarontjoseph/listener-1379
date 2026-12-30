@@ -18,7 +18,7 @@ If you leave sign-in unfinished, use the browser’s Back button to return to AI
 
 If sign-in stalls, open **AI setup → Trouble signing in? → Check this browser** in the local app. It checks a temporary cookie, storage writes and Web Locks on this computer without contacting OpenAI or changing your registration. If the app reports blocked storage on startup, allow cookies and site data for the displayed host and retry. Keep your existing site data to preserve your Log and token history.
 
-If the saved selection expires or Listener cannot read it when you return from ChatGPT, AI setup warns that the current targets may differ. Check the targets and limits, then choose **Use current selection with AI off**. This dismisses the warning without approving a review. You can also rebuild the selection first. Numerical scans remain available.
+The local app pairs each sign-in with its saved selection using a random identifier. The identifier contains no target names or credentials. If the selection is missing, expired, unreadable or belongs to another sign-in, AI setup warns that the current targets may differ. Check the targets and limits, then choose **Use current selection with AI off**. This dismisses the warning without approving a review. You can also rebuild the selection first. Numerical scans remain available.
 
 If sign-in fails after you return from ChatGPT, follow the local app’s advice for DNS, timeouts, certificate checks or connection failures. After correcting the problem, start a fresh sign-in. Reloading the callback cannot reuse the code.
 

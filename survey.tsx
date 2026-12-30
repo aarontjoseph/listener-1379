@@ -813,8 +813,11 @@ function takeSignInReturn() {
   try {
     const raw = sessionStorage.getItem(returnKey)
     sessionStorage.removeItem(returnKey)
-    if (raw === null || !outcome) return
-    const { at, plan, windows, preset, target, limits, repeats, team, radio } = JSON.parse(raw)
+    if (!outcome) return
+    const expected = new URLSearchParams(location.hash.slice(1)).get("selection")
+    if (raw === null) return expected === null ? undefined : invalid
+    const { at, plan, windows, preset, target, limits, repeats, team, radio, selectionId } = JSON.parse(raw)
+    if (expected !== (selectionId ?? null)) return invalid
     const age = Date.now() - at
     if (!Number.isSafeInteger(at) || age < 0) return invalid
     if (age > 10 * 60000)
@@ -4313,7 +4316,7 @@ export function Survey({
         throw Error(
           "Incomplete sign-in setup. Restart the latest local Listener app and try again.",
         )
-      const confirmation = await chatSetup("chat/ready", { state }, signal)
+      const confirmation = await chatSetup("chat/ready", { state, bindSelection: true }, signal)
       if (signal.aborted) return
       if (confirmation?.ready !== true)
         throw Error(
@@ -4323,6 +4326,7 @@ export function Survey({
       // browser reloads this history entry. Never persist the authorization URL.
       history.replaceState({ ...history.state, listenerSignIn: true }, "")
       try {
+        const selectionId = confirmation.selectionId
         sessionStorage.removeItem(returnKey)
         const team = canKeepTeam && keepTeam
           ? { plan: planetPlan(planetCatalog, a.plan), size: a.size, part: a.part }
@@ -4334,13 +4338,13 @@ export function Survey({
           const plan = names.length ? planetPlan(planetCatalog, names) : null
           sessionStorage.setItem(
             returnKey,
-            JSON.stringify({ at: Date.now(), plan }),
+            JSON.stringify({ at: Date.now(), selectionId, plan }),
           )
         } else if (a.returnedTarget || (selectedHost && savedMode !== "radio")) {
           const target = a.returnedTarget ?? { kind: savedMode, host: selectedHost }
           sessionStorage.setItem(
             returnKey,
-            JSON.stringify({ at: Date.now(), target }),
+            JSON.stringify({ at: Date.now(), selectionId, target }),
           )
         } else if (!team && (selectedRun || a.radioScope !== "all")) {
           const windows = selectedRun
@@ -4348,13 +4352,14 @@ export function Survey({
             : a.savedQueues.radio.map((r) => r.id)
           sessionStorage.setItem(
             returnKey,
-            JSON.stringify({ at: Date.now(), windows }),
+            JSON.stringify({ at: Date.now(), selectionId, windows }),
           )
         } else if (team || a.scanMode !== "Team") {
           sessionStorage.setItem(
             returnKey,
             JSON.stringify({
               at: Date.now(),
+              selectionId,
               preset: scanPreset(a),
               team,
               radio: canKeepRadio && keepRadio ? radioPlan(a.fileHosts) : undefined,

@@ -313,7 +313,11 @@ export function connection(db, request = fetch, jwks = keys) {
     res.setHeader("Referrer-Policy", "no-referrer")
     if (path === "/auth/callback") {
       const back = (code) => {
-        res.writeHead(303, { Location: "/?discovery=" + code })
+        // The fragment pairs local UI settings with this callback. It never
+        // carries an OAuth value or target names and grants no permissions.
+        const selection = (code === "connected" || code === "registration") && flow?.selectionId
+        res.writeHead(303, { Location: "/?discovery=" + code +
+          (selection ? "#selection=" + selection : "") })
         res.end()
       }
       const params = new URL(req.url, origin).searchParams
@@ -564,6 +568,10 @@ export function connection(db, request = fetch, jwks = keys) {
           },
           400,
         )
+      if (body.bindSelection === true) {
+        flow.selectionId ??= randomUUID()
+        return send({ ready: true, selectionId: flow.selectionId })
+      }
       return send({ ready: true })
     }
     const registration = cookie("registration")
