@@ -311,6 +311,40 @@ test("Lighthouse replay checks observations, event membership and omission resul
   }, control.signal), { name: "AbortError" })
   assert.deepEqual(calls, [208])
 })
+test("Lighthouse batches recover cross-report coincidences without double counting overlaps or filling gaps", async () => {
+  const { pulseReport, reproducePulseBatch, previewPulses } = await import("./lighthouse.mjs")
+  const file = (id, length = 1, gpuVerified = false) =>
+    JSON.stringify(pulseReport(Array.from({ length }, (_, i) => ({
+      id: id + i, values: timeSeries(slice(id + i)), omissions: pulseOmissions(slice(id + i)), gpuVerified,
+    }))))
+  const a = file(208), b = file(211), copy = file(208, 1, true)
+  const reads = []
+  const read = async id => { reads.push(id); return slice(id).buffer }
+  const { summary } = await reproducePulseBatch([b, a, copy], read)
+  assert.deepEqual(reads, [208, 211])
+  assert.deepEqual(summary.windows, [209, 212])
+  assert.deepEqual(summary.sharedOnlyAfterMerge, [75])
+  assert.deepEqual(summary.events.find(e => e.sample === 75).windows, [209, 212])
+  assert.equal(summary.duplicates, 1)
+  assert.equal((await reproducePulseBatch([a, copy], read)).summary.shared, 0)
+  const merged = await reproducePulseBatch([b, a, file(208, 2)], read)
+  assert.equal(merged.summary.shared, 1)
+  assert.deepEqual(merged.summary.sharedOnlyAfterMerge, [])
+  const inconsistent = JSON.parse(a)
+  inconsistent.windows[0].omissions[0].below = []
+  reads.length = 0
+  await assert.rejects(reproducePulseBatch([a, JSON.stringify(inconsistent)], read))
+  await assert.rejects(reproducePulseBatch([b, "invalid"], read))
+  assert.deepEqual(reads, [])
+  assert.throws(() => previewPulses([]))
+  assert.throws(() => previewPulses(Array(257).fill(a)))
+  const all = Array.from({ length: 16 }, (_, i) => file(i * 16, 16))
+  assert.throws(() => previewPulses(Array(8).fill(all).flat()))
+  const complete = await reproducePulseBatch(all, read)
+  assert.equal(complete.summary.shared, 5)
+  assert.equal(complete.summary.events.length, 13)
+  assert.equal(reads.length, 256)
+})
 test("Lighthouse finds exact simultaneous rows across the GBT recording and rejects missing data", () => {
   const data = Array.from({ length: 256 }, (_, id) => ({
     id,

@@ -8715,6 +8715,33 @@ test(
         const after = p.waitForEvent("download")
         await download.click()
         assert.deepEqual(JSON.parse(readFileSync(await (await after).path(), "utf8")), report)
+        const { pulseReport } = await import("./lighthouse.mjs")
+        const single = i => {
+          const row = report.windows[i]
+          return { name: "PRIVATE-" + i + ".json", mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(pulseReport([{
+              id: row.window - 1, values: row.means, omissions: row.omissions, gpuVerified: true,
+            }]))) }
+        }
+        reads.length = 0
+        await p.getByLabel("Lighthouse report").setInputFiles([single(3), single(0), single(3)])
+        await p.getByText(/3 reports · 1 overlapping entry · 2 to check/).waitFor()
+        assert.deepEqual(reads, [])
+        await replay.click()
+        await p.getByText(/Sample 75 · windows 209, 212 · across reports/).waitFor()
+        assert.deepEqual(reads, ["/api/data/208", "/api/data/211"])
+        const comparison = p.waitForEvent("download")
+        await p.getByText("Download verified pulse comparison").click()
+        const combined = JSON.parse(readFileSync(await (await comparison).path(), "utf8"))
+        assert.deepEqual(combined.sharedOnlyAfterMerge, [75])
+        assert.equal(combined.duplicates, 1)
+        assert.doesNotMatch(JSON.stringify(combined), /PRIVATE|session|pilot|review/i)
+        const twice = JSON.parse(execFileSync(process.execPath,
+          ["verify-evidence.mjs", "--lighthouse", await file.path(), await file.path()],
+          { encoding: "utf8" }))
+        assert.equal(twice.duplicates, 4)
+        assert.deepEqual(twice.sharedOnlyAfterMerge, [])
+        assert.deepEqual(twice.events, report.events)
         assert.deepEqual(writes, [])
         await p.close()
       },

@@ -4,16 +4,22 @@ import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 const [recordFile, observationFile] = process.argv.slice(2)
 if (recordFile === "--lighthouse") {
   try {
-    const { pulseReportLimit, reproducePulses, pulseReport } = await import("./lighthouse.mjs")
+    const { pulseReportLimit, pulseBatchLimit, reproducePulseBatch } = await import("./lighthouse.mjs")
     const { loadRecording } = await import("./power.mjs")
-    if (process.argv.length !== 4) throw Error()
-    const stat = statSync(observationFile)
-    if (!stat.isFile() || stat.size > pulseReportLimit) throw Error()
-    const windows = await reproducePulses(readFileSync(observationFile, "utf8"),
+    const paths = process.argv.slice(3)
+    if (!paths.length || paths.length > 256) throw Error()
+    let bytes = 0
+    const texts = paths.map(path => {
+      const stat = statSync(path)
+      bytes += stat.size
+      if (!stat.isFile() || stat.size > pulseReportLimit || bytes > pulseBatchLimit) throw Error()
+      return readFileSync(path, "utf8")
+    })
+    const { windows, summary } = await reproducePulseBatch(texts,
       async id => (await loadRecording({ offline: true }))(id).buffer)
-    const { shared, events } = pulseReport(windows)
-    console.log(JSON.stringify({ method: "lighthouse-1", windows: windows.length,
-      shared, events, gpuExecutionVerified: false }, null, 2))
+    console.log(JSON.stringify(paths.length > 1 ? summary : {
+      method: "lighthouse-1", windows: windows.length, shared: summary.shared,
+      events: summary.events, gpuExecutionVerified: false }, null, 2))
   } catch {
     console.error("Could not reproduce the Lighthouse report. Check the JSON and the local HIP 35136 recording.")
     process.exitCode = 1

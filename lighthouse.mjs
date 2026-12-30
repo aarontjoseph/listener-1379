@@ -4,6 +4,7 @@ import { pulseOmissions, simultaneousPulses, timeSeries } from "./methods.ts"
 import { same, verifyBytes } from "./replay.mjs"
 
 export const pulseReportLimit = 512 * 1024
+export const pulseBatchLimit = 4 * 1024 * 1024
 
 export function pulseReport(windows) {
   const result = simultaneousPulses(windows)
@@ -51,22 +52,70 @@ export function readPulseReport(text) {
   return report
 }
 
-export async function reproducePulses(text, read, signal) {
-  const report = readPulseReport(text)
+function collectReports(texts) {
+  if (!texts.length || texts.length > count) throw Error()
+  let bytes = 0, duplicates = 0
+  const rows = new Map()
+  const alreadyShared = new Set()
+  for (const text of texts) {
+    bytes += new TextEncoder().encode(text).length
+    if (bytes > pulseBatchLimit) throw Error()
+    const report = readPulseReport(text)
+    for (const event of report.events)
+      if (event.windows.length > 1) alreadyShared.add(event.sample)
+    for (const row of report.windows) {
+      // The submitting device cannot be verified. Different GPU settings
+      // are compatible only when every measurement and omission agrees.
+      row.gpuVerified = false
+      const previous = rows.get(row.window)
+      if (previous) {
+        if (!same(previous, row)) throw Error()
+        duplicates++
+      } else rows.set(row.window, row)
+    }
+  }
+  const numbers = [...rows.keys()].sort((a, b) => a - b)
+  return { numbers, duplicates, rows, alreadyShared }
+}
+
+export function previewPulses(texts) {
+  const { numbers, duplicates } = collectReports(texts)
+  return { numbers, duplicates }
+}
+
+export async function reproducePulseBatch(texts, read, signal) {
+  const { numbers, duplicates, rows, alreadyShared } = collectReports(texts)
   const windows = []
-  for (const row of report.windows) {
+  const bySample = new Map()
+  for (const number of numbers) {
     signal?.throwIfAborted()
-    const id = row.window - 1
+    const id = number - 1
     const bytes = await read(id)
     signal?.throwIfAborted()
     await verifyBytes(id, bytes)
     const data = new Float32Array(bytes)
-    windows.push({ id, values: timeSeries(data), omissions: pulseOmissions(data), gpuVerified: false })
+    const window = { id, values: timeSeries(data), omissions: pulseOmissions(data), gpuVerified: false }
+    const measured = pulseReport([window]).windows[0]
+    if (!same(measured, rows.get(number))) throw Error()
+    windows.push(window)
+    for (const sample of measured.hits) {
+      if (!bySample.has(sample)) bySample.set(sample, [])
+      bySample.get(sample).push(number)
+    }
   }
   signal?.throwIfAborted()
-  // A participant's GPU execution cannot be established from a JSON file.
-  // Compare all scientific fields and leave local device claims unset.
-  for (const row of report.windows) row.gpuVerified = false
-  if (!same(pulseReport(windows), report)) throw Error()
-  return windows
+  const events = Array.from(bySample, ([sample, windows]) => ({ sample, windows }))
+    .sort((a, b) => a.sample - b.sample)
+  const shared = events.filter(event => event.windows.length > 1)
+  const summary = {
+    method: "lighthouse-batch-1", sourceSha256: sha, reports: texts.length,
+    windows: numbers, duplicates, events, shared: shared.length,
+    sharedOnlyAfterMerge: shared.filter(e => !alreadyShared.has(e.sample)).map(e => e.sample),
+    gpuExecutionVerified: false,
+  }
+  return { windows, summary }
+}
+
+export async function reproducePulses(text, read, signal) {
+  return (await reproducePulseBatch([text], read, signal)).windows
 }

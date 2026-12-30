@@ -43,7 +43,8 @@ import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
 import { source, band } from "./science.mjs"
 import {
-  pulseReport, pulseReportLimit, readPulseReport, reproducePulses, type PulseWindow,
+  pulseReport, pulseReportLimit, pulseBatchLimit, previewPulses, reproducePulseBatch,
+  type PulseWindow, type PulseSummary,
 } from "./lighthouse.mjs"
 import { score, maxBytes } from "./channel-check.mjs"
 
@@ -669,39 +670,47 @@ function Search({ mode }: { mode: string }) {
     [backend, report] = useState("")
   const [width, setWidth] = useState(1)
   const [sweep, setSweep] = useState<PulseWindow[]>([])
-  const [packet, setPacket] = useState("")
+  const [packets, setPackets] = useState<string[]>([])
+  const [combined, setCombined] = useState<PulseSummary>()
   const [replayStatus, showReplay] = useState("")
   const fileRead = useRef(0)
-  async function selectReport(file: File) {
+  async function selectReports(files: File[]) {
     const attempt = ++fileRead.current
-    setPacket("")
-    showReplay("Checking report…")
+    setPackets([])
+    showReplay("Checking reports…")
     try {
-      if (file.size > pulseReportLimit) throw Error()
-      const text = await file.text()
+      if (files.length > 256 || files.some(file => file.size > pulseReportLimit) ||
+          files.reduce((n, file) => n + file.size, 0) > pulseBatchLimit) throw Error()
+      const texts = await Promise.all(files.map(file => file.text()))
       if (fileRead.current !== attempt) return
-      const { windows } = readPulseReport(text)
-      setPacket(text)
-      showReplay("Starts at window " + windows[0].window + " · " + windows.length +
-        " to check · " + (windows.length * 273 * 256 * 4 / 1e6).toFixed(1) + " MB of observations.")
+      const { numbers, duplicates } = previewPulses(texts)
+      setPackets(texts)
+      showReplay((texts.length > 1
+        ? texts.length + " reports · " + duplicates + " overlapping " + (duplicates === 1 ? "entry" : "entries") + " · "
+        : "Starts at window " + numbers[0] + " · ") + numbers.length +
+        " to check · " + (numbers.length * 273 * 256 * 4 / 1e6).toFixed(1) + " MB of observations.")
     } catch {
-      if (attempt === fileRead.current) showReplay("Invalid Lighthouse report. Choose a compatible JSON file up to 512 KiB.")
+      if (attempt === fileRead.current) showReplay("Invalid Lighthouse report or conflicting measurements. Check the file limits and release.")
     }
   }
   async function replaySweep() {
     const ctl = new AbortController()
     task.current = ctl
     try {
-      const windows = await reproducePulses(packet, id => {
+      const { windows, summary } = await reproducePulseBatch(packets, id => {
         showReplay("Rechecking window " + (id + 1) + "…")
         return fetchWindow(id, ctl.signal)
       }, ctl.signal)
+      setPackets([])
+      showReplay("")
+      if (packets.length > 1) {
+        setCombined(summary)
+        return
+      }
       setTarget(windows[0].id)
       setWidth(windows.length)
       setSweep(windows)
       report("CPU reproduced " + windows.length + " windows. Original GPU use and signal origin are unverified.")
-      setPacket("")
-      showReplay("")
     } catch {
       showReplay((ctl.signal.aborted ? "Replay stopped." :
         "Could not reproduce the report. Check the measurements and observation access.") +
@@ -1002,20 +1011,47 @@ function Search({ mode }: { mode: string }) {
           {backend && <p role="status">{backend}</p>}
           <details>
             <summary>Reproduce a pulse report</summary>
-            <p>Choose a Lighthouse JSON file. Only the selected telescope windows
-              are requested when you start. Your file stays in this tab.
-              A successful replay replaces the displayed sweep.</p>
-            <input type="file" accept=".json" aria-label="Lighthouse report"
+            <p>Choose one report to replace the sweep after verification or several to
+              compare shared samples separately. Files stay in this tab. Only selected
+              windows are requested when you start. Up to 256 JSON files, 512 KiB
+              each and 4 MiB total.</p>
+            <input type="file" multiple accept=".json" aria-label="Lighthouse report"
               style={{ maxWidth: "100%" }} disabled={busy}
               onChange={e => {
-                const file = e.target.files?.[0]
+                const files = Array.from(e.target.files ?? [])
                 e.target.value = ""
-                if (file) void selectReport(file)
+                if (files.length) void selectReports(files)
               }} />
             {replayStatus && <p role="status">{replayStatus}</p>}
-            <button disabled={busy || !packet} onClick={() => run(replaySweep)}>
+            <button disabled={busy || !packets.length} onClick={() => run(replaySweep)}>
               Reproduce with CPU
             </button>
+            {combined && (
+              <>
+                <h2>Last verified comparison</h2>
+                <p role="status">
+                  {combined.windows.length} of 256 windows reproduced · {combined.reports} reports
+                  {" · "}{combined.duplicates} duplicate {combined.duplicates === 1 ? "entry" : "entries"} ignored.
+                </p>
+                <p>{combined.shared} shared {combined.shared === 1 ? "sample" : "samples"} · {combined.sharedOnlyAfterMerge.length} shared
+                  only after combining reports. All windows come from one recording.
+                  Overlap cannot establish independent confirmation.</p>
+                {combined.events.filter(e => e.windows.length > 1).map(e => (
+                  <p key={e.sample}>
+                    Sample {e.sample} · windows {e.windows.join(", ")}
+                    {combined.sharedOnlyAfterMerge.includes(e.sample) && " · across reports"}
+                  </p>
+                ))}
+                <button onClick={() => {
+                  const a = document.createElement("a")
+                  a.href = URL.createObjectURL(new Blob([JSON.stringify(combined, null, 2)],
+                    { type: "application/json" }))
+                  a.download = "lighthouse-comparison.json"
+                  a.click()
+                  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+                }}>Download verified pulse comparison</button>
+              </>
+            )}
           </details>
           {!!sweep.length && <PulseSweep key={sweep[0].id + "-" + sweep.length} windows={sweep} />}
           <a href={source}>Original GBT filterbank</a>

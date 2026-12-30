@@ -549,6 +549,10 @@ To check another pilot’s download, open **Reproduce a pulse report**, choose t
 
 For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-212.json` in the source or extracted app folder. Supply the original HIP 35136 recording as `hip.fil` or set `LISTENER_RECORDING` to its path. This command never downloads a missing recording. Success prints the event list and number of samples shared across windows. A mismatch or missing input returns a nonzero exit code.
 
+**Compare reports from several pilots.** Select multiple Lighthouse downloads together or supply several filenames after `--lighthouse`. You can combine up to 256 files, each at most 512 KiB and 4 MiB total. The browser shows the transfer size before you start. Listener checks each distinct window once and rejects conflicting measurements. For example, separate single-window reports for windows 209 and 212 reveal a shared crossing at sample 75 when combined. This is still one telescope recording.
+
+**Download verified pulse comparison** saves the window numbers, duplicate count and event list without file names. Keep the input reports to reproduce the comparison. The summary alone cannot be used as a measurement file.
+
 ## Atmosphere · Spectral checks
 
 Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The exercise runs locally without AI or public submissions.
