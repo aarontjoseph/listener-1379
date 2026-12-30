@@ -3363,6 +3363,79 @@ test("CPU cancellation recovers an unacknowledged lease without stopping another
   await assert.rejects(work({ signal: ctl.signal }), { name: "AbortError" })
   assert.deepEqual(actions, ["pilot", "claim", "state", "stop", lease])
 })
+test("simultaneous CPU starts register one pilot and resume its private session", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-start-"))
+  const sessionFile = join(dir, "pilot.session")
+  const origin = "http://127.0.0.1:5190"
+  const cookie = "listener=" + "a".repeat(48)
+  const player = "Original"
+  const actions = []
+  const waiting = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  t.after(() => {
+    release.resolve()
+    for (const name of readdirSync(dir)) unlinkSync(join(dir, name))
+    rmdirSync(dir)
+  })
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const action = new URL(url).pathname.split("/")[2]
+    actions.push(action)
+    if (action === "pilot") {
+      waiting.resolve()
+      await release.promise
+      return Response.json({ player }, { headers: { "set-cookie": cookie } })
+    }
+    assert.equal(options.headers.cookie, cookie)
+    if (action === "state") return Response.json({ player, active: [] })
+    assert.equal(action, "claim")
+    assert.deepEqual(JSON.parse(readFileSync(sessionFile, "utf8")), { origin, player, cookie })
+    return Response.json({ id: null })
+  })
+  const owner = work({ sessionFile })
+  await waiting.promise
+  assert.equal(readFileSync(sessionFile + ".tmp", "utf8"), "")
+  await assert.rejects(work({ sessionFile }), /already in progress/)
+  assert.deepEqual(actions, ["pilot"])
+  release.resolve()
+  assert.equal(await owner, 0)
+  assert.deepEqual(readdirSync(dir), ["pilot.session"])
+  assert.equal(await work({ sessionFile }), 0)
+  assert.deepEqual(actions, ["pilot", "claim", "state", "claim"])
+})
+test("worker startup preserves existing files and cleans up failed registration", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-interrupt-"))
+  const sessionFile = join(dir, "private-name.session")
+  const tmp = sessionFile + ".tmp"
+  t.after(() => {
+    for (const name of readdirSync(dir)) unlinkSync(join(dir, name))
+    rmdirSync(dir)
+  })
+  let requests = 0
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(new URL(url).pathname, "/api/pilot")
+    if (++requests === 1) return new Response(null, { status: 503 })
+    writeFileSync(sessionFile, "restored-private-data")
+    return Response.json({ player: "New" }, {
+      headers: { "set-cookie": "listener=" + "b".repeat(48) },
+    })
+  })
+  const safeFailure = async pattern => assert.rejects(work({ sessionFile }), error => {
+    assert.match(error.message, pattern)
+    assert.doesNotMatch(error.message, /private-name|private-data|listener=/)
+    return true
+  })
+  writeFileSync(tmp, "old-private-data")
+  await safeFailure(/interrupted/)
+  assert.equal(requests, 0)
+  assert.equal(readFileSync(tmp, "utf8"), "old-private-data")
+  unlinkSync(tmp)
+  await safeFailure(/503/)
+  assert.deepEqual(readdirSync(dir), [])
+  await safeFailure(/Cannot save/)
+  assert.equal(requests, 2)
+  assert.deepEqual(readdirSync(dir), ["private-name.session"])
+  assert.equal(readFileSync(sessionFile, "utf8"), "restored-private-data")
+})
 test("worker rejects unreadable sessions without revealing their contents or contacting the server", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "listener-session-"))
   const sessionFile = join(dir, "pilot.session")

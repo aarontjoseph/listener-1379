@@ -7,7 +7,11 @@ import {
   existsSync,
   readFileSync,
   writeFileSync,
-  renameSync,
+  openSync,
+  closeSync,
+  fsyncSync,
+  linkSync,
+  unlinkSync,
   statSync,
   accessSync,
   constants,
@@ -304,18 +308,6 @@ export async function work({
         if (!/^(?:__Host-)?listener=[a-f0-9]{48}$/.test(issued))
           throw Error("Invalid guest cookie.")
         cookie = issued
-        if (sessionFile) {
-          writeFileSync(
-            sessionFile + ".tmp",
-            JSON.stringify({
-              origin: target.origin,
-              cookie,
-              player: payload.player,
-            }),
-            { mode: 0o600, flag: "wx" },
-          )
-          renameSync(sessionFile + ".tmp", sessionFile)
-        }
       }
       if (!cookie) throw Error("No worker session.")
     }
@@ -337,6 +329,52 @@ export async function work({
         // reconciled by probe tag before we can safely continue.
         if (n >= 2 || !(busy || (!body && transient))) throw error
         await delay(400 * 2 ** n + Math.random() * 250, undefined, { signal })
+      }
+    }
+  }
+  // Reserve the path before creating a guest. Otherwise two simultaneous
+  // starts can each receive a different pilot and overwrite the same session.
+  async function createPilot() {
+    if (!sessionFile) return request("pilot", {})
+    const temporary = sessionFile + ".tmp"
+    let fd
+    try {
+      fd = openSync(temporary, "wx", 0o600)
+    } catch (error) {
+      throw Error(error.code === "EEXIST"
+        ? "Worker session setup already in progress or interrupted. Check WORKER_SESSION and its private .tmp file."
+        : "Cannot create the private worker session. Check WORKER_SESSION and folder permissions.")
+    }
+    try {
+      // A sibling may have finished between the initial read and openSync.
+      if (existsSync(sessionFile))
+        throw Error("Worker session appeared during startup. Restart to resume the saved pilot.")
+      const pilot = await request("pilot", {})
+      const data = JSON.stringify({ origin: target.origin, cookie, player: pilot.player })
+      try {
+        writeFileSync(fd, data)
+        fsyncSync(fd)
+        closeSync(fd)
+        fd = undefined
+        try {
+          linkSync(temporary, sessionFile)
+        } catch (error) {
+          // Some portable volumes lack hard links. Still never replace an
+          // existing session, including one restored during the request.
+          if (!["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EXDEV"].includes(error.code))
+            throw error
+          writeFileSync(sessionFile, data, { mode: 0o600, flag: "wx", flush: true })
+        }
+      } catch {
+        throw Error("Cannot save the private worker session. Check WORKER_SESSION before restarting. No probes launched.")
+      }
+      return pilot
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd) } catch {}
+      }
+      try { unlinkSync(temporary) } catch {
+        throw Error("Cannot clean up private worker session setup. Check WORKER_SESSION and its private .tmp file.")
       }
     }
   }
@@ -443,7 +481,7 @@ export async function work({
   }
   const pilot = resumed
     ? { player: resumed.player }
-    : await request("pilot", {})
+    : await createPilot()
   if (finishSignal?.aborted) return 0
   if (newFlagsOnly) {
     const state = resumed ?? (await request("poll"))
