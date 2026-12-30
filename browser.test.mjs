@@ -17,7 +17,7 @@ test(
   "isolated desktop and mobile research flows",
   // The serial suite includes real probe flights and multi-tab checks.
   // Keep individual browser waits short while allowing the full suite to run.
-  { timeout: 480000 },
+  { timeout: 1_200_000 },
   async (t) => {
     assert.ok(
       existsSync("hip.fil") && existsSync("dist/index.html"),
@@ -3636,7 +3636,10 @@ test(
         assert.ok(await p.getByText("Auto scan", { exact: true }).isDisabled())
         await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
         assert.equal(await scope.inputValue(), "")
-        assert.equal(await scope.locator("option").count(), 2)
+        assert.deepEqual(
+          await scope.locator("option").evaluateAll(rows => rows.map(row => row.value)),
+          ["", "@saved", "@file", "HIP 35136"],
+        )
         await scope.selectOption("HIP 35136")
         await p
           .locator('.markers button.selected[aria-label="HIP 35136"]')
@@ -4618,6 +4621,98 @@ test(
           null,
         )
         await p.getByText("Repeat #371", { exact: true }).waitFor()
+        await p.close()
+      },
+    )
+    await t.test(
+      "shared radio targets restrict mobile scans and never widen on sign-in, presets or a failed import",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const player = "TargetPilot"
+        const runs = [262, 288, 297].map(id => ({
+          id, player: "Other", at: id, points: 10, probe: "Scout",
+          result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+        }))
+        const claims = []
+        await p.route(origin + "/api/state", r => r.fulfill({ json: {
+          player, runs, firstRepeatClaims: true, active: [], reviews: [], leaderboard: [],
+        } }))
+        await p.route(origin + "/api/claim", r => {
+          const { firstRepeatId: id, probe } = r.request().postDataJSON()
+          claims.push(id)
+          return r.fulfill({ json: { id, player, probe, expires: Date.now() + 60000 } })
+        })
+        await p.route(origin + "/api/submit", r => {
+          const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+          runs.push(row)
+          return r.fulfill({ json: row })
+        })
+        await p.route("**/api/chat/status", r =>
+          r.fulfill({ json: { connected: false } }), { times: 1 })
+        await p.route("**/api/chat/start", r => r.fulfill({ json: {
+          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+        } }))
+        await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
+        await p.addInitScript(() => {
+          localStorage.setItem("saved", JSON.stringify(["HIP 35136"]))
+          const raw = sessionStorage.getItem("review-return")
+          if (raw) window.returnedPlan = raw
+        })
+        const { radioPlan } = await import("./cadence.mjs")
+        const plan = radioPlan(["HIP 23311", "51 Peg"])
+        const system = p.getByLabel("Radio system", { exact: true })
+        const mode = p.getByLabel("Autonomous scan targets")
+        const start = p.getByText("Auto scan", { exact: true })
+        const upload = data => p.getByLabel("Radio targets file", { exact: true }).setInputFiles({
+          name: "private-targets.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(data)),
+        })
+        await p.goto(origin)
+        await mode.selectOption("Radio")
+        await system.selectOption("@file")
+        assert.ok(await start.isDisabled())
+        await upload(plan)
+        await p.getByText("16 unassigned windows", { exact: true }).waitFor()
+        await p.getByLabel("Radio campaign").selectOption("hip35136-v1")
+        await p.getByText(/0 of 2 in this campaign/).waitFor()
+        assert.ok(await start.isDisabled())
+        await p.getByLabel("Radio campaign").selectOption("cadence-v1")
+        await mode.selectOption("Verify")
+        await p.getByLabel("First repeats only").check()
+        await p.getByText("Scan preset", { exact: true }).click()
+        await p.getByText("Save scan settings", { exact: true }).click()
+        assert.doesNotMatch(await p.evaluate(() => localStorage.getItem("scan-preset-1")),
+          /HIP 23311|51 Peg|private-targets/)
+        await p.getByText("Load scan settings", { exact: true }).click()
+        assert.equal(await system.inputValue(), "@file")
+        assert.ok(await start.isDisabled())
+        await upload(plan)
+        await p.getByText(/2 of 2 in this campaign/).waitFor()
+        await p.getByText("AI setup", { exact: true }).click()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Continue with ChatGPT", { exact: true }).click()
+        await p.getByText(/ChatGPT connected/).waitFor()
+        assert.doesNotMatch(await p.evaluate(() => window.returnedPlan), /HIP 23311|51 Peg|private-targets/)
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        assert.equal(await system.inputValue(), "@file")
+        assert.ok(await start.isDisabled())
+        await upload(plan)
+        await p.getByText(/2 of 2 in this campaign/).waitFor()
+        const include = p.getByLabel("Include enabled AI reviews")
+        await include.check()
+        await upload({ ...plan, extra: "private" })
+        await p.getByText(/Invalid radio targets/).waitFor()
+        assert.ok(await start.isDisabled())
+        assert.equal(await include.isChecked(), false)
+        await upload(plan)
+        await p.getByText("Compare systems · 2").waitFor()
+        assert.deepEqual(claims, [])
+        assert.equal(await p.evaluate(() => localStorage.getItem("saved")), '["HIP 35136"]')
+        await start.click()
+        await p.getByText(/No available targets left · 2 scanned/).waitFor()
+        assert.deepEqual(claims.sort(), [262, 288])
+        assert.equal(reviews.length, before)
         await p.close()
       },
     )

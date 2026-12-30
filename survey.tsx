@@ -1,4 +1,4 @@
-import { targets, hostFor, describe, radioPlan } from "./cadence.mjs"
+import { targets, hostFor, describe, radioPlan, parseRadioPlan } from "./cadence.mjs"
 import { campaigns, contains, scope, identity } from "./campaigns.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
@@ -1198,7 +1198,26 @@ export function useSurvey(
   }, [regionCandidates, radius, nearbyOrder])
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
-  const [savedRadioOnly, setSavedRadioOnly] = useState(false)
+  const [radioList, setRadioList] = useState<"saved" | "file" | null>(null)
+  const [fileHosts, setFileHosts] = useState(new Set<string>())
+  const [fileMessage, setFileMessage] = useState("")
+  const targetRead = useRef(0)
+  async function loadRadioTargets(file?: File) {
+    const request = ++targetRead.current
+    setFileHosts(new Set())
+    setFileMessage(file ? "Checking radio targets…" : "")
+    if (!file) return
+    try {
+      if (file.size > 4096) throw Error()
+      const hosts = parseRadioPlan(await file.text())
+      if (request !== targetRead.current) return
+      setFileHosts(hosts)
+      setFileMessage("")
+    } catch {
+      if (request === targetRead.current)
+        setFileMessage("Invalid radio targets. Choose an unchanged radio targets file up to 4 KiB.")
+    }
+  }
   const radioRunHosts = useRef(new Set<string>())
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
   const [firstRepeatOnly, setFirstRepeatOnly] = useState(false)
@@ -1253,8 +1272,13 @@ export function useSurvey(
     () => new Set(bookmarks.filter(host => allCampaignHosts.has(host))),
     [bookmarks, allCampaignHosts],
   )
-  const campaignHosts = !savedRadioOnly ? allCampaignHosts
-    : auto && usesRadio(auto) ? radioRunHosts.current : savedRadio
+  const importedRadio = useMemo(
+    () => new Set([...fileHosts].filter(host => allCampaignHosts.has(host))),
+    [fileHosts, allCampaignHosts],
+  )
+  const selectedRadio = radioList === "file" ? importedRadio : savedRadio
+  const campaignHosts = !radioList ? allCampaignHosts
+    : auto && usesRadio(auto) ? radioRunHosts.current : selectedRadio
   const [scanned, tally] = useState(0),
     [outcome, finish] = useState("")
   const [scanLimit, setScanLimit] = useState(0)
@@ -2757,7 +2781,8 @@ export function useSurvey(
     readingRegistry.current++
     setSelection(selected)
     setRegistrySource(source)
-    setSavedRadioOnly(false)
+    setRadioList(null)
+    void loadRadioTargets()
     if (source === "Leaderboard") setFirstRepeatOnly(true)
     reportRegistry("")
     setCampaign("")
@@ -2980,12 +3005,17 @@ export function useSurvey(
     campaign,
     campaignHosts,
     allCampaignHosts,
-    savedRadioOnly,
+    radioList,
+    fileMessage,
+    fileCount: fileHosts.size,
+    loadRadioTargets,
+    selectedRadio,
     savedRadio,
     radioFocus,
-    setRadioFocus(target: Star | null, saved = false) {
+    setRadioFocus(target: Star | null, list: "saved" | "file" | null = null) {
       setRadioFocus(target)
-      setSavedRadioOnly(saved && !target)
+      setRadioList(target ? null : list)
+      void loadRadioTargets()
     },
     setCampaign: (next: string) => {
       setCampaign(next)
@@ -3025,7 +3055,7 @@ export function useSurvey(
         waiting.current.length ||
         !scanMinutes.includes(minutes) ||
         strictUnavailable(mode) ||
-        (usesRadio(mode) && savedRadioOnly && !savedRadio.size) ||
+        (usesRadio(mode) && radioList && !selectedRadio.size) ||
         (mode === "Registry" &&
           (!scopedChecks.length || !network.ready || !!network.offline)) ||
         (mode === "Watch" &&
@@ -3058,7 +3088,7 @@ export function useSurvey(
       radioReceipts.current.clear()
       publishedStop.current = false
       if (mode === "Saved") savedRun.current = savedTargets
-      if (usesRadio(mode) && savedRadioOnly) radioRunHosts.current = savedRadio
+      if (usesRadio(mode) && radioList) radioRunHosts.current = selectedRadio
       runPilot.current = network.network.player
       awaitingGuest.current = !runPilot.current
       const duration = minutes ? minutes * 60000 : Infinity
@@ -3334,7 +3364,8 @@ function scanPreset(a: Controls) {
     sweep: mode === "Nearby" && a.nearbyOrder === "sweep",
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
-    savedRadio: radioMode && a.savedRadioOnly,
+    savedRadio: radioMode && a.radioList === "saved",
+    fileRadio: radioMode && a.radioList === "file",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
     firstRepeatOnly: usesRepeats(mode) && a.firstRepeatOnly,
@@ -3385,7 +3416,9 @@ function applyScanPreset(
     (p.center !== "" && !center) ||
     typeof p.campaign !== "string" ||
     (p.savedRadio !== undefined && typeof p.savedRadio !== "boolean") ||
-    (p.savedRadio && (!usesRadio(p.mode) || p.focus !== "")) ||
+    (p.fileRadio !== undefined && typeof p.fileRadio !== "boolean") ||
+    (p.savedRadio && p.fileRadio) ||
+    ((p.savedRadio || p.fileRadio) && (!usesRadio(p.mode) || p.focus !== "")) ||
     !range ||
     (p.focus !== "" &&
       (!focus ||
@@ -3404,7 +3437,7 @@ function applyScanPreset(
   a.setStopWhenHidden(p.hidden)
   if (usesRadio(p.mode)) {
     a.setCampaign(p.campaign)
-    a.setRadioFocus(focus ?? null, !!p.savedRadio)
+    a.setRadioFocus(focus ?? null, p.fileRadio ? "file" : p.savedRadio ? "saved" : null)
     a.setRepeatFilter(p.repeat)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
     a.setFirstRepeatOnly(usesRepeats(p.mode) && !!p.firstRepeatOnly)
@@ -3450,7 +3483,9 @@ function ScanPreset({
       const raw = localStorage.getItem(presetKey)
       if (!raw) return report("No saved scan settings on this network.")
       onLoad(applyScanPreset(a, raw))
-      report("Settings loaded. AI is off. Select Auto scan to start.")
+      report(JSON.parse(raw).fileRadio
+        ? "Settings loaded. AI is off. Reopen your radio targets file to start."
+        : "Settings loaded. AI is off. Select Auto scan to start.")
     } catch {
       report("Could not load these settings. Save a new preset.")
     }
@@ -3463,6 +3498,9 @@ function ScanPreset({
         in this tab. The Saved planets option uses your current bookmarks.
       </p>
       {a.scanMode === "Team" && <p>Team assignments are excluded from saved scan settings.</p>}
+      {usesRadio(a.scanMode) && a.radioList === "file" && (
+        <p>Reopen the radio targets file after loading a preset. The preset excludes target names.</p>
+      )}
       {a.scanMode === "Registry" && (
         <p>Registry selections stay out of saved scan settings.</p>
       )}
@@ -4500,13 +4538,13 @@ export function Survey({
   function focusSystem(host: string) {
     const target = stars.find((t) => t.hostname === host) ?? null
     setAutoAI(false)
-    a.setRadioFocus(target, host === "@saved")
+    a.setRadioFocus(target, host === "@saved" ? "saved" : host === "@file" ? "file" : null)
     choose(target)
   }
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
-  // Bind opt-in to the exact bookmark selection on this render. A storage
-  // event must disarm the changed list before a launch can be clicked.
-  const selection = usesRadio(scanMode) && a.savedRadioOnly ? a.savedRadio
+  // Bind opt-in to the exact selected set. Bookmark edits and file imports
+  // must disarm the changed list before a launch can be clicked.
+  const selection = usesRadio(scanMode) && a.radioList ? a.selectedRadio
     : scanMode === "Saved" ? a.savedPlanets : true
   const [approvedSelection, approveSelection] = useState<boolean | Set<string> | Star[]>(false)
   const includeAI = approvedSelection === selection
@@ -5043,7 +5081,7 @@ export function Survey({
               disabled={
                 !!a.queue.length ||
                 a.strictUnavailable ||
-                (usesRadio(scanMode) && a.savedRadioOnly && !a.savedRadio.size) ||
+                (usesRadio(scanMode) && a.radioList && !a.selectedRadio.size) ||
                 ((scanMode === "Verify" || scanMode === "Registry") &&
                   !a.checks) ||
                 (!a.freeWindows &&
@@ -5479,11 +5517,12 @@ export function Survey({
                   aria-label="Radio system"
                   style={{ flex: 1, minWidth: 0 }}
                   disabled={!!a.queue.length}
-                  value={a.savedRadioOnly ? "@saved" : a.radioFocus?.hostname ?? ""}
+                  value={a.radioList ? "@" + a.radioList : a.radioFocus?.hostname ?? ""}
                   onChange={(e) => focusSystem(e.target.value)}
                 >
                   <option value="">All campaign systems</option>
                   <option value="@saved">Bookmarked systems · {a.savedRadio.size}</option>
+                  <option value="@file">Radio targets file</option>
                   {centers
                     .filter((t) => a.allCampaignHosts.has(t.hostname))
                     .map((t) => (
@@ -5493,7 +5532,27 @@ export function Survey({
                     ))}
                 </select>
               </label>
-              {a.savedRadioOnly && (
+              {a.radioList === "file" && (
+                <>
+                  <p>Open a shared radio targets file. Only listed stars in this campaign
+                    qualify. Your bookmarks and Log stay unchanged.</p>
+                  <input type="file" aria-label="Radio targets file" accept=".json"
+                    style={{ maxWidth: "100%" }} disabled={!!a.queue.length}
+                    onChange={event => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ""
+                      if (file) {
+                        setAutoAI(false)
+                        void a.loadRadioTargets(file)
+                      }
+                    }} />
+                  <p role="status">{a.fileMessage || (a.fileCount
+                    ? a.selectedRadio.size + " of " + a.fileCount + " in this campaign" +
+                      (a.selectedRadio.size ? " · " + [...a.selectedRadio].join(", ") : ". Change campaign or file.")
+                    : "Choose a file before starting. Reopen it after sign-in or loading a preset.")}</p>
+                </>
+              )}
+              {a.radioList === "saved" && (
                 <>
                   <p>
                     {a.savedRadio.size
@@ -5907,7 +5966,9 @@ export function Survey({
               {a.rapid && !usesRadio(a.auto) && a.auto !== "TESS" && " · Rapid"}
               {usesRadio(a.auto) && a.campaign && " · " + a.campaign}
               {usesRadio(a.auto) && a.radioFocus && " · " + name(a.radioFocus)}
-              {usesRadio(a.auto) && a.savedRadioOnly && " · Bookmarked at launch · " + [...a.campaignHosts].join(", ")}
+              {usesRadio(a.auto) && a.radioList &&
+                (a.radioList === "file" ? " · Radio targets · " : " · Bookmarked at launch · ") +
+                [...a.campaignHosts].join(", ")}
             </strong>
           </div>
           <div className="bar">
