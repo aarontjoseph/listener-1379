@@ -2,7 +2,24 @@ import { readFileSync, statSync } from "node:fs"
 import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (recordFile === "--atmosphere") {
+if (recordFile === "--afterglow") {
+  try {
+    const { infraredLimit, checkInfrared } = await import("./afterglow.mjs")
+    const { screenInfrared } = await import("./methods.ts")
+    if (process.argv.length !== 4 && process.argv.length !== 5) throw Error()
+    function read(path, limit) {
+      const stat = statSync(path)
+      if (!stat.isFile() || stat.size > limit) throw Error()
+      return readFileSync(path, "utf8")
+    }
+    const batch = process.argv.length === 5
+      ? screenInfrared(read(process.argv[4], 1048576)) : null
+    console.log(JSON.stringify(checkInfrared(read(observationFile, infraredLimit), batch)))
+  } catch {
+    console.error("Could not reproduce the Afterglow report. Supply the JSON followed by the original CSV for local screens.")
+    process.exitCode = 1
+  }
+} else if (recordFile === "--atmosphere") {
   try {
     const { atmosphereLimit, reproduceAtmosphere } = await import("./atmosphere.mjs")
     if (process.argv.length !== 4) throw Error()

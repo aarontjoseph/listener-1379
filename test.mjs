@@ -411,6 +411,37 @@ test("Lighthouse finds exact simultaneous rows across the GBT recording and reje
   spike[75] += 2e-6
   assert.ok(!gpuAgrees(near, spike))
 })
+test("Afterglow replay checks both rankings against separate input and rejects altered results", async () => {
+  const { infraredExport, checkInfrared, infraredLimit } = await import("./afterglow.mjs")
+  const example = screenInfrared(wiseExample)
+  const csv = wiseExample + "\n" + wiseExample.split("\n")[1].replace("081824", "081825")
+  const batch = screenInfrared(csv)
+  for (const data of [batch, infraredSensitivity(batch)]) {
+    const raw = JSON.stringify(infraredExport(data, true))
+    assert.deepEqual(checkInfrared(raw, batch), { method: data.method, accepted: 2 })
+    assert.throws(() => checkInfrared(raw, null))
+    assert.throws(() => checkInfrared(raw, screenInfrared(csv.replace("4.082", "4.081"))))
+    for (const alter of [
+      r => r.sources.reverse(),
+      r => r.sources[0].w3mpro += 1e-13,
+      r => r.sources[1].minRatio *= 1.01,
+      r => r.sources[0].positive = "never",
+      r => r.sources[0].independentRank = 10,
+      r => r.sources[0].extra = true,
+      r => r.input = "HD 69830 · AllWISE",
+    ]) {
+      const copy = JSON.parse(raw)
+      alter(copy)
+      assert.throws(() => checkInfrared(JSON.stringify(copy), batch))
+    }
+  }
+  assert.throws(() => checkInfrared(" ".repeat(infraredLimit + 1), null), /8 MiB/)
+  const ref = infraredExport(example, false)
+  assert.equal(checkInfrared(JSON.stringify(ref), null).accepted, 1)
+  assert.throws(() => checkInfrared(JSON.stringify(ref), example))
+  ref.excluded.flags++
+  assert.throws(() => checkInfrared(JSON.stringify(ref), null))
+})
 test("Afterglow tests the full correlation interval and preserves independent ranks", () => {
   const base = screenInfrared([
     wiseExample,

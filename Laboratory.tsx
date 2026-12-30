@@ -37,6 +37,7 @@ import {
   coincidences,
 } from "./methods"
 import { atmosphereLimit, atmosphereReport, reproduceAtmosphere } from "./atmosphere.mjs"
+import { checkInfrared, infraredExport, infraredLimit } from "./afterglow.mjs"
 import { pulseVerifier } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
@@ -307,16 +308,32 @@ function Afterglow() {
   const [limit, show] = useState(10)
   const report = useMemo(() => batch ?? screenInfrared(wiseExample), [batch])
   const sensitivity = useMemo(() => infraredSensitivity(report), [report])
+  const [verification, setVerification] = useState("")
+  async function verify(file: File) {
+    working(true)
+    setVerification("Checking the infrared report…")
+    try {
+      if (file.size > infraredLimit) return setVerification("Choose a report up to 8 MiB.")
+      const result = checkInfrared(await file.text(), batch)
+      setVerification(`Reproduced ${result.method} · ${result.accepted} accepted. The saved results match the current screen.`)
+    } catch {
+      setVerification("Could not reproduce this report. Check the active data and the report version.")
+    } finally {
+      working(false)
+    }
+  }
   const [filter, setFilter] = useState("all")
   const [rows, setRows] = useState(10)
   const matches = sensitivity.sources.filter(s => filter === "all" || s.positive === filter)
   function resetView() {
+    setVerification("")
     show(10)
     setFilter("all")
     setRows(10)
   }
   async function load(file: File) {
     working(true)
+    setVerification("")
     warn("")
     try {
       if (file.size > 1048576) throw Error("Choose a CSV up to 1 MiB.")
@@ -338,7 +355,7 @@ function Afterglow() {
       new Blob(
         [
           JSON.stringify(
-            { ...data, input: batch ? "local CSV" : "HD 69830 · AllWISE" },
+            infraredExport(data, !!batch),
             null,
             2,
           ),
@@ -396,6 +413,22 @@ function Afterglow() {
             .join(" · ")}
         </p>
       )}
+      <details>
+        <summary>Reproduce an Afterglow report</summary>
+        <p>
+          Check either JSON download against {batch ? "the active CSV" : "the HD 69830 example"}.
+          {" "}For local results, load the original CSV first. Files stay in this tab.
+          Matching calculations cannot confirm the catalog source.
+        </p>
+        <input type="file" accept=".json" aria-label="Afterglow report"
+          disabled={busy} style={{ maxWidth: "100%" }}
+          onChange={e => {
+            const file = e.target.files?.[0]
+            e.target.value = ""
+            if (file) void verify(file)
+          }} />
+        <p role="status">{verification}</p>
+      </details>
       <details>
         <summary>Test correlated errors</summary>
         <p>

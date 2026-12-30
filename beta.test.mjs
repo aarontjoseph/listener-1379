@@ -7,6 +7,8 @@ import { respond } from "./hosted.mjs"
 import { shared } from "./shared.mjs"
 import { replay } from "./replay.mjs"
 import { atmosphereReport } from "./atmosphere.mjs"
+import { screenInfrared, wiseExample } from "./methods.ts"
+import { infraredExport } from "./afterglow.mjs"
 import { registry } from "./registry.mjs"
 import { claimWindow, submitMeasurement } from "./submission.ts"
 import { community } from "./community.mjs"
@@ -546,6 +548,19 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   spectrumReport.checks[2].omissions[62].contrastPpm++
   writeFileSync(reportFile, JSON.stringify(spectrumReport))
   assert.equal(verifySpectrum().status, 1)
+  const csvFile = join(dir, "private.csv")
+  writeFileSync(csvFile, wiseExample)
+  writeFileSync(reportFile, JSON.stringify(infraredExport(screenInfrared(wiseExample), true)))
+  const verifyInfrared = () => spawnSync(process.execPath,
+    ["verify-evidence.mjs", "--afterglow", reportFile, csvFile],
+    { cwd: root, encoding: "utf8", timeout: 10000 })
+  const checked = verifyInfrared()
+  assert.equal(checked.status, 0, checked.stderr)
+  assert.deepEqual(JSON.parse(checked.stdout), { method: "afterglow-color-1", accepted: 1 })
+  writeFileSync(csvFile, wiseExample.replace("4.082", "4.081"))
+  const mismatch = verifyInfrared()
+  assert.equal(mismatch.status, 1)
+  assert.doesNotMatch(mismatch.stderr, /private|081824|4\.081/)
   assert.match(
     execFileSync(
       process.execPath,

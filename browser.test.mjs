@@ -9090,6 +9090,15 @@ test(
         assert.equal(comparison.always, 1)
         assert.equal(comparison.sources.length, 1)
         assert.doesNotMatch(raw, /private|124\.60|081823|tokens|session/i)
+        await p.getByText("Reproduce an Afterglow report").click()
+        const verify = text => p.getByLabel("Afterglow report", { exact: true }).setInputFiles({
+          name: "private.json", mimeType: "application/json", buffer: Buffer.from(text),
+        })
+        await verify(raw)
+        await p.getByText(/Reproduced afterglow-correlation-1 · 1 accepted/).waitFor()
+        comparison.sources[0].minLowerMag = 0
+        await verify(JSON.stringify(comparison))
+        await p.getByText(/Could not reproduce this report/).waitFor()
         await load("bad header\n1")
         await p.getByText(/Previous results retained/).waitFor()
         const saved = p.waitForEvent("download")
@@ -9104,8 +9113,13 @@ test(
           JSON.stringify(report),
           /private|pilot|124\.60|081823|tokens|session/i,
         )
+        await verify(JSON.stringify(report))
+        await p.getByText(/Reproduced afterglow-color-1 · 1 accepted/).waitFor()
         await p.getByText("Restore HD 69830").click()
         await p.getByText(/1 of 1 accepted/).waitFor()
+        assert.equal(await p.getByText(/Reproduced afterglow/).count(), 0)
+        await verify(raw)
+        await p.getByText(/Could not reproduce this report/).waitFor()
         assert.equal(await sensitivity.inputValue(), "all")
         assert.ok(
           await p

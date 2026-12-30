@@ -565,6 +565,10 @@ Open **Research lab → Afterglow → Test correlated errors** to see which AllW
 
 **Download all correlation checks** includes every accepted designation and its measurements, even with a filter active. The file omits coordinate columns, rejected rows and the input filename. See the [calculation and limitations](METHODS.md#afterglow-correlation-sensitivity).
 
+To reproduce either Afterglow download, load the original CSV first, then open **Reproduce an Afterglow report** and choose the JSON file. For the built-in example, restore HD 69830 first. Both files stay in your browser.
+
+For offline checks, run `node verify-evidence.mjs --afterglow afterglow-correlation-1.json original.csv` in the source or extracted app folder. Use `afterglow-color-1.json` for the independent-error screen. Omit the CSV for the HD 69830 example. The command prints the method and accepted count on success and exits with a nonzero status on mismatch. Limits are 8 MiB for JSON and 1 MiB for CSV.
+
 ## Atmosphere · Spectral checks
 
 Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The calculation runs locally without AI or public submissions. For each width, Listener identifies the sample whose removal changes the contrast most. At 100 nm, omitting the 4.2548 µm sample raises the contrast by 44.7 ppm.

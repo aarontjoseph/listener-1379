@@ -83,6 +83,10 @@ The optional `afterglow-correlation-1` check keeps the accepted measurements and
 
 An always-positive source has a strictly positive minimum. A never-positive source has a maximum at or below zero. Other classifications depend on the assumed correlation. The calculation uses unrounded values. Sort by descending minimum and then designation. The export includes the original independent-error rank for comparison. The end cases are hypothetical and cannot resolve contamination, systematic offsets or the physical origin of a color.
 
+### Reproducing Afterglow results
+
+The verifier reruns the screen on a separately supplied CSV or the bundled example. It compares every exported field, including source order and original accepted photometry. Derived combined errors, independent bounds and flux ratios allow relative rounding differences up to 10⁻¹². All other fields must match exactly. Only the independent screen includes exclusion counts. Neither report verifies excluded row identities, ignored coordinates, the exact bytes of the input file or its catalog provenance.
+
 ## Drifter
 
 In the Drifter panel, use **Angle from perihelion** to compare all three paths at the same angle, in whole degrees from −120° to 120°. The parabolic comparison uses e = 1 with the same q. Use reciprocal semimajor axis (1−e)/q so this boundary is represented by zero. The comparisons are hypothetical. The positions do not correspond to equal elapsed times.

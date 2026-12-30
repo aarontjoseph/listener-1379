@@ -23,7 +23,7 @@ expedition.css style.css survey.css
 stars.json planets.json cadences.json radio-stars.json hipparcos.xml
 dimming.ts Eclipse.tsx import-tess.mjs tess-410153553.json tess-261136679.json
 tess-410153553-s27.json tess-410153553-s28.json tess-261136679-s27.json tess-261136679-s28.json
-Laboratory.tsx methods.ts atmosphere.mjs atmosphere.d.mts wasp39.json METHODS.md pulse-gpu.mjs pulse-gpu.d.mts lighthouse.mjs lighthouse.d.mts
+Laboratory.tsx methods.ts afterglow.mjs afterglow.d.mts atmosphere.mjs atmosphere.d.mts wasp39.json METHODS.md pulse-gpu.mjs pulse-gpu.d.mts lighthouse.mjs lighthouse.d.mts
 `
   .trim()
   .split(/\s+/)
