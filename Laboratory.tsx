@@ -41,8 +41,10 @@ import spectrumData from "./wasp39.json"
 import { pulseVerifier } from "./pulse-gpu.mjs"
 import { hostFor, rangeFor, compare } from "./cadence.mjs"
 import { analyzeLight, Eclipse, verifyComparison, type Transit } from "./Eclipse"
-import { source, band, sha } from "./science.mjs"
-import { identity } from "./campaigns.mjs"
+import { source, band } from "./science.mjs"
+import {
+  pulseReport, pulseReportLimit, readPulseReport, reproducePulses, type PulseWindow,
+} from "./lighthouse.mjs"
 import { score, maxBytes } from "./channel-check.mjs"
 
 const methods = [
@@ -566,40 +568,12 @@ function PulsePlot({ values }: { values: number[] }) {
     </>
   )
 }
-type PulseWindow = {
-  id: number
-  values: number[]
-  gpuVerified: boolean
-  omissions: ReturnType<typeof pulseOmissions>
-}
 function PulseSweep({ windows }: { windows: PulseWindow[] }) {
   const [index, setIndex] = useState(0)
   const result = useMemo(() => simultaneousPulses(windows), [windows])
   const selected = windows[index]
   function download() {
-    const data = {
-      method: "lighthouse-1",
-      omissionMethod: "pulse-omission-1",
-      omissionUnits:
-        "Blocks 1 to 8 each contain 32 consecutive channels in stored order. Below lists omissions losing the crossing. Flat lists unassessable omissions.",
-      source,
-      sourceSha256: sha,
-      units:
-        "One-based frequency windows, zero-based time samples. Scores are robust deviations from median mean power.",
-      threshold: 8,
-      scale: 1.4826,
-      limitations:
-        "Same recording. No dispersion correction. Shared crossings can reflect interference, gain changes or glitches.",
-      ...result,
-      windows: result.windows.map((row, i) => ({
-        ...row,
-        band: band(windows[i].id),
-        sha256: identity(windows[i].id).windowSha256,
-        gpuVerified: windows[i].gpuVerified,
-        means: windows[i].values,
-        omissions: windows[i].omissions,
-      })),
-    }
+    const data = pulseReport(windows)
     const a = document.createElement("a")
     a.href = URL.createObjectURL(
       new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
@@ -695,6 +669,47 @@ function Search({ mode }: { mode: string }) {
     [backend, report] = useState("")
   const [width, setWidth] = useState(1)
   const [sweep, setSweep] = useState<PulseWindow[]>([])
+  const [packet, setPacket] = useState("")
+  const [replayStatus, showReplay] = useState("")
+  const fileRead = useRef(0)
+  async function selectReport(file: File) {
+    const attempt = ++fileRead.current
+    setPacket("")
+    showReplay("Checking report…")
+    try {
+      if (file.size > pulseReportLimit) throw Error()
+      const text = await file.text()
+      if (fileRead.current !== attempt) return
+      const { windows } = readPulseReport(text)
+      setPacket(text)
+      showReplay("Starts at window " + windows[0].window + " · " + windows.length +
+        " to check · " + (windows.length * 273 * 256 * 4 / 1e6).toFixed(1) + " MB of observations.")
+    } catch {
+      if (attempt === fileRead.current) showReplay("Invalid Lighthouse report. Choose a compatible JSON file up to 512 KiB.")
+    }
+  }
+  async function replaySweep() {
+    const ctl = new AbortController()
+    task.current = ctl
+    try {
+      const windows = await reproducePulses(packet, id => {
+        showReplay("Rechecking window " + (id + 1) + "…")
+        return fetchWindow(id, ctl.signal)
+      }, ctl.signal)
+      setTarget(windows[0].id)
+      setWidth(windows.length)
+      setSweep(windows)
+      report("CPU reproduced " + windows.length + " windows. Original GPU use and signal origin are unverified.")
+      setPacket("")
+      showReplay("")
+    } catch {
+      showReplay((ctl.signal.aborted ? "Replay stopped." :
+        "Could not reproduce the report. Check the measurements and observation access.") +
+        (sweep.length ? " The previous sweep is still displayed." : ""))
+    } finally {
+      task.current = null
+    }
+  }
   function resetSweep() {
     setSweep([])
     report("")
@@ -985,7 +1000,24 @@ function Search({ mode }: { mode: string }) {
             WebGPU verification · {gpu ? "On" : "Off"}
           </button>
           {backend && <p role="status">{backend}</p>}
-          {!!sweep.length && <PulseSweep windows={sweep} />}
+          <details>
+            <summary>Reproduce a pulse report</summary>
+            <p>Choose a Lighthouse JSON file. Only the selected telescope windows
+              are requested when you start. Your file stays in this tab.
+              A successful replay replaces the displayed sweep.</p>
+            <input type="file" accept=".json" aria-label="Lighthouse report"
+              style={{ maxWidth: "100%" }} disabled={busy}
+              onChange={e => {
+                const file = e.target.files?.[0]
+                e.target.value = ""
+                if (file) void selectReport(file)
+              }} />
+            {replayStatus && <p role="status">{replayStatus}</p>}
+            <button disabled={busy || !packet} onClick={() => run(replaySweep)}>
+              Reproduce with CPU
+            </button>
+          </details>
+          {!!sweep.length && <PulseSweep key={sweep[0].id + "-" + sweep.length} windows={sweep} />}
           <a href={source}>Original GBT filterbank</a>
         </>
       )}

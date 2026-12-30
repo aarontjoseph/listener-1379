@@ -8669,6 +8669,11 @@ test(
         assert.deepEqual(report.windows[2].hits, [53, 75, 254])
         assert.equal(report.omissionMethod, "pulse-omission-1")
         assert.deepEqual(report.windows[0].omissions[0].below, [2, 8])
+        const checked = JSON.parse(execFileSync(process.execPath,
+          ["verify-evidence.mjs", "--lighthouse", await file.path()], { encoding: "utf8" }))
+        assert.equal(checked.gpuExecutionVerified, false)
+        assert.equal(checked.windows, 4)
+        assert.deepEqual(checked.events, report.events)
         assert.doesNotMatch(
           JSON.stringify(report),
           /pilot|tokens|session|password|review/i,
@@ -8679,6 +8684,37 @@ test(
           await p.getByLabel("Consecutive windows").inputValue(),
           "1",
         )
+        const reads = []
+        p.on("request", request => {
+          const path = new URL(request.url()).pathname
+          if (path.startsWith("/api/data/")) reads.push(path)
+        })
+        await p.getByText("Reproduce a pulse report").click()
+        const upload = data => p.getByLabel("Lighthouse report").setInputFiles({
+          name: "private.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(data)),
+        })
+        const replay = p.getByText("Reproduce with CPU", { exact: true })
+        await upload({ ...report, source: "https://example.invalid/PRIVATE" })
+        await p.getByText(/Invalid Lighthouse report/).waitFor()
+        assert.ok(await replay.isDisabled())
+        await upload(report)
+        await p.getByText(/Starts at window 209 · 4 to check/).waitFor()
+        assert.deepEqual(reads, [])
+        await replay.click()
+        await p.getByText(/CPU reproduced 4 windows/).waitFor()
+        assert.deepEqual(reads, [208, 209, 210, 211].map(n => "/api/data/" + n))
+        assert.equal(await p.getByLabel("GBT frequency window").inputValue(), "208")
+        assert.equal(await p.getByLabel("Consecutive windows").inputValue(), "4")
+        const changed = structuredClone(report)
+        changed.windows[0].omissions[0].below = []
+        await upload(changed)
+        await p.getByText(/Starts at window 209 · 4 to check/).waitFor()
+        await replay.click()
+        await p.getByText(/Could not reproduce the report/).waitFor()
+        const after = p.waitForEvent("download")
+        await download.click()
+        assert.deepEqual(JSON.parse(readFileSync(await (await after).path(), "utf8")), report)
         assert.deepEqual(writes, [])
         await p.close()
       },

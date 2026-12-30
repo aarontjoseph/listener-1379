@@ -69,6 +69,8 @@
 !interference.d.mts
 !interference.mjs
 !interval.mjs
+!lighthouse.d.mts
+!lighthouse.mjs
 !listener.mjs
 !local-schema.mjs
 !main.tsx

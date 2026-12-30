@@ -276,6 +276,41 @@ test("WASP-39 contrast propagates band errors and tests every single-sample omis
   )
   assert.throws(() => spectralChecks([...wasp].reverse()), /wavelength/)
 })
+test("Lighthouse replay checks observations, event membership and omission results without trusting GPU claims", async () => {
+  const { pulseReport, reproducePulses, readPulseReport } = await import("./lighthouse.mjs")
+  const input = [208, 209, 210, 211].map(id => ({
+    id, values: timeSeries(slice(id)), omissions: pulseOmissions(slice(id)), gpuVerified: true,
+  }))
+  const record = pulseReport(input)
+  const text = JSON.stringify(record)
+  const replayed = await reproducePulses(text, async id => slice(id).buffer)
+  assert.deepEqual(replayed, input.map(row => ({ ...row, gpuVerified: false })))
+  for (const edit of [
+    r => r.source = "https://example.invalid/",
+    r => r.windows[0].window = 0,
+    r => r.windows[1].window++,
+    r => r.windows[2].sha256 = "invalid",
+    r => r.windows[3].hits.pop(),
+    r => r.events[0].windows.pop(),
+    r => r.extra = "PRIVATE",
+  ]) {
+    const changed = structuredClone(record)
+    edit(changed)
+    assert.throws(() => readPulseReport(JSON.stringify(changed)))
+  }
+  await assert.rejects(reproducePulses(text, async () => slice(1).buffer), /checksum/)
+  const changed = structuredClone(input)
+  changed[0].values[0] *= 2
+  await assert.rejects(reproducePulses(JSON.stringify(pulseReport(changed)), async id => slice(id).buffer))
+  const control = new AbortController()
+  const calls = []
+  await assert.rejects(reproducePulses(text, async id => {
+    calls.push(id)
+    control.abort()
+    return slice(id).buffer
+  }, control.signal), { name: "AbortError" })
+  assert.deepEqual(calls, [208])
+})
 test("Lighthouse finds exact simultaneous rows across the GBT recording and rejects missing data", () => {
   const data = Array.from({ length: 256 }, (_, id) => ({
     id,

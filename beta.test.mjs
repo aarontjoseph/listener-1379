@@ -539,7 +539,7 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
       [
         "--input-type=module",
         "-e",
-        "import {pulseVersion} from './timing-cluster.mjs'; console.log(pulseVersion)",
+        "import {pulseVersion} from './timing-cluster.mjs'; import './lighthouse.mjs'; console.log(pulseVersion)",
       ],
       { cwd: root, encoding: "utf8", timeout: 10000 },
     ),

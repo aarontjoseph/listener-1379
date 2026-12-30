@@ -545,6 +545,10 @@ Updated clients echo the claim's expiry and probe name when submitting or releas
 
 In **Research lab → Lighthouse**, select **209–212** and scan the four windows. Sample 75 crosses the threshold in all four. Inspect each frequency window and download the numerical results. You can also choose a different starting window and compare up to 16 consecutive windows. Each run stays local and unscored. See [the detector and its limits](METHODS.md#lighthouse).
 
+To check another pilot’s download, open **Reproduce a pulse report**, choose their JSON file and review the window count and transfer size. **Reproduce with CPU** fetches those telescope windows from Listener and compares the measurements locally. The file stays in your tab. A stopped or failed replay leaves the previous results visible.
+
+For an offline check, run `node verify-evidence.mjs --lighthouse lighthouse-209-212.json` in the source or extracted app folder. Supply the original HIP 35136 recording as `hip.fil` or set `LISTENER_RECORDING` to its path. This command never downloads a missing recording. Success prints the event list and number of samples shared across windows. A mismatch or missing input returns a nonzero exit code.
+
 ## Atmosphere · Spectral checks
 
 Open **Research lab → Atmosphere** to compare the known WASP-39 b feature across three band widths. Check how the contrast changes when one sample is left out. Download the original 120 measurements and all 135 omission checks as JSON. The [method and limitations](METHODS.md#atmosphere) explain the uncertainty calculation. The exercise runs locally without AI or public submissions.

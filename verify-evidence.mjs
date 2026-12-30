@@ -2,7 +2,23 @@ import { readFileSync, statSync } from "node:fs"
 import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (
+if (recordFile === "--lighthouse") {
+  try {
+    const { pulseReportLimit, reproducePulses, pulseReport } = await import("./lighthouse.mjs")
+    const { loadRecording } = await import("./power.mjs")
+    if (process.argv.length !== 4) throw Error()
+    const stat = statSync(observationFile)
+    if (!stat.isFile() || stat.size > pulseReportLimit) throw Error()
+    const windows = await reproducePulses(readFileSync(observationFile, "utf8"),
+      async id => (await loadRecording({ offline: true }))(id).buffer)
+    const { shared, events } = pulseReport(windows)
+    console.log(JSON.stringify({ method: "lighthouse-1", windows: windows.length,
+      shared, events, gpuExecutionVerified: false }, null, 2))
+  } catch {
+    console.error("Could not reproduce the Lighthouse report. Check the JSON and the local HIP 35136 recording.")
+    process.exitCode = 1
+  }
+} else if (
   recordFile === "--worksheet" &&
   observationFile &&
   process.argv.length === 4
