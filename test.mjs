@@ -3555,6 +3555,46 @@ test("continuous CPU workers wait out a competing pilot claim and retry the same
   }
   assert.equal(readFileSync(sessionFile, "utf8"), session)
 })
+test("fleet follow-up restricts first repeats to live listed flags before joining", async t => {
+  const { fleetReport } = await import("./fleet-report.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-followup-"))
+  const file = join(dir, "fleet.json")
+  t.after(() => { unlinkSync(file); rmdirSync(dir) })
+  const config = { verifyFleet: file, verify: true, firstRepeatOnly: true, limit: 3 }
+  const runs = [262, 276].map(id => ({
+    id, at: id, player: "Source", points: 10, result: compare(section(cadences, id), id),
+  }))
+  const report = fleetReport([JSON.stringify({
+    version: 1, event: "validated", window: 263, host: "51 Peg", hits: runs[0].result.hits,
+    points: 10, stoppedOnFlag: false,
+  })])
+  const save = data => writeFileSync(file, "\ufeff" + JSON.stringify(data), "utf16le")
+  save(report)
+  const active = []
+  let reads = 0
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.ok(url.endsWith("/state"))
+    reads++
+    return Response.json({ firstRepeatClaims: true, player: "", runs, active })
+  })
+  for (const invalid of [{ firstRepeatOnly: false }, { verify: "priority" }, { continuous: true },
+    { verifyWindow: 263 }, { verifyRegistry: file }])
+    await assert.rejects(work({ ...config, ...invalid }), /VERIFY_FLEET/)
+  assert.equal(await work({ ...config, campaign: "hip35136-v1" }), 0)
+  assert.equal(reads, 0)
+  const plan = await work({ ...config, plan: true })
+  assert.equal(plan.repeatChecks, 1)
+  assert.equal(plan.next.window, 263)
+  active.push({ id: 262, player: "Checker" })
+  assert.equal(await work(config), 0)
+  assert.equal(reads, 2)
+  report.flagsWithoutLoggedRepeat[0].hits++
+  save(report)
+  await assert.rejects(work(config), /VERIFY_FLEET differs/)
+  save({ ...report, flagsWithoutLoggedRepeat: [] })
+  await assert.rejects(work(config), /Invalid VERIFY_FLEET/)
+  assert.equal(reads, 3)
+})
 test("fleet report deduplicates observations and rejects inconsistent worker receipts", async () => {
   const { fleetReport } = await import("./fleet-report.mjs")
   const row = { version: 1, event: "validated", window: 1, host: "HIP 35136", points: 10,

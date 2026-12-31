@@ -99,6 +99,8 @@ Preview the selection with node worker.mjs --plan before claiming work.
 For machine-readable progress run node worker.mjs --jsonl instead. This
 starts real work. Capture standard output separately from diagnostics.
 Combine logs offline with node fleet-report.mjs one.jsonl two.jsonl.
+To schedule outstanding first repeats, see "Schedule outstanding fleet
+checks" in README.md for VERIFY_FLEET and its required settings.
 Set TARGET_PLAN to a downloaded radio targets JSON file to use multiple
 bookmarked stars. Leave TARGET_STAR unset when using a plan.
 Set FLAG_REPLAY_DIR to an existing

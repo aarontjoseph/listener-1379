@@ -29,7 +29,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function preview(firstOnly = false) {
+  async function preview(firstOnly = false, fleet) {
     const { stdout } = await run(process.execPath, ["worker.mjs", "--plan"], {
       windowsHide: true,
       timeout: 15000,
@@ -37,7 +37,8 @@ try {
         LISTENER_ORIGIN: origin,
         WORKER_SESSION: join(directory, "pilot-0.session"),
         CAMPAIGN: "cadence-v1",
-        VERIFY: "priority",
+        VERIFY: fleet ? "1" : "priority",
+        ...(fleet ? { VERIFY_FLEET: fleet } : {}),
         FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
         PROBES: "3",
         WINDOWS: String(windows),
@@ -69,7 +70,7 @@ try {
   assert.equal(new Set(initial.firstWave.map((r) => r.host)).size, 3)
   assert.ok(initial.firstWave.every((r) => r.task === "first pass"))
   assert.deepEqual(readdirSync(directory), [])
-  async function phase(verify, filter = "all", selection, firstOnly = false) {
+  async function phase(verify, filter = "all", selection, firstOnly = false, fleet) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
         run(process.execPath, ["worker.mjs", "--jsonl"], {
@@ -87,6 +88,7 @@ try {
             FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
             VERIFY_FILTER: filter,
             ...(selection ? { VERIFY_REGISTRY: selection } : {}),
+            ...(fleet ? { VERIFY_FLEET: fleet } : {}),
             CAMPAIGN: "cadence-v1",
           },
         }),
@@ -156,6 +158,8 @@ try {
     )
   const flags = first.filter((r) => r.result.hits).length
   assert.equal(fleetReport(streams).flagsWithoutLoggedRepeat.length, flags)
+  const fleetFile = join(directory, "fleet.json")
+  writeFileSync(fleetFile, JSON.stringify(fleetReport(streams)), { flag: "wx" })
   assert.ok(flags > 0)
   const repeats = await preview()
   const eligible = first.filter((r) => r.result.hits && r.team !== "FLEET-0")
@@ -205,7 +209,12 @@ try {
       row.repeatChecks,
       unmatched.some((r) => r.id === row.id) ? 3 : 0,
     )
-  const firstChecks = await phase(true, "all", undefined, true)
+  // The original report is now stale. Only outstanding first repeats from
+  // that report can be assigned, even as multiple workers compete for them.
+  assert.equal((await preview(true, fleetFile)).repeatChecks,
+    (await preview(true)).repeatChecks)
+  const firstChecks = await phase(true, "all", undefined, true, fleetFile)
+  assert.equal((await preview(true, fleetFile)).launchableNow, 0)
   for (const row of registry(firstChecks).results)
     assert.equal(
       row.repeatChecks,

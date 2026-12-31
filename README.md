@@ -442,6 +442,24 @@ Save each invocation to its own file, for example `node worker.mjs --jsonl > one
 
 The summary exits with code 0 for normal or drained runs. Code 2 still provides a summary but includes failed, cancelled or unfinished runs. Code 1 means no summary was produced. Check for a partially written line, conflicting measurements or incorrect receipt totals. The report reads local logs only and never starts workers or submits research.
 
+### Schedule outstanding fleet checks
+
+On a worker connected to the same network, use the summary to select first repeats. This PowerShell example previews up to ten checks without claiming a window.
+
+```powershell
+node fleet-report.mjs one.jsonl two.jsonl > fleet.json
+if ($LASTEXITCODE -ne 0) { throw "Check the fleet logs before continuing." }
+$env:VERIFY_FLEET = ".\fleet.json"
+$env:VERIFY = "1"
+$env:FIRST_REPEAT_ONLY = "1"
+$env:WINDOWS = "10"
+node worker.mjs --plan
+```
+
+Run `node worker.mjs --jsonl > checks.jsonl` to launch the eligible work. Keep each worker's session and output separate. Include the new log when rebuilding the summary. Remove the settings or close that terminal when finished.
+
+The file supplies window numbers and expected hit counts only. Listener checks those counts against network history and the local recomputation. Exclusive first-repeat leases skip windows already checked, claimed or measured by this pilot. An empty shortlist never falls back to new observations. Campaign, target and archive filters can narrow it further. Leave `VERIFY_WINDOW`, `VERIFY_REGISTRY` and `WAIT_FOR_WORK` unset. Use a registry when you need to compare full measurements. Repeating the same archive data checks reproducibility and cannot confirm an extraterrestrial source.
+
 - Each `validated` event records the one-based window number, host, points, hits and whether this result triggered the flag stop. The worker emits it after checking the receipt, before optional local exports.
 - `watch`, `busy`, `observation-limit` and `registry` describe scheduling and export activity. An observation limit can stop a worker before any windows are processed.
 - The last event reports `validatedWindows`, `firstPasses`, `repeatChecks` and `points` for this invocation. `finished` means the worker exited normally, even if fewer windows were available than requested. `drained` follows a graceful stop. `failed` and `cancelled` preserve counts for checked receipts and return a nonzero exit code. A missing terminal event means the stream is incomplete. Use the research registry to confirm credit after an interruption.

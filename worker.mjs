@@ -23,6 +23,7 @@ import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch, matchesRepeat } from "./radio-review.ts"
 import { campaignCoverage, systemPlan, verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
+import { fleetSelection } from "./fleet-report.mjs"
 
 // Only use the validated window IDs and measurement predicates. The report
 // cannot direct a download, name a pilot, or authorize a repeat.
@@ -67,6 +68,7 @@ export async function work({
   verify = false,
   verifyWindow,
   verifyRegistry,
+  verifyFleet,
   verifyFilter = "all",
   stopOnFlag = false,
   replayDir,
@@ -151,6 +153,10 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  const fleet = verifyFleet !== undefined
+  if (fleet && (verify !== true || firstRepeatOnly !== true || exact ||
+      verifyRegistry !== undefined || continuous))
+    throw Error("VERIFY_FLEET requires VERIFY=1, FIRST_REPEAT_ONLY=1, no other repeat file or window and WAIT_FOR_WORK off.")
   if (typeof firstRepeatOnly !== "boolean" || (firstRepeatOnly && !verify))
     throw Error("FIRST_REPEAT_ONLY=1 requires VERIFY=1 or priority. Set 0 to disable.")
   const maxAssignments = firstRepeatOnly ? 2 : 4
@@ -167,10 +173,12 @@ export async function work({
     throw Error(
       "VERIFY_REGISTRY requires VERIFY=1, no VERIFY_WINDOW and WAIT_FOR_WORK off.",
     )
-  const selection =
-    verifyRegistry === undefined
+  const selection = fleet
+    ? fleetSelection(verifyFleet, inScope)
+    : verifyRegistry === undefined
       ? null
       : readSelection(verifyRegistry, inScope)
+  const selectionName = fleet ? "VERIFY_FLEET" : "VERIFY_REGISTRY"
   const scoped = firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
     (!!allowed && !!verify)
   if (
@@ -543,6 +551,9 @@ export async function work({
     openHosts = new Set(allowed)
   }
   forecastTargets(initial)
+  // Nothing on the shortlist may still need its first independent check.
+  // Avoid creating an idle guest or changing a team in that case.
+  if (fleet && !repeatCandidates(initial).length) return 0
   if (allowed && !Array.from({ length: range.end - range.start },
       (_, i) => range.start + i).some(inScope)) return 0
   // Earlier processes can still hold leases for this pilot. Never take over
@@ -604,7 +615,7 @@ export async function work({
         const matches = selection.get(row.id)
         if (matches && !matches(row.result))
           throw Error(
-            "VERIFY_REGISTRY differs from network history. Check the release and measurements.",
+            selectionName + " differs from network history. Check the release and measurements.",
           )
       }
     }
@@ -803,7 +814,7 @@ export async function work({
       signal?.throwIfAborted()
       if (selection && !selection.get(id)?.(result))
         throw Error(
-          "Recomputed measurement differs from VERIFY_REGISTRY. Check the observation.",
+          "Recomputed measurement differs from " + selectionName + ". Check the observation.",
         )
       const comparison =
         typeof stopOnFlag === "string" || scoped
@@ -1113,6 +1124,7 @@ if (
       targetPlan: process.env.TARGET_PLAN,
       campaign: process.env.CAMPAIGN,
       verifyRegistry: process.env.VERIFY_REGISTRY,
+      verifyFleet: process.env.VERIFY_FLEET,
       verifyFilter: process.env.VERIFY_FILTER,
       verifyWindow:
         process.env.VERIFY_WINDOW === undefined

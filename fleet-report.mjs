@@ -93,6 +93,35 @@ function* logs(files) {
   }
 }
 
+// A summary is a shortlist, never evidence. The worker still has to find a
+// live flag, win an exclusive repeat lease and recompute the measurement.
+export function fleetSelection(file, inScope) {
+  try {
+    const [text] = logs([file])
+    const packet = JSON.parse(text)
+    const { uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows,
+      flagsWithoutLoggedRepeat: flags } = packet
+    check(packet.schema === "listener-fleet-summary-1" && Array.isArray(flags))
+    for (const n of [uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows])
+      check(Number.isInteger(n) && n >= 0 && n <= total)
+    check(firstPassWindows <= uniqueWindows && flaggedWindows <= uniqueWindows &&
+      uniqueWindows <= firstPassWindows + repeatedWindows &&
+      flags.length === flaggedWindows - repeatedWindows)
+    const selected = new Map()
+    let previous = 0
+    for (const { window, host, hits } of flags) {
+      check(Number.isInteger(window) && window > previous && window <= total &&
+        host === hostFor(window - 1) && Number.isSafeInteger(hits) && hits > 0)
+      previous = window
+      if (inScope(window - 1))
+        selected.set(window - 1, result => result?.hits === hits)
+    }
+    return selected
+  } catch {
+    throw Error("Invalid VERIFY_FLEET. Use a fleet-report.mjs summary up to 1 MiB.")
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const report = fleetReport(logs(process.argv.slice(2)))
