@@ -444,6 +444,8 @@ The summary exits with code 0 for normal or drained runs. Code 2 still provides 
 
 ### Schedule outstanding fleet checks
 
+In the star cloud on the same research network, choose **Verify registry** and open the JSON summary from `fleet-report.mjs` under **Registry or fleet summary**. The browser compares the listed window numbers, stars and hit counts with network history. A missing window or mismatched count blocks the import. Listener keeps the matching measurements in the tab and enables **First repeats only**. Existing campaign and target filters still apply. Check **Eligible windows** and choose **Auto scan** to start. Opening the file sends no model requests, uploads no logs and claims no work.
+
 On a worker connected to the same network, use the summary to select first repeats. This PowerShell example previews up to ten checks without claiming a window.
 
 ```powershell

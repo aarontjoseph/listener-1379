@@ -23,6 +23,7 @@ export const archive: string, targets: string[], total: number
 export function hostFor(id: number): string
 export function radioPlan(hosts: Iterable<string>): { schema: string; hosts: string[] }
 export function parseRadioPlan(text: string): Set<string>
+export function fleetFlags(packet: unknown): Map<number, number>
 export function nextPrimary(
   occupied: ReadonlySet<number> | ReadonlyMap<number, unknown>,
   host?: string,

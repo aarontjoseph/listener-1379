@@ -5,6 +5,28 @@ export const total = 256 + 9 * targets.length
 export function hostFor(id) {
   return id < 256 ? "HIP 35136" : targets[Math.floor((id - 256) / 9)]
 }
+// Local log summaries supply a shortlist only. Resolve measurements from
+// the current network before attempting to reserve any window.
+export function fleetFlags(packet) {
+  const { uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows,
+    flagsWithoutLoggedRepeat: flags } = packet
+  const check = ok => { if (!ok) throw Error("Invalid fleet summary") }
+  check(packet.schema === "listener-fleet-summary-1" && Array.isArray(flags))
+  for (const n of [uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows])
+    check(Number.isInteger(n) && n >= 0 && n <= total)
+  check(firstPassWindows <= uniqueWindows && flaggedWindows <= uniqueWindows &&
+    uniqueWindows <= firstPassWindows + repeatedWindows &&
+    flags.length === flaggedWindows - repeatedWindows)
+  const selected = new Map()
+  let previous = 0
+  for (const { window, host, hits } of flags) {
+    check(Number.isInteger(window) && window > previous && window <= total &&
+      host === hostFor(window - 1) && Number.isSafeInteger(hits) && hits > 0)
+    previous = window
+    selected.set(window - 1, hits)
+  }
+  return selected
+}
 export function radioPlan(hosts) {
   const names = new Set(hosts)
   const selected = [hostFor(0), ...targets].filter(name => names.has(name))

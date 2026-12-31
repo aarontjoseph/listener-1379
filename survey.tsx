@@ -1,4 +1,4 @@
-import { targets, hostFor, describe, radioPlan, parseRadioPlan } from "./cadence.mjs"
+import { targets, hostFor, describe, radioPlan, parseRadioPlan, fleetFlags } from "./cadence.mjs"
 import { campaigns, contains, scope, identity } from "./campaigns.mjs"
 const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
@@ -1302,7 +1302,7 @@ export function useSurvey(
     usesRepeats(mode) && firstRepeatOnly && !supportsFirstRepeat
   const [selection, setSelection] = useState<ReturnType<typeof repeatSelection>>()
   const shortlist = selection?.flags
-  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "signal map" | "before sign-in">()
+  const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "signal map" | "before sign-in" | "fleet summary">()
   const [registryStatus, reportRegistry] = useState("")
   const readingRegistry = useRef(0)
   async function loadRegistry(file?: File) {
@@ -1313,14 +1313,31 @@ export function useSurvey(
     if (!file) return
     try {
       if (file.size > 2 * 1024 * 1024) throw Error()
-      const selected = repeatSelection(JSON.parse(await file.text()))
+      const bytes = new Uint8Array(await file.arrayBuffer())
       if (attempt !== readingRegistry.current) return
-      setSelection(selected)
+      const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : "utf-8"
+      const packet = JSON.parse(new TextDecoder(encoding, { fatal: true }).decode(bytes))
+      if (packet?.schema === "listener-fleet-summary-1") {
+        if (file.size > 1024 * 1024) throw Error()
+        const listed = fleetFlags(packet)
+        if (!listed.size) return reportRegistry("No flags need a repeat in these fleet logs.")
+        const current = network.latestNetwork()
+        const rows = current.runs.filter(row => listed.has(row.id))
+        if (new Set(rows.map(row => row.id)).size !== listed.size ||
+            rows.some(row => row.result.hits !== listed.get(row.id)))
+          return reportRegistry("Fleet summary differs from network history. Check Network and reopen the file.")
+        // Freeze full measurements, never the original file or its metadata.
+        const selected = repeatSelection(registry(rows))
+        if (selected.flags.size !== listed.size) throw Error()
+        setSelection(selected)
+        setFirstRepeatOnly(true)
+        setRegistrySource("fleet summary")
+      } else setSelection(repeatSelection(packet))
       reportRegistry("")
     } catch {
       if (attempt === readingRegistry.current)
         reportRegistry(
-          "Invalid radio registry. Use an unchanged export from this release up to 2 MiB.",
+          "Invalid radio registry or fleet summary. Use a registry up to 2 MiB or a fleet summary up to 1 MiB.",
         )
     }
   }
@@ -5776,7 +5793,7 @@ export function Survey({
           {scanMode === "Registry" && (
             <>
               <label>
-                Radio registry
+                Registry or fleet summary
                 <input
                   type="file"
                   aria-label="Registry for automatic repeats"
@@ -5802,7 +5819,7 @@ export function Survey({
                           : " in file · ") +
                         a.checks +
                         " eligible with current filters."
-                      : "Choose a radio registry from Network history or an investigation. The file stays in this tab.")}
+                      : "Choose a radio registry or a fleet-report.mjs summary. The file stays in this tab.")}
               </p>
               {a.shortlist && a.checks > 0 && a.ready && !a.offline && (
                 <details>

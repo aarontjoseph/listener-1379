@@ -1,6 +1,6 @@
 import { openSync, statSync, fstatSync, readSync, closeSync } from "node:fs"
 import { pathToFileURL } from "node:url"
-import { hostFor, total } from "./cadence.mjs"
+import { fleetFlags, hostFor, total } from "./cadence.mjs"
 
 function check(ok) {
   if (!ok) throw Error("Invalid worker report")
@@ -98,24 +98,9 @@ function* logs(files) {
 export function fleetSelection(file, inScope) {
   try {
     const [text] = logs([file])
-    const packet = JSON.parse(text)
-    const { uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows,
-      flagsWithoutLoggedRepeat: flags } = packet
-    check(packet.schema === "listener-fleet-summary-1" && Array.isArray(flags))
-    for (const n of [uniqueWindows, firstPassWindows, repeatedWindows, flaggedWindows])
-      check(Number.isInteger(n) && n >= 0 && n <= total)
-    check(firstPassWindows <= uniqueWindows && flaggedWindows <= uniqueWindows &&
-      uniqueWindows <= firstPassWindows + repeatedWindows &&
-      flags.length === flaggedWindows - repeatedWindows)
     const selected = new Map()
-    let previous = 0
-    for (const { window, host, hits } of flags) {
-      check(Number.isInteger(window) && window > previous && window <= total &&
-        host === hostFor(window - 1) && Number.isSafeInteger(hits) && hits > 0)
-      previous = window
-      if (inScope(window - 1))
-        selected.set(window - 1, result => result?.hits === hits)
-    }
+    for (const [id, hits] of fleetFlags(JSON.parse(text)))
+      if (inScope(id)) selected.set(id, result => result?.hits === hits)
     return selected
   } catch {
     throw Error("Invalid VERIFY_FLEET. Use a fleet-report.mjs summary up to 1 MiB.")

@@ -6029,6 +6029,65 @@ test(
         await p.close()
       },
     )
+    await t.test("fleet summary selects outstanding first repeats in the star cloud", async () => {
+      const { fleetReport } = await import("./fleet-report.mjs")
+      const { slice } = await import("./data.mjs")
+      const { analyze } = await import("./science.mjs")
+      const p = await page(390, 844)
+      const before = reviews.length
+      const player = "Checker"
+      const runs = [2, 6, 10, 14].map(id => ({
+        id, player: "Source", probe: "Original", points: 10, at: id,
+        result: analyze(slice(id), id),
+      }))
+      const log = runs.slice(0, 3).map(({ id, result }) => JSON.stringify({
+        version: 1, event: "validated", window: id + 1, host: "HIP 35136",
+        points: 10, hits: result.hits, stoppedOnFlag: false,
+      })).join("\n")
+      const summary = fleetReport([log])
+      assert.equal(summary.flaggedWindows, 3)
+      runs.push({ ...runs[0], player: "Other", points: 25 })
+      const active = [{ id: 6, player: "Other", probe: "Busy", expires: Date.now() + 60000 }]
+      const claims = [], submitted = []
+      await p.route(origin + "/api/state", r => r.fulfill({ json: {
+        player, runs, active, reviews: [], leaderboard: [], firstRepeatClaims: true,
+      } }))
+      await p.route(origin + "/api/claim", r => {
+        const body = r.request().postDataJSON()
+        claims.push(body)
+        return r.fulfill({ json: { id: body.firstRepeatId, player, probe: body.probe,
+          expires: Date.now() + 60000 } })
+      })
+      await p.route(origin + "/api/submit", r => {
+        const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+        submitted.push(row.id)
+        runs.push(row)
+        return r.fulfill({ json: row })
+      })
+      await p.goto(origin)
+      await p.getByLabel("Autonomous scan targets").selectOption("Registry")
+      const input = p.getByLabel("Registry for automatic repeats")
+      const upload = data => input.setInputFiles({
+        name: "fleet.json", mimeType: "application/json",
+        buffer: Buffer.from("\ufeff" + JSON.stringify(data), "utf16le"),
+      })
+      const start = p.getByText("Auto scan", { exact: true })
+      const bad = structuredClone(summary)
+      bad.flagsWithoutLoggedRepeat[2].hits++
+      await upload(bad)
+      await p.getByText(/Fleet summary differs/).waitFor()
+      assert.ok(await start.isDisabled())
+      await upload(summary)
+      await p.getByText(/3 flags from fleet summary · 1 eligible/).waitFor()
+      assert.ok(await p.getByLabel("First repeats only").isChecked())
+      assert.deepEqual(claims, [])
+      await start.click()
+      await p.getByText(/3 flags from fleet summary · 0 eligible/).waitFor()
+      assert.deepEqual(claims.map(c => c.firstRepeatId), [10])
+      assert.deepEqual(submitted, [10])
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test(
       "exclusive repeats survive presets, skip competing claims and stop on an older network",
       async () => {
