@@ -328,6 +328,30 @@ function guestName(pilots) {
   while (pilots.has(name))
   return name
 }
+const pilotCapacity = 5000
+// Only reclaim empty, unreachable guest placeholders when an incoming
+// pilot needs room. Run inside each conditional write attempt so a racing
+// claim, session or contribution protects the pilot on retry.
+function emptyGuests(data, incoming = 0) {
+  const needed = data.pilots.length + incoming - pilotCapacity
+  if (needed <= 0) return []
+  const retained = new Set()
+  for (const rows of [data.sessions, data.active, data.runs, data.reviews])
+    for (const row of rows) retained.add(row.player)
+  const available = []
+  for (const pilot of data.pilots) {
+    if (!retained.has(pilot.name) && Object.keys(pilot).length === 1 &&
+        /^Pilot-[a-f0-9]{10}$/.test(pilot.name)) available.push(pilot)
+    if (available.length === needed) break
+  }
+  return available
+}
+function fitPilots(data, available) {
+  const needed = data.pilots.length - pilotCapacity
+  if (needed <= 0) return
+  const replaced = new Set(available.slice(0, needed))
+  data.pilots = data.pilots.filter(pilot => !replaced.has(pilot))
+}
 
 // Each snapshot object is scoped to one deployment store. Only overlapping
 // requests within this instance can share a write. Other instances still
@@ -367,6 +391,7 @@ async function commitWork(store, refs, jobs) {
     data.active = data.active.filter((r) => r.expires > now)
     data.sessions = data.sessions.filter((s) => s.expires > now)
     data.limits = data.limits.filter((r) => r.end > now)
+    const available = emptyGuests(data, jobs.filter(job => job.action === "pilot" && job.key === anonymous).length)
     const sessions = new Map(data.sessions.map((s) => [s.token, s.player]))
     const pilots = new Map(data.pilots.map((p) => [p.name, p]))
     let changed = false
@@ -375,7 +400,7 @@ async function commitWork(store, refs, jobs) {
         // Only cookie-free guest requests enter this branch. Each gets its
         // own secret, discarded along with the reply if the write loses.
         if (action === "pilot" && key === anonymous) {
-          if (data.pilots.length >= 5000)
+          if (data.pilots.length >= pilotCapacity + available.length)
             return { result: { error: "Beta capacity reached." }, status: 503 }
           checkLimit(data, false, ip, now)
           const player = guestName(pilots)
@@ -403,6 +428,7 @@ async function commitWork(store, refs, jobs) {
       }
     })
     if (!changed) return replies
+    fitPilots(data, available)
     const { modified } = await store.setJSON(
       "network",
       data,
@@ -589,7 +615,8 @@ export async function shared(store, request, action, refs, ip, cache) {
           ]
         } else return send({ error: "Unknown request." }, 404)
       }
-      if (data.pilots.length > 5000) {
+      if (data.pilots.length > pilotCapacity) fitPilots(data, emptyGuests(data))
+      if (data.pilots.length > pilotCapacity) {
         headers.delete("Set-Cookie")
         return send({ error: "Beta capacity reached." }, 503)
       }

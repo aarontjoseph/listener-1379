@@ -1537,6 +1537,61 @@ test("guest bursts isolate cookies, retry first creation and enforce shared limi
   assert.ok(full.every((r) => r.status === 503 && !r.cookie))
   assert.equal(attempts, 4)
 })
+test("capacity reuses only abandoned empty guests and rechecks contributions after a write conflict", async () => {
+  const name = i => "Pilot-" + i.toString(16).padStart(10, "0")
+  const expires = Date.now() + 60000
+  let data = {
+    pilots: Array.from({ length: 5000 }, (_, i) => ({ name: i < 10 ? name(i) : "Member" + i })),
+    sessions: [
+      { player: name(0), token: "live", expires },
+      { player: name(7), token: "expired", expires: 1 },
+    ],
+    active: [{ id: 1, player: name(1), expires }],
+    runs: [{ id: 2, player: name(2), points: 10 }],
+    reviews: [{ id: 3, player: name(3), followup: "Repeat observation" }],
+    limits: [],
+  }
+  data.pilots[4].team = "KEEP"
+  data.pilots[5].hash = "registered"
+  data.pilots[6].futureMetadata = true
+  let version = 0
+  const store = {
+    async getWithMetadata() {
+      return { etag: "v" + version, data: structuredClone(data) }
+    },
+    async setJSON(_, next, options) {
+      assert.equal(options.onlyIfMatch, "v" + version++)
+      assert.equal(next.pilots.length, 5000)
+      if (version === 1) {
+        data.runs.push({ id: 7, player: name(7), points: 10 })
+        return { modified: false }
+      }
+      data = structuredClone(next)
+      return { modified: true }
+    },
+  }
+  const join = cache => shared(store, new Request("https://listener.test/api/pilot", {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  }), "pilot", references, "127.0.0.1", cache)
+  const original = structuredClone(data)
+  const first = await join()
+  assert.equal(first.status, 200)
+  assert.equal(version, 2)
+  assert.ok(data.pilots.some(p => p.name === name(9)))
+  const cache = {}
+  const burst = await Promise.all([join(cache), join(cache)])
+  assert.deepEqual(burst.map(r => r.status), [200, 503])
+  assert.equal(burst[1].headers.get("set-cookie"), null)
+  assert.equal(version, 3)
+  assert.deepEqual(data.pilots.slice(0, 8), original.pilots.slice(0, 8))
+  assert.ok(!data.pilots.some(p => p.name === name(8) || p.name === name(9)))
+  assert.deepEqual(data.runs, [...original.runs, { id: 7, player: name(7), points: 10 }])
+  assert.deepEqual(data.active, original.active)
+  assert.deepEqual(data.reviews, original.reviews)
+  assert.equal(data.sessions.length, 3)
+  assert.equal((await join()).status, 503)
+  assert.equal(version, 3)
+})
 test("full network does not issue an uncommitted guest cookie", async () => {
   const store = {
     async getWithMetadata() {
