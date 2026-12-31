@@ -760,6 +760,7 @@ import {
   fittingReviews,
   reserveSize,
   withAllocation,
+  reviewLock,
   watchSessionExpiry,
   readProviderReview,
   ChatReviewError,
@@ -1614,7 +1615,7 @@ export function useSurvey(
       throw Error("Budget tracking needs a secure browser with Web Locks.")
     const id = report.windowId
     const key = logKey + ":review:" + (id ?? s.hostname)
-    return navigator.locks.request(key, { signal }, async () => {
+    return reviewLock(key, { ...approval, sessionExpiresAt: config.expiresAt }, signal, async () => {
       signal.throwIfAborted()
       const log = readLog()
       if (id === undefined ? log[s.hostname]?.ai : reviewedWindow(log, id))

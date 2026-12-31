@@ -3669,6 +3669,43 @@ test(
           await p.close()
         },
       )
+    await t.test("year rollover removes waiting AI reviews without waiting for a sibling lock", async () => {
+      const p = await page(390, 844)
+      const before = reviews.length
+      await p.clock.setFixedTime(new Date(2026, 11, 31, 23, 59, 50))
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText(/ChatGPT connected/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      await p.getByText("Enable automatic reviews", { exact: true }).click()
+      await p.getByLabel("Include enabled AI reviews").check()
+      await p.getByLabel("1 parallel probes").click()
+      await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+      await p.evaluate(() => {
+        void navigator.locks.request("ledger:ChatGPT",
+          () => new Promise(resolve => { window.unlock = resolve }))
+      })
+      await p.getByText("Auto scan", { exact: true }).click()
+      await p.waitForFunction(async () =>
+        (await navigator.locks.query()).pending.some(l => l.name === "ledger:ChatGPT"))
+      await p.clock.setFixedTime(new Date(2027, 0, 1, 0, 0, 2))
+      await p.evaluate(() => window.dispatchEvent(new Event("pageshow")))
+      await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+      const budget = await p.evaluate(async () => {
+        const { held, pending } = await navigator.locks.query()
+        return {
+          held: held.filter(l => l.name === "ledger:ChatGPT").length,
+          waiting: pending.filter(l => l.name === "ledger:ChatGPT").length,
+          ledger: localStorage.getItem("ledger:ChatGPT"),
+        }
+      })
+      assert.deepEqual(budget, { held: 1, waiting: 0, ledger: null })
+      assert.equal(await p.getByLabel("Include enabled AI reviews").count(), 0)
+      await p.evaluate(() => window.unlock())
+      await p.getByText("AI setup", { exact: true }).click()
+      assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test(
       "local midnight ends AI consent, preserves the last receipt and lets numerical scans finish",
       async () => {

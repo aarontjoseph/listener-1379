@@ -38,6 +38,53 @@ export function watchSessionExpiry(expiresAt: number, expire: () => void) {
 
 export const dayKey = (date = new Date()) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-")
+
+// Leave a sleeping tab's lock queue when consent expires. The deadline
+// applies only while waiting. Sent requests can still supply a receipt.
+export async function reviewLock<T>(
+  key: string, approval: Approval, parent: AbortSignal, run: () => Promise<T>,
+): Promise<T> {
+  const expired = new AbortController()
+  const signal = AbortSignal.any([parent, expired.signal])
+  const session = approval.provider === "ChatGPT" ? approval.sessionExpiresAt : undefined
+  let timer: number | undefined
+  function check() {
+    const now = new Date()
+    if (dayKey(now) !== approval.day)
+      expired.abort(Error("New day. Enable reviews again."))
+    else if (session !== undefined && !(session > Date.now()))
+      expired.abort(Error("ChatGPT session expired. Sign in again to enable reviews."))
+    else if (typeof window !== "undefined") {
+      window.clearTimeout(timer)
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = window.setTimeout(check,
+        Math.min(midnight.getTime(), session ?? Infinity) - now.getTime())
+    }
+  }
+  function stop() {
+    if (typeof window === "undefined") return
+    window.clearTimeout(timer)
+    window.removeEventListener("focus", check)
+    window.removeEventListener("pageshow", check)
+    document.removeEventListener("visibilitychange", check)
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", check)
+    window.addEventListener("pageshow", check)
+    document.addEventListener("visibilitychange", check)
+  }
+  try {
+    check()
+    signal.throwIfAborted()
+    return await navigator.locks.request(key, { signal }, () => {
+      stop()
+      signal.throwIfAborted()
+      return run()
+    })
+  } finally {
+    stop()
+  }
+}
 export function validPreference({ daily, percent }: Allowance) {
   return (
     Number.isSafeInteger(daily) &&
@@ -358,7 +405,7 @@ async function dispatch<T extends { tokens?: number }>(
   const key = ledgerKey(provider)
   if (!navigator.locks)
     throw Error("Budget tracking needs a secure browser with Web Locks.")
-  return navigator.locks.request(key, { signal }, async () => {
+  return reviewLock(key, approval, signal, async () => {
     signal.throwIfAborted()
     // Another tab may have held the lock past the end of a timed scan.
     if (approval.expired?.()) throw Error("Scan time limit reached.")
