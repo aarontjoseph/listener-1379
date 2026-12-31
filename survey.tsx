@@ -3425,16 +3425,41 @@ function FitReviewLimit({ a, fits, total }: {
     </button>
   )
 }
+// Use the preview's existing order, including the largest-first bound for
+// parallel probes. The daily and run limits apply to the same tokens.
+function ReviewShortfall({ plan, fits, daily, limit, batch = false }: {
+  plan: readonly { reserve: number }[]
+  fits: number
+  daily: number
+  limit: number
+  batch?: boolean
+}) {
+  if (fits >= plan.length) return null
+  const needed = plan.slice(0, fits + 1).reduce((sum, row) => sum + row.reserve, 0)
+  const dailyGap = needed - daily
+  const limitGap = limit ? needed - limit : 0
+  if (dailyGap <= 0 && limitGap <= 0) return null
+  const tokens = (n: number) => n.toLocaleString() + (n === 1 ? " token" : " tokens")
+  return (
+    <p role="status" aria-label="Review budget shortfall">
+      {fits === 0 ? (batch ? "The next review needs " : "The first estimate needs ") : "Estimates 1–" + (fits + 1) + " need "}
+      {tokens(needed)} in total.{" "}
+      {dailyGap > 0 && <>Daily allocation is short by {tokens(dailyGap)}. </>}
+      {limitGap > 0 && <>{batch ? "Batch" : "Run"} budget is short by {tokens(limitGap)}. </>}
+      {dailyGap > 0 && limitGap > 0 && "Both limits apply to the same tokens."}
+    </p>
+  )
+}
 function RadioReviewEstimate({
   a,
   filter,
-  balance,
+  daily,
   hipPrompts,
   savePrompts,
 }: {
   a: Controls
   filter: ReviewFilter
-  balance: number
+  daily: number
   hipPrompts: HipPrompts
   savePrompts: (prompts: HipPrompts) => void
 }) {
@@ -3478,6 +3503,7 @@ function RadioReviewEstimate({
     Math.min(a.scanLimit || Infinity, a.reviewLimit || Infinity),
   )
   const total = capped.reduce((sum, row) => sum + row.reserve, 0)
+  const balance = Math.min(daily, a.runTokenLimit || Infinity)
   const fits = fittingReviews(capped, balance, 0)
   const firstPass = a.scanMode === "Radio" || a.scanMode === "Priority"
   return (
@@ -3490,6 +3516,7 @@ function RadioReviewEstimate({
             {total.toLocaleString()} tokens estimated, largest prompts first.
             {fits < capped.length && " Only " + fits + " fit in that order."}
           </p>
+          <ReviewShortfall plan={capped} fits={fits} daily={daily} limit={a.runTokenLimit} />
           {!firstPass && !pending.length && a.scanMode !== "Watch" && (
             <FitReviewLimit a={a} fits={fits} total={capped.length} />
           )}
@@ -4966,10 +4993,8 @@ export function Survey({
               : true,
         )
     : []
-  const runBalance = Math.min(
-    planBeforeApproval ? remaining : a.credits,
-    a.runTokenLimit || Infinity,
-  )
+  const dailyBalance = planBeforeApproval ? remaining : a.credits
+  const runBalance = Math.min(dailyBalance, a.runTokenLimit || Infinity)
   // Parallel probes can finish in any order. Budget for the largest eligible
   // prompts up to the review cap, not just the first probes to launch.
   function plannedReserve(target: Star) {
@@ -5099,7 +5124,7 @@ export function Survey({
           hipPrompts={hipPrompts}
           savePrompts={next => setHipPrompts(previous => new Map([...previous, ...next]))}
           filter={selectedFilter}
-          balance={runBalance}
+          daily={dailyBalance}
         />
       )}
       {previewPlanets &&
@@ -5146,6 +5171,7 @@ export function Survey({
                 )}
               </p>
             )}
+            <ReviewShortfall plan={estimatedRun} fits={runFits} daily={dailyBalance} limit={a.runTokenLimit} />
             {!unknownReserves && (
               <FitReviewLimit a={a} fits={runFits} total={estimatedRun.length} />
             )}
@@ -7147,16 +7173,13 @@ export function Survey({
                           </pre>
                         </details>
                       )}
-                      {missing > 0 && (
-                        <p role="status">
-                          The next review needs {missing.toLocaleString()} more
-                          tokens than{" "}
-                          {batchBudget && batchBudget < remaining
-                            ? "the batch budget"
-                            : "today's remaining allocation"}
-                          .
-                        </p>
-                      )}
+                      <ReviewShortfall
+                        plan={planned.length ? planned : [{ reserve: nextReserve }]}
+                        fits={fits}
+                        daily={remaining}
+                        limit={batchBudget}
+                        batch
+                      />
                       <label>
                         Maximum reviews
                         <input
