@@ -30,7 +30,7 @@ import {
   trajectory,
   orbitChecks,
   orbitReportLimit,
-  reproduceOrbit,
+  reproduceOrbitBatch,
   timeSeries,
   simultaneousPulses,
   pulseOmissions,
@@ -525,17 +525,24 @@ function Drifter({ ReviewPanel }: ReviewProps) {
   const [angle, setAngle] = useState(90)
   const [index, change] = useState(0)
   const [verification, inform] = useState("")
+  const [comparison, compare] = useState<ReturnType<typeof reproduceOrbitBatch>>()
   const attempt = useRef(0)
-  async function verify(file?: File) {
+  async function verify(files: File[]) {
     const id = ++attempt.current
-    if (!file) return inform("")
-    if (file.size > orbitReportLimit) return inform("Choose an orbit report up to 32 KiB.")
+    compare(undefined)
+    if (!files.length) return inform("")
+    if (files.length > 241 || files.some(file => file.size > orbitReportLimit))
+      return inform("Choose up to 241 orbit reports of at most 32 KiB each.")
     inform("Checking orbit geometry…")
     try {
-      const checked = reproduceOrbit(await file.text())
+      const texts = await Promise.all(files.map(file => file.text()))
       if (id !== attempt.current) return
-      setAngle(checked.angleDeg)
-      inform("Reproduced three paths and eight uncertainty checks at " + checked.angleDeg + "° from the same JPL solution.")
+      const checked = reproduceOrbitBatch(texts)
+      setAngle(checked.anglesDeg[0])
+      compare(checked)
+      inform(checked.anglesDeg.length === 1
+        ? "Reproduced three paths and eight uncertainty checks at " + checked.anglesDeg[0] + "° from the same JPL solution."
+        : "Reproduced all 11 positions at each of " + checked.anglesDeg.length + " distinct angles.")
     } catch {
       if (id === attempt.current)
         inform("Could not reproduce this orbit report. Check the solution, angle and calculations.")
@@ -655,6 +662,7 @@ function Drifter({ ReviewPanel }: ReviewProps) {
           onChange={(e) => {
             attempt.current++
             inform("")
+            compare(undefined)
             setAngle(Number(e.target.value))
           }}
         />
@@ -697,13 +705,30 @@ function Drifter({ ReviewPanel }: ReviewProps) {
       <button onClick={download}>Download orbit checks</button>
       <details>
         <summary>Reproduce a Drifter report</summary>
-        <p>Check a local download against solution 16. A match opens its angle.</p>
-        <input type="file" accept=".json,application/json" aria-label="Drifter report"
+        <p>Check up to 241 downloads against solution 16. The smallest verified angle opens first.</p>
+        <input type="file" multiple accept=".json,application/json" aria-label="Drifter report"
+          style={{ maxWidth: "100%" }}
           onChange={e => {
-            void verify(e.target.files?.[0])
+            void verify(Array.from(e.target.files ?? []))
             e.target.value = ""
           }} />
         {verification && <p role="status">{verification}</p>}
+        {comparison && (
+          <>
+            <p>
+              Nominal radius {comparison.nominalRadiusRangeAU.map(n => n.toFixed(6)).join(" to ")} AU.
+              {" "}Opposite-angle pairs {comparison.oppositePairs} · Duplicate reports {comparison.duplicates}.
+              {" "}All positions use the same observation set.
+            </p>
+            {comparison.anglesDeg.length > 1 && (
+              <label>Verified angle
+                <select value={angle} onChange={e => setAngle(Number(e.target.value))}>
+                  {comparison.anglesDeg.map(n => <option key={n} value={n}>{n}°</option>)}
+                </select>
+              </label>
+            )}
+          </>
+        )}
       </details>
       <p>
         Solar two-body approximation in the orbital plane. Rings are spaced by 1

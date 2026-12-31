@@ -9280,6 +9280,25 @@ test(
         await open(report)
         await p.getByText(/Reproduced three paths and eight uncertainty checks at -120°/).waitFor()
         assert.equal(await slider.inputValue(), "-120")
+        const { orbitChecks } = await import("./methods.ts")
+        const batch = rows => p.getByLabel("Drifter report", { exact: true }).setInputFiles(
+          rows.map((row, i) => ({
+            name: "PRIVATE-" + i + ".json", mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(row)),
+          })),
+        )
+        await batch([orbitChecks(120), report, orbitChecks(0), report])
+        await p.getByText(/Reproduced all 11 positions at each of 3 distinct angles/).waitFor()
+        await p.getByText(/Opposite-angle pairs 1 · Duplicate reports 1/).waitFor()
+        const verified = p.getByLabel("Verified angle")
+        await verified.selectOption("120")
+        assert.equal(await slider.inputValue(), "120")
+        await batch([report, { ...report, angleDeg: 0 }])
+        await p.getByText(/Could not reproduce this orbit report/).waitFor()
+        assert.equal(await verified.count(), 0)
+        assert.equal(await slider.inputValue(), "120")
+        await open(report)
+        await p.getByText(/Reproduced three paths and eight uncertainty checks at -120°/).waitFor()
         assert.deepEqual(writes, [])
         const sent = []
         await p.route(origin + "/api/chat/review", r => {

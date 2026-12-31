@@ -233,6 +233,8 @@ import {
   trajectory,
   orbitChecks,
   reproduceOrbit,
+  checkOrbitGeometry,
+  reproduceOrbitBatch,
   pulse,
   timeSeries,
   coincidences,
@@ -522,6 +524,37 @@ test("Afterglow ranks conservative color bounds and rejects ambiguous or incompl
     wiseHeader + "\n" + (example + "\n").repeat(5001),
   ])
     assert.throws(() => screenInfrared(text))
+})
+test("Drifter checks geometry separately and merges only fully verified reports offline", async t => {
+  const altered = orbitChecks(90)
+  altered.checks[1].corners[3].yAU *= -1
+  assert.throws(() => checkOrbitGeometry(altered), /geometry mismatch/)
+  const base = orbitChecks(-120)
+  base.hypothetical[0].inverseAxisPerAU = 1
+  assert.throws(() => checkOrbitGeometry(base), /geometry mismatch/)
+  const texts = [90, -90, 0, 90].map(n => JSON.stringify(orbitChecks(n)))
+  const summary = reproduceOrbitBatch(texts)
+  assert.deepEqual(summary.anglesDeg, [-90, 0, 90])
+  assert.equal(summary.oppositePairs, 1)
+  assert.equal(summary.duplicates, 1)
+  assert.deepEqual(summary.nominalRadiusRangeAU, [orbitChecks(0).nominal.radiusAU, orbitChecks(90).nominal.radiusAU])
+  assert.throws(() => reproduceOrbitBatch([]))
+  assert.throws(() => reproduceOrbitBatch(Array(242).fill(texts[0])))
+  assert.throws(() => reproduceOrbitBatch([...texts, JSON.stringify(altered)]))
+  const dir = mkdtempSync(join(tmpdir(), "listener-orbit-"))
+  const paths = texts.map((_, i) => join(dir, "PRIVATE-" + i + ".json"))
+  t.after(() => { for (const file of paths) unlinkSync(file); rmdirSync(dir) })
+  paths.forEach((file, i) => writeFileSync(file, texts[i]))
+  const invoke = () => promisify(execFile)(process.execPath, ["verify-evidence.mjs", "--drifter", ...paths],
+    { windowsHide: true, timeout: 5000 })
+  assert.deepEqual(JSON.parse((await invoke()).stdout), summary)
+  writeFileSync(paths[3], JSON.stringify(altered))
+  await assert.rejects(invoke(), e => {
+    assert.equal(e.code, 1)
+    assert.equal(e.stdout, "")
+    assert.doesNotMatch(e.stderr, /PRIVATE/)
+    return true
+  })
 })
 test("Drifter replay validates all angles, source fields, bounds and individual corners", () => {
   for (let i = -120; i <= 120; i++) {

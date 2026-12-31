@@ -2,7 +2,22 @@ import { readFileSync, statSync } from "node:fs"
 import { replay, replayPacket, packetLimit, replayBatch } from "./replay.mjs"
 
 const [recordFile, observationFile] = process.argv.slice(2)
-if (recordFile === "--afterglow") {
+if (recordFile === "--drifter") {
+  try {
+    const { orbitReportLimit, reproduceOrbitBatch } = await import("./methods.ts")
+    const files = process.argv.slice(3)
+    if (!files.length || files.length > 241) throw Error()
+    const texts = files.map(file => {
+      const stat = statSync(file)
+      if (!stat.isFile() || stat.size > orbitReportLimit) throw Error()
+      return readFileSync(file, "utf8")
+    })
+    console.log(JSON.stringify(reproduceOrbitBatch(texts), null, 2))
+  } catch {
+    console.error("Could not reproduce Drifter geometry. Supply 1 to 241 unchanged reports up to 32 KiB each.")
+    process.exitCode = 1
+  }
+} else if (recordFile === "--afterglow") {
   try {
     const { infraredLimit, checkInfrared } = await import("./afterglow.mjs")
     const { screenInfrared } = await import("./methods.ts")

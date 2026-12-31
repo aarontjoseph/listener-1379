@@ -332,7 +332,42 @@ export function reproduceOrbit(text: string) {
           derived || ["radiusAU", "xAU", "yAU"].includes(key)))
   }
   if (!matches(saved, expected)) throw Error("Orbit report differs")
+  checkOrbitGeometry(expected)
   return expected
+}
+// Reconstruct the reciprocal radius from the half-angle identity, without
+// calling the forward conic sampler. Check the direction separately.
+export function checkOrbitGeometry(report: ReturnType<typeof orbitChecks>) {
+  const theta = report.angleDeg * Math.PI / 180
+  const c2 = Math.cos(theta / 2) ** 2
+  const s2 = Math.sin(theta / 2) ** 2
+  const points = [report.nominal, ...report.hypothetical,
+    ...report.checks.flatMap(check => check.corners)]
+  for (const p of points) {
+    const r = 1 / (c2 / p.qAU + s2 * p.inverseAxisPerAU / (1 + p.e))
+    if (!(r > 0 && Math.abs(r - p.radiusAU) <= 1e-12 &&
+        Math.abs(Math.hypot(p.xAU, p.yAU) - r) <= 1e-12 &&
+        Math.abs(Math.atan2(p.yAU, p.xAU) - theta) <= 1e-12))
+      throw Error("Orbit geometry mismatch")
+  }
+}
+export function reproduceOrbitBatch(texts: readonly string[]) {
+  if (!texts.length || texts.length > 241) throw Error("Choose 1 to 241 reports")
+  const rows = new Map<number, number>()
+  for (const text of texts) {
+    const report = reproduceOrbit(text)
+    rows.set(report.angleDeg, report.nominal.radiusAU)
+  }
+  const angles = [...rows.keys()].sort((a, b) => a - b)
+  return {
+    method: "drifter-geometry-1",
+    solution: originalOrbit.solution,
+    duplicates: texts.length - angles.length,
+    anglesDeg: angles,
+    oppositePairs: angles.filter(angle => angle > 0 && rows.has(-angle)).length,
+    nominalRadiusRangeAU: [Math.min(...rows.values()), Math.max(...rows.values())],
+    limits: "Same JPL solution at different angles. No independent observations or timing information.",
+  }
 }
 export function pulse(values: number[]) {
   if (values.length < 8 || !values.every(Number.isFinite))

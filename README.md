@@ -635,6 +635,8 @@ Open **Research lab → Drifter** to compare the published orbit of 1I / ‘Oumu
 
 For an optional interpretation, choose a path, then open **Request an AI review → Preview review prompt**. Only **Send for review** sends the locally calculated geometry and sensitivity ranges to the selected provider. The file and its name stay local. Changing the angle or path clears the private reply. These checks cannot establish composition or artificial origin.
 
+Select several reports together to compare up to 241 angles. Listener verifies each report before counting distinct angles, pairs on opposite sides of perihelion and the range of nominal radii. Use **Verified angle** to revisit an angle. Moving the slider leaves the comparison. The same check runs offline with `node verify-evidence.mjs --drifter inbound.json outbound.json`. A failed file prevents a partial summary. All angles describe the same JPL solution.
+
 ## Eclipse · Stellar dimming
 
 Choose **TESS** in the star cloud and select **Auto scan** to check systems missing TESS measurements. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.
