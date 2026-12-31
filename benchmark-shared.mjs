@@ -168,6 +168,35 @@ console.log({
   noNewRunsBytes: Buffer.byteLength(delta),
   oneNewRunBytes: Buffer.byteLength(appended),
 })
+const reviewed = JSON.parse(raw)
+reviewed.reviews = runs.map(({ id, player, at }) => ({
+  id, player, at, provider: "Ollama", model: "simulated", followup: "Instrument check",
+}))
+const viewStore = {
+  async getWithMetadata() { return { data: reviewed, etag: "reviewed" } },
+}
+async function comparePoll(worker) {
+  const request = new Request("https://benchmark.invalid/api/state", {
+    headers: {
+      "X-Listener-Runs": prefix.cursor,
+      ...(worker ? { "X-Listener-View": "worker" } : {}),
+    },
+  })
+  const response = await shared(viewStore, request, "state", refs, "127.0.0.1")
+  assert.equal(response.status, 200)
+  return response.text()
+}
+const browserPoll = await comparePoll(false)
+const workerPoll = await comparePoll(true)
+const { reviews, ...scheduling } = JSON.parse(browserPoll)
+assert.equal(reviews.length, runs.length)
+assert.deepEqual(JSON.parse(workerPoll), scheduling)
+console.log({
+  label: "No new runs with one follow-up per window",
+  reviews: reviews.length,
+  browserBytes: Buffer.byteLength(browserPoll),
+  workerBytes: Buffer.byteLength(workerPoll),
+})
 console.log(
   "Simulation excludes network latency, storage billing and function cold starts.",
 )

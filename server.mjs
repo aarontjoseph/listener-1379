@@ -17,6 +17,7 @@ const cadences = JSON.parse(archiveData)
 import { connection } from "./chatgpt.mjs"
 import { identity, scope, contains, claimId } from "./campaigns.mjs"
 import { community } from "./community.mjs"
+import { runIndex, workerPoll } from "./schedule.mjs"
 import { createServer } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { durableTables } from "./local-schema.mjs"
@@ -81,16 +82,17 @@ function networkSnapshot() {
   )
     .all()
     .map((r) => ({ ...r, result: JSON.parse(r.result) }))
+  const active = sql("SELECT * FROM leases").all()
   const shared = JSON.stringify({
     reviews: sql("SELECT * FROM reviews ORDER BY at DESC").all(),
-    active: sql("SELECT * FROM leases").all(),
+    active,
     runs,
     leaderboard,
     source,
     sha,
     method,
   })
-  snapshot = { key, shared: shared.slice(1) }
+  snapshot = { key, shared: shared.slice(1), runs, active }
   return snapshot
 }
 function throttle(ip, maximum = 20) {
@@ -196,10 +198,23 @@ export const server = createServer(async (req, res) => {
     }
     sql("DELETE FROM leases WHERE expires<=?").run(now)
     if (path === "/api/state") {
-      const { key, shared } = networkSnapshot()
+      const view = networkSnapshot()
+      const { key, shared } = view
+      const previous = req.headers["x-listener-runs"]
+      res.setHeader("Vary", "Cookie, X-Listener-Runs, X-Listener-View")
+      if (req.headers["x-listener-view"] === "worker" && /^(start|[a-f0-9]{64})$/.test(previous)) {
+        if (!view.prefixes) Object.assign(view, runIndex(view.runs))
+        const reply = workerPoll(view, {
+          player: player || "",
+          team: player ? sql("SELECT team FROM memberships WHERE player=?").get(player)?.team || "" : "",
+        }, previous, req.headers["if-none-match"])
+        if (reply.etag) res.setHeader("ETag", reply.etag)
+        if (reply.body) return send(reply.body)
+        res.writeHead(304)
+        return res.end()
+      }
       const etag = '"' + digest("first-repeat-" + key + "-" + (player || "")) + '"'
       res.setHeader("ETag", etag)
-      res.setHeader("Vary", "Cookie")
       if (req.headers["if-none-match"] === etag) {
         res.writeHead(304)
         return res.end()

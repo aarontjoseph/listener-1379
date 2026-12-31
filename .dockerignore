@@ -107,6 +107,7 @@
 !replay.d.mts
 !replay.mjs
 !routes.ts
+!schedule.mjs
 !science.d.mts
 !science.mjs
 !server.mjs

@@ -949,6 +949,10 @@ test("CPU watch receives only new measurements after an idle shared-network poll
   const timer = t.mock.method(timers, "setTimeout", async (ms) => {
     assert.equal(ms, 60000)
     assert.ok(++waits <= 3)
+    if (waits === 2) {
+      data.reviews.push({ id: 2, player: "Original", followup: "Instrument check" })
+      version++
+    }
     if (waits === 3) {
       data.active = []
       data.runs.push(row(288))
@@ -968,6 +972,9 @@ test("CPU watch receives only new measurements after an idle shared-network poll
     assert.ok(["state", "claim", "submit"].includes(action))
     const res = await shared(store, new Request(url, options), action, references, "127.0.0.1")
     if (action === "state") {
+      assert.equal(options.headers["X-Listener-View"], "worker")
+      assert.match(res.headers.get("vary"), /X-Listener-View/)
+      if (res.status === 200) assert.equal("reviews" in await res.clone().json(), false)
       transfers.push(res.status === 304 ? "unchanged" : (await res.clone().json()).runs.length)
     }
     return res

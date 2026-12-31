@@ -1508,6 +1508,20 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal((await second("claim", job)).id, 2)
   assert.equal((await second("submit", task)).points, 25)
   assert.equal((await a("state")).leaderboard.length, 2)
+  const pollWorker = (cursor, tag = "") => fetch(base + "state", { headers: {
+    "X-Listener-Runs": cursor, "X-Listener-View": "worker", "If-None-Match": tag,
+  } })
+  const initialPoll = await pollWorker("start")
+  assert.equal(initialPoll.headers.get("etag"), null)
+  const initialView = await initialPoll.json()
+  assert.equal(initialView.runs.length, 2)
+  assert.equal(initialView.base, null)
+  assert.equal("reviews" in initialView, false)
+  assert.equal("leaderboard" in initialView, false)
+  const nextPoll = await pollWorker(initialView.cursor)
+  const workerTag = nextPoll.headers.get("etag")
+  assert.ok(workerTag)
+  assert.deepEqual((await nextPoll.json()).runs, [])
   const suggestion = {
     id: 2,
     provider: "Ollama",
@@ -1517,13 +1531,23 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.ok((await first("review", { ...suggestion, id: 1 })).error)
   await first("review", suggestion)
   assert.equal((await a("state")).reviews[0].followup, "Instrument check")
+  assert.equal((await pollWorker(initialView.cursor, workerTag)).status, 304)
+  const browser = await fetch(base + "state", { headers: { "If-None-Match": workerTag } })
+  assert.equal(browser.status, 200)
+  assert.equal((await browser.json()).reviews[0].followup, "Instrument check")
   const scans = await a("cadence/256")
   assert.equal(scans.length, 6)
   assert.equal((await a("claim", { id: 256, probe: "Voyager" })).id, 256)
+  const live = await pollWorker(initialView.cursor, workerTag)
+  assert.equal(live.status, 200)
+  assert.ok((await live.json()).active.some(r => r.id === 256))
   assert.equal(
     (await a("submit", { id: 256, result: compare(scans, 256) })).points,
     10,
   )
+  const added = await (await pollWorker(initialView.cursor, workerTag)).json()
+  assert.equal(added.base, initialView.cursor)
+  assert.deepEqual(added.runs.map(r => r.id), [256])
   const pair = [client(), client()]
   const assigned = await Promise.all(
     pair.map((c) => c("claim", { host: "51 Peg", probe: "Test" })),

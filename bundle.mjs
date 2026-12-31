@@ -5,7 +5,7 @@ import { manifest } from "./campaigns.mjs"
 // Explicit allowlist. Never package the checkout, database, credentials or local progress log.
 const files = `
 LICENSE README.md PLAN.md DECISIONS.md CONTRIBUTING.md
-netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs
+netlify.toml netlify/functions/network.mjs postgres.sql shared.mjs schedule.mjs
 hosted.mjs prepare-beta.mjs beta.test.mjs browser.test.mjs benchmark-shared.mjs benchmark-writes.mjs community.mjs workspace.ts
 .github/ISSUE_TEMPLATE/research-method.yml .github/pull_request_template.md
 Dockerfile .dockerignore .gitignore .gitattributes package.json package-lock.json tsconfig.json vite.config.mjs

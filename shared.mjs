@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto"
 import { isDeepStrictEqual, promisify } from "node:util"
 import { setTimeout as wait } from "node:timers/promises"
 import { nextPrimary } from "./cadence.mjs"
+import { runIndex, workerPoll } from "./schedule.mjs"
 import { scope, contains, claimId } from "./campaigns.mjs"
 const digest = (v) => createHash("sha256").update(v).digest("hex")
 const random = () => randomBytes(24).toString("hex")
@@ -14,14 +15,8 @@ function check(test, msg) {
 // Keep account hashes, passphrases and request counters out of the projection.
 function project(data, version, now) {
   const scores = new Map()
-  // Prefixes cover the complete public submission history, including ordering.
-  // A changed or repaired record forces a full refresh for affected clients.
-  const prefixes = new Map()
-  let cursor = digest("listener-runs-v1")
-  prefixes.set(cursor, 0)
+  const { prefixes, cursor } = runIndex(data.runs)
   for (const r of data.runs) {
-    cursor = digest(cursor + JSON.stringify(r))
-    prefixes.set(cursor, prefixes.size)
     const row = scores.get(r.player) || {
       player: r.player,
       runs: 0,
@@ -143,7 +138,12 @@ async function readState(store, request, headers, key, cache) {
   const identity = JSON.stringify({ ...account, firstRepeatClaims: true })
   const cursor = request.headers.get("x-listener-runs")
   const incremental = cursor === "start" || /^[a-f0-9]{64}$/.test(cursor)
-  headers.set("Vary", "Cookie, X-Listener-Runs")
+  headers.set("Vary", "Cookie, X-Listener-Runs, X-Listener-View")
+  if (incremental && request.headers.get("x-listener-view") === "worker") {
+    const reply = workerPoll(view, account, cursor, request.headers.get("if-none-match"))
+    if (reply.etag) headers.set("ETag", reply.etag)
+    return reply.body ? Response.json(reply.body, { headers }) : new Response(null, { status: 304, headers })
+  }
   const etag =
     '"' + digest(identity + view.digest + (incremental ? "-compact" : "")) + '"'
   const validator = request.headers.get("if-none-match")

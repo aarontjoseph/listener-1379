@@ -291,6 +291,7 @@ export async function work({
     const headers = { "Content-Type": "application/json", cookie }
     if (polling) {
       headers["X-Listener-Runs"] = previous?.cursor ?? "start"
+      headers["X-Listener-View"] = "worker"
       if (previous?.etag) headers["If-None-Match"] = previous.etag
     }
     const res = await fetch(target.origin + "/api/" + (polling ? "state" : action), {
