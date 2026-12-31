@@ -42,7 +42,22 @@ try {
     })
     return JSON.parse(stdout)
   }
+  // Measure response bodies from actual local workers, independently of
+  // the estimator. Keep only byte counts for the first pass.
+  const payloads = new Map()
+  function recordSize(req, res) {
+    const match = /^\/api\/cadence\/(\d+)$/.exec(req.url)
+    if (!match) return
+    const end = res.end
+    res.end = function (body, ...args) {
+      const number = Number(match[1]) + 1
+      payloads.set(number, (payloads.get(number) ?? 0) + Buffer.byteLength(body))
+      return end.call(this, body, ...args)
+    }
+  }
+  server.prependListener("request", recordSize)
   const initial = await preview()
+  assert.equal(payloads.size, 0)
   assert.equal(initial.systems.length, windows / 9)
   assert.ok(initial.systems.every((s) => s.measured === 0 && s.firstPasses === 9))
   assert.equal(initial.firstPasses, windows)
@@ -87,6 +102,16 @@ try {
     return runs
   }
   const first = await phase(false)
+  server.off("request", recordSize)
+  assert.equal(payloads.size, windows)
+  const measuredBytes = [...payloads.values()].reduce((a, b) => a + b, 0)
+  assert.equal(initial.forecast.observationBytes, measuredBytes)
+  for (const system of initial.forecast.systems) {
+    assert.equal(system.firstPassWindows.length, 9)
+    assert.equal(system.repeatWindows.length, 0)
+    assert.equal(system.observationBytes,
+      system.firstPassWindows.reduce((n, window) => n + payloads.get(window), 0))
+  }
   assert.equal(first.length, windows)
   assert.equal(new Set(first.map((r) => r.id)).size, windows)
   assert.ok(first.every((r) => r.points === 10))
@@ -176,6 +201,7 @@ try {
     JSON.stringify({
       processes,
       probesPerProcess: 3,
+      firstPassObservationBytes: measuredBytes,
       firstPasses: windows,
       flaggedWindows: flags,
       unmatchedWindows: unmatched.length,

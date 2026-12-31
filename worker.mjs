@@ -1,7 +1,7 @@
-import { count } from "./science.mjs"
+import { count, rows as powerRows, width as powerWidth } from "./science.mjs"
 import { createProbe } from "./compute.mjs"
 import { scope, contains, identity } from "./campaigns.mjs"
-import { hostFor, nextPrimary, parseRadioPlan, total } from "./cadence.mjs"
+import { hostFor, nextPrimary, parseRadioPlan, section, total } from "./cadence.mjs"
 import { pathToFileURL } from "node:url"
 import {
   existsSync,
@@ -433,18 +433,36 @@ export async function work({
     const available = firstPasses + repeats.length
     const freeSlots = freeProbes(state)
     const launchableNow = Math.min(freeSlots, limit, available)
-    // Simulate the first wave against this snapshot only. Each predicted
+    // Simulate the bounded run against this snapshot only. Each predicted
     // first pass counts toward host coverage before selecting the next one.
     // Keep the legacy next suggestion even when all pilot slots are busy.
     const forecast = []
-    for (let i = 0; i < Math.min(available, Math.max(1, launchableNow)); i++) {
+    const byHost = new Map()
+    let observationBytes = 0, cadences
+    for (let i = 0; i < Math.min(available, limit); i++) {
       const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range, allowed)
       if (id === undefined) throw Error("Inconsistent campaign coverage.")
       occupied.add(id)
+      const name = hostFor(id)
+      if (!byHost.has(name))
+        byHost.set(name, { host: name, firstPassWindows: [], repeatWindows: [], observationBytes: 0 })
+      const row = byHost.get(name)
+      const repeat = i < repeats.length
+      const windows = repeat ? row.repeatWindows : row.firstPassWindows
+      windows.push(id + 1)
+      // Mirror the server's uncompressed observation body. Only open the
+      // bundled archive when needed. Planning never fetches telescope data.
+      if (id >= count && !cadences)
+        cadences = (await import("./cadences.json", { with: { type: "json" } })).default
+      const bytes = id < count
+        ? powerRows * powerWidth * Float32Array.BYTES_PER_ELEMENT
+        : Buffer.byteLength(JSON.stringify(section(cadences, id)))
+      row.observationBytes += bytes
+      observationBytes += bytes
       forecast.push({
         window: id + 1,
-        host: hostFor(id),
-        task: i < repeats.length ? "repeat" : "first pass",
+        host: name,
+        task: repeat ? "repeat" : "first pass",
       })
     }
     return {
@@ -457,7 +475,8 @@ export async function work({
       systems,
       launchableNow,
       firstWave: forecast.slice(0, launchableNow),
-      eligibleWithinLimit: Math.min(limit, available),
+      eligibleWithinLimit: forecast.length,
+      forecast: { observationBytes, systems: [...byHost.values()] },
       next: forecast[0] ?? null,
     }
   }

@@ -2567,6 +2567,27 @@ test("CPU radio plans constrain forecasts, priority fallback and competing claim
   assert.deepEqual(stops, [275])
   assert.equal(downloads.includes(275), false)
 })
+test("worker plan forecasts all 400 windows with one snapshot and no observation requests", async t => {
+  let reads = 0
+  const origin = "http://127.0.0.1:5190"
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, origin + "/api/state")
+    assert.equal(options.method, "GET")
+    reads++
+    return Response.json({ player: "", active: [], runs: [] })
+  })
+  const plan = await work({ origin, plan: true, limit: 400, slots: 3 })
+  assert.equal(reads, 1)
+  const { systems, observationBytes } = plan.forecast
+  assert.equal(systems.length, 17)
+  assert.equal(plan.firstWave.length, 3)
+  assert.deepEqual(systems.flatMap(s => s.repeatWindows), [])
+  assert.deepEqual(systems.flatMap(s => s.firstPassWindows).sort((a,b) => a-b),
+    Array.from({ length: 400 }, (_, i) => i + 1))
+  const hip = systems.find(s => s.host === "HIP 35136")
+  assert.equal(hip.observationBytes, 256 * 273 * 256 * 4)
+  assert.equal(observationBytes, systems.reduce((sum, s) => sum + s.observationBytes, 0))
+})
 test("worker plans predict scoped work without creating pilots, taking leases or changing files", async (t) => {
   const origin = "http://127.0.0.1:5190"
   const dir = mkdtempSync(join(tmpdir(), "listener-plan-"))
@@ -2598,8 +2619,14 @@ test("worker plans predict scoped work without creating pilots, taking leases or
     const guest = await work(config)
     assert.equal(reads, 1)
     assert.deepEqual(readdirSync(dir), [])
+    const bytes = [262, 263, 258, 259].reduce((sum, id) =>
+      sum + Buffer.byteLength(JSON.stringify(section(cadences, id))), 0)
     assert.deepEqual(guest, {
       mode: "read-only",
+      forecast: { observationBytes: bytes, systems: [{
+        host: "51 Peg", firstPassWindows: [259, 260], repeatWindows: [263, 264],
+        observationBytes: bytes,
+      }] },
       session: "new guest",
       firstPasses: 4,
       repeatChecks: 2,
@@ -2641,6 +2668,7 @@ test("worker plans predict scoped work without creating pilots, taking leases or
     assert.equal(exact.next, null)
     assert.deepEqual(exact.firstWave, [])
     assert.equal(exact.eligibleWithinLimit, 0)
+    assert.deepEqual(exact.forecast, { observationBytes: 0, systems: [] })
     assert.deepEqual(exact.systems, [
       { ...guest.systems[0], firstPasses: 0, repeatChecks: 0 },
     ])
