@@ -436,6 +436,12 @@ Radio probes now compute each measurement twice using separate implementations b
 
 The portable ZIP includes the CPU worker. Run `node listener.mjs --check` to validate two separate archived windows in parallel using a temporary in-memory server. This also tests the local sign-in cookie exchange. The check leaves no pilot session or persistent scores and never posts to the public beta.
 
+For a cluster dashboard, use `node worker.mjs --jsonl` to **run the worker** and stream one JSON object per line on standard output. Use `--plan` separately for a read-only preview. Keep a separate stream per process. Version 1 omits pilot and team names, session details, file paths and raw errors. Keep standard error separate for local troubleshooting.
+
+- Each `validated` event records the one-based window number, host, points, hits and whether this result triggered the flag stop. The worker emits it after checking the receipt, before optional local exports.
+- `watch`, `busy`, `observation-limit` and `registry` describe scheduling and export activity. An observation limit can stop a worker before any windows are processed.
+- The last event reports `validatedWindows`, `firstPasses`, `repeatChecks` and `points` for this invocation. `finished` means the worker exited normally, even if fewer windows were available than requested. `drained` follows a graceful stop. `failed` and `cancelled` preserve counts for checked receipts and return a nonzero exit code. A missing terminal event means the stream is incomplete. Use the research registry to confirm credit after an interruption.
+
 For ongoing local work, start `node listener.mjs` and run `node worker.mjs` from another terminal in the extracted Listener folder. The default is one local window. Keep the worker session file private. The worker pilot is separate from your browser pilot. Set a different `WORKER_SESSION` filename when changing networks.
 
 To preview parallel work, set `PROBES=3` and `WINDOWS=3` and run `node worker.mjs --plan`. The `firstWave` list shows each available probe’s predicted window, star and task. With `VERIFY=priority`, eligible repeats come first and unsearched windows fill the remaining slots. The preview counts each predicted first pass toward that star’s coverage. If your pilot is already fully occupied, `firstWave` is empty and `next` can still suggest a target for later.

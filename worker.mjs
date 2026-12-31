@@ -74,6 +74,7 @@ export async function work({
   sessionFile,
   signal,
   finishSignal,
+  onValidated,
   log = console.log,
 } = {}) {
   const target = new URL(origin)
@@ -843,6 +844,15 @@ export async function work({
           (stopOnFlag === "unmatched" && comparison === "unmatched") ||
           (stopOnFlag === "no-control-100" && matchesRepeat(stopOnFlag, id, result)))
       if (trigger) halted = true
+      // A local export can fail after the server has credited the window.
+      // Report the checked receipt independently of optional file writes.
+      onValidated?.({
+        window: id + 1,
+        host: hostFor(id),
+        points,
+        hits: result.hits,
+        stoppedOnFlag: trigger,
+      })
       let replayFile
       if (replayDir && result.hits > 0) {
         try {
@@ -1021,6 +1031,29 @@ if (
   const controller = new AbortController()
   const finish = new AbortController()
   const graceful = process.env.FINISH_ON_STOP ?? "0"
+  const jsonl = process.argv.length === 3 && process.argv[2] === "--jsonl"
+  const totals = { validatedWindows: 0, firstPasses: 0, repeatChecks: 0, points: 0 }
+  // Emit only fields derived locally or checked against the measurement.
+  // Never forward raw worker logs, pilot names, paths or error messages.
+  const emit = (event, fields) =>
+    console.log(JSON.stringify({ version: 1, event, ...fields }))
+  function receipt(row) {
+    totals.validatedWindows++
+    totals.points += row.points
+    if (row.points === 10) totals.firstPasses++
+    else totals.repeatChecks++
+    emit("validated", row)
+  }
+  function progress(row) {
+    if (row.stoppedOnObservationBudget)
+      emit("observation-limit", {
+        observationBudget: row.observationBudget, chargedBytes: row.chargedBytes,
+      })
+    if (row.newFlagsOnly)
+      emit("watch", { excludedWindows: row.excludedWindows, pollSeconds: row.pollSeconds })
+    if (row.availableProbes === 0) emit("busy", {})
+    if (row.registryFile) emit("registry", { partial: !!row.partial })
+  }
   function stop() {
     if (graceful === "1" && !finish.signal.aborted) {
       finish.abort()
@@ -1038,12 +1071,13 @@ if (
   process.on("SIGTERM", stop)
   try {
     const plan = process.argv[2] === "--plan"
-    if (process.argv.length > 2 && (!plan || process.argv.length !== 3))
-      throw Error("Usage: node worker.mjs [--plan]")
+    if (process.argv.length > 2 && !jsonl && (!plan || process.argv.length !== 3))
+      throw Error("Usage: node worker.mjs [--plan | --jsonl]")
     if (!["0", "1"].includes(graceful))
       throw Error("Set FINISH_ON_STOP to 0 or 1.")
     const completed = await work({
       plan,
+      ...(jsonl ? { log: progress, onValidated: receipt } : {}),
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
       observationBudget: process.env.OBSERVATION_BYTES === undefined
@@ -1095,8 +1129,10 @@ if (
       finishSignal: finish.signal,
     })
     if (plan) console.log(JSON.stringify(completed, null, 2))
+    else if (jsonl) emit(finish.signal.aborted ? "drained" : "finished", totals)
     else console.log("Validated windows", completed)
   } catch (error) {
+    if (jsonl) emit(controller.signal.aborted ? "cancelled" : "failed", totals)
     console.error(controller.signal.aborted ? "Worker stopped." : error.message)
     process.exitCode = 1
   } finally {

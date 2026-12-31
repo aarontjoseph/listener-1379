@@ -96,6 +96,8 @@ for a new cadence flag with a hit free of control matches within 100 Hz.
 Set FIRST_REPEAT_ONLY=1 with VERIFY=1 to check flags awaiting their first
 repeat, or with VERIFY=priority to fill spare slots with first passes.
 Preview the selection with node worker.mjs --plan before claiming work.
+For machine-readable progress run node worker.mjs --jsonl instead. This
+starts real work. Capture standard output separately from diagnostics.
 Set TARGET_PLAN to a downloaded radio targets JSON file to use multiple
 bookmarked stars. Leave TARGET_STAR unset when using a plan.
 Set FLAG_REPLAY_DIR to an existing

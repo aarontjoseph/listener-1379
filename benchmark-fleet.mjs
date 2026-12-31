@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { registry } from "./registry.mjs"
-import { total } from "./cadence.mjs"
+import { hostFor, total } from "./cadence.mjs"
 import { count } from "./science.mjs"
 import { archiveMatch } from "./radio-review.ts"
 
@@ -19,6 +19,7 @@ delete process.env.SECURE_COOKIE
 const { server } = await import("./server.mjs")
 const directory = mkdtempSync(join(tmpdir(), "listener-fleet-"))
 const processes = 4
+const previousCounts = Array(processes).fill(0)
 const windows = total - count
 const run = promisify(execFile)
 try {
@@ -69,7 +70,7 @@ try {
   async function phase(verify, filter = "all", selection, firstOnly = false) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
-        run(process.execPath, ["worker.mjs"], {
+        run(process.execPath, ["worker.mjs", "--jsonl"], {
           windowsHide: true,
           timeout: 90000,
           // Do not inherit the volunteer's server, session path or provider secrets.
@@ -93,11 +94,37 @@ try {
       outcomes.every((o) => o.status === "fulfilled"),
       "A local CPU worker failed.",
     )
+    const reports = outcomes.map(({ value }) => {
+      const rows = value.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))
+      const end = rows.pop()
+      assert.equal(end.event, "finished")
+      const receipts = rows.filter(r => r.event === "validated")
+      const first = receipts.filter(r => r.points === 10).length
+      assert.deepEqual(end, {
+        version: 1, event: "finished", validatedWindows: receipts.length,
+        firstPasses: first, repeatChecks: receipts.length - first,
+        points: receipts.reduce((sum, r) => sum + r.points, 0),
+      })
+      return receipts
+    })
     const response = await fetch(origin + "/api/state", { redirect: "error" })
     assert.ok(response.ok)
     const { runs, active, leaderboard } = await response.json()
     assert.equal(active.length, 0)
     assert.equal(leaderboard.length, processes)
+    for (const [i, receipts] of reports.entries()) {
+      const actual = runs.filter(r => r.team === "FLEET-" + i)
+      const fresh = actual.slice(previousCounts[i])
+      previousCounts[i] = actual.length
+      assert.equal(receipts.length, fresh.length)
+      for (const row of fresh) {
+        assert.deepEqual(receipts.find(r => r.window === row.id + 1), {
+          version: 1, event: "validated", window: row.id + 1,
+          host: hostFor(row.id), points: row.points, hits: row.result.hits,
+          stoppedOnFlag: false,
+        })
+      }
+    }
     assert.ok(runs.every((r) => r.id >= count && r.id < total))
     assert.equal(new Set(runs.map((r) => r.probe)).size, runs.length)
     return runs

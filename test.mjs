@@ -3555,13 +3555,40 @@ test("continuous CPU workers wait out a competing pilot claim and retry the same
   }
   assert.equal(readFileSync(sessionFile, "utf8"), session)
 })
+test("CPU JSON Lines distinguishes a byte limit from a failed configuration without exposing paths", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-report-"))
+  t.after(() => rmdirSync(dir))
+  const invoke = windows => promisify(execFile)(process.execPath, ["worker.mjs", "--jsonl"], {
+    env: {
+      WORKER_SESSION: join(dir, "private.session"),
+      LISTENER_ORIGIN: "http://127.0.0.1:1",
+      TEAM_CODE: "PRIVATE",
+      WINDOWS: windows,
+      OBSERVATION_BYTES: "1",
+    },
+    timeout: 5000,
+    windowsHide: true,
+  })
+  const totals = { version: 1, validatedWindows: 0, firstPasses: 0, repeatChecks: 0, points: 0 }
+  const { stdout } = await invoke("1")
+  assert.deepEqual(stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)), [
+    { version: 1, event: "observation-limit", observationBudget: 1, chargedBytes: 0 },
+    { ...totals, event: "finished" },
+  ])
+  await assert.rejects(invoke("0"), error => {
+    assert.equal(error.code, 1)
+    assert.deepEqual(JSON.parse(error.stdout), { ...totals, event: "failed" })
+    return true
+  })
+  assert.deepEqual(readdirSync(dir), [])
+})
 test("CPU CLI graceful signal wakes idle polling and a second signal cancels", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "listener-idle-"))
   t.after(() => {
     for (const file of readdirSync(dir)) unlinkSync(join(dir, file))
     rmdirSync(dir)
   })
-  const invoke = (events, mode) => {
+  const invoke = (events, mode, structured = false) => {
     const mock = `
       globalThis.fetch = async (url, options) => {
         if (url.endsWith('/pilot')) return Response.json({player:'Idle'},
@@ -3578,10 +3605,11 @@ test("CPU CLI graceful signal wakes idle polling and a second signal cancels", a
         "--import",
         "data:text/javascript," + encodeURIComponent(mock),
         "worker.mjs",
+        ...(structured ? ["--jsonl"] : []),
       ],
       {
         env: {
-          WORKER_SESSION: join(dir, events.join("-") + mode + ".session"),
+          WORKER_SESSION: join(dir, events.join("-") + mode + structured + ".session"),
           WAIT_FOR_WORK: "1",
           FINISH_ON_STOP: mode,
         },
@@ -3593,6 +3621,14 @@ test("CPU CLI graceful signal wakes idle polling and a second signal cancels", a
   const { stdout, stderr } = await invoke(["SIGINT"], "1")
   assert.match(stdout, /Validated windows 0/)
   assert.match(stderr, /Stopping new claims/)
+  const emptyReport = { version: 1, validatedWindows: 0, firstPasses: 0, repeatChecks: 0, points: 0 }
+  const drained = await invoke(["SIGINT"], "1", true)
+  assert.deepEqual(JSON.parse(drained.stdout), { ...emptyReport, event: "drained" })
+  await assert.rejects(invoke(["SIGINT"], "0", true), error => {
+    assert.equal(error.code, 1)
+    assert.deepEqual(JSON.parse(error.stdout), { ...emptyReport, event: "cancelled" })
+    return true
+  })
   await assert.rejects(invoke(["SIGTERM", "SIGINT"], "1"), {
     code: 1,
     stderr: /Worker stopped/,
