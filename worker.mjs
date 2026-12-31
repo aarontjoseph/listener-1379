@@ -251,13 +251,28 @@ export async function work({
     return sizes.get(id)
   }
   const exhausted = Error("Observation budget reached.")
+  function stopForBudget(detail) {
+    if (budgetStop) return
+    halted = budgetStop = true
+    log({ stoppedOnObservationBudget: true, observationBudget, chargedBytes: charged, ...detail })
+  }
+  // Before a lease exists, only the smallest possible payload is known.
+  // Use that lower bound to avoid creating pilots or polling forever when
+  // even the cheapest window in the selected scope cannot fit.
+  let minimumBytes = Infinity
+  function affordableSlots() {
+    if (observationBudget === undefined) return slots
+    const possible = Math.floor((observationBudget - charged) / minimumBytes)
+    if (!possible) stopForBudget({ minimumObservationBytes: minimumBytes })
+    return Math.min(slots, possible)
+  }
   let capacity = slots
   // Only scheduling polls share a snapshot. Lost writes, lease cleanup and
   // registry exports always ask for a fresh, complete history.
   let snapshot
   async function attempt(action, body, cleanup) {
     // Finish leases already held, including any necessary receipt recovery.
-    if (action === "claim" && (halted || !capacity || !remainingMs()))
+    if (action === "claim" && (halted || !capacity || !remainingMs() || !affordableSlots()))
       return { id: null }
     // Debit synchronously before every attempt, including retries. A lost
     // response may already have transferred the full observation.
@@ -265,11 +280,7 @@ export async function work({
         (action.startsWith("data/") || action.startsWith("cadence/"))) {
       const bytes = observationSize(Number(action.split("/")[1]))
       if (budgetStop || bytes > observationBudget - charged) {
-        if (!budgetStop) {
-          halted = budgetStop = true
-          log({ stoppedOnObservationBudget: true, observationBudget,
-            chargedBytes: charged, nextObservationBytes: bytes })
-        }
+        stopForBudget({ nextObservationBytes: bytes })
         throw exhausted
       }
       charged += bytes
@@ -412,6 +423,14 @@ export async function work({
   // could make this pilot's previous flags eligible for self-verification.
   signal?.throwIfAborted()
   if (finishSignal?.aborted || (!plan && selection?.size === 0)) return 0
+  if (!plan && observationBudget !== undefined) {
+    for (let id = range.start; id < range.end; id++) {
+      if (!inScope(id) || (exact && id !== verifyWindow - 1) ||
+          (selection && !selection.has(id))) continue
+      minimumBytes = Math.min(minimumBytes, observationSize(id))
+    }
+    if (!Number.isFinite(minimumBytes) || !affordableSlots() || !remainingMs()) return 0
+  }
   function checkSupport(state) {
     if (firstRepeatOnly && state?.firstRepeatClaims !== true)
       throw Error("This server cannot confirm exclusive first repeats. Update the server or explicitly disable FIRST_REPEAT_ONLY.")
@@ -880,7 +899,7 @@ export async function work({
           reserved--
           return
         }
-        if (halted || reserved >= limit || !remainingMs()) return
+        if (halted || reserved >= limit || !remainingMs() || !affordableSlots()) return
         await waitForLaunch(1000)
       }
     } catch (error) {
@@ -918,13 +937,13 @@ export async function work({
   while (completed < limit && remainingMs()) {
     signal?.throwIfAborted()
     const outcomes = await Promise.allSettled(
-      Array.from({ length: Math.min(capacity, limit - completed) }, probeLoop),
+      Array.from({ length: Math.min(capacity, limit - completed, affordableSlots()) }, probeLoop),
     )
     failedProbe = outcomes.find((item) => item.status === "rejected")
     // All sibling probes have settled. Preserve their confirmed results
     // before propagating the error, without retrying any assignments.
     if (failedProbe) break
-    if (halted || !continuous || completed >= limit || !remainingMs()) break
+    if (halted || !continuous || completed >= limit || !remainingMs() || !affordableSlots()) break
     // All slots are now idle. Share one wake-up across the fleet.
     await waitForLaunch(60000)
     if (remainingMs()) {

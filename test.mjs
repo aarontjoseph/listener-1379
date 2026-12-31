@@ -2148,6 +2148,7 @@ test("CPU observation budget is shared across simultaneous probes and charged ag
   assert.equal(await work(config), 2)
   assert.equal(active.size, 0)
   assert.equal(reads, 2)
+  assert.equal(next, 2, "no third claim when the remaining bytes cannot cover another observation")
   assert.equal(logs.filter(row => row.stoppedOnObservationBudget).length, 1)
   assert.ok(logs.every(row => row.chargedBytes <= 2 * size))
   fail = true
@@ -2156,6 +2157,36 @@ test("CPU observation budget is shared across simultaneous probes and charged ag
   assert.equal(active.size, 0)
   assert.ok(logs.at(-1).stoppedOnObservationBudget)
   assert.equal(logs.at(-1).chargedBytes, size)
+})
+test("CPU budget preflight skips guest creation, team changes and idle waits below the scoped minimum", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-budget-"))
+  t.after(() => rmdirSync(dir))
+  let requests = 0
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++
+    throw Error("Unexpected network request.")
+  })
+  const logs = []
+  const config = {
+    origin: "http://127.0.0.1:5190", sessionFile: join(dir, "worker.session"),
+    team: "Fleet", slots: 3, log: row => logs.push(row),
+  }
+  const size = id => Buffer.byteLength(JSON.stringify(section(cadences, id)))
+  const hip = 273 * 256 * 4
+  const peg = Math.min(...Array.from({length: 9}, (_, i) => size(256 + i)))
+  for (const [settings, minimum] of [
+    [{ campaign: "hip35136-v1", continuous: true }, hip],
+    [{ host: "51 Peg", verify: true, continuous: true, newFlagsOnly: true, minutes: 3 }, peg],
+    [{ verify: true, verifyWindow: 263 }, size(262)],
+  ]) {
+    assert.equal(await work({ ...config, ...settings, observationBudget: minimum - 1 }), 0)
+    assert.deepEqual(logs.pop(), {
+      stoppedOnObservationBudget: true, observationBudget: minimum - 1,
+      chargedBytes: 0, minimumObservationBytes: minimum,
+    })
+  }
+  assert.equal(requests, 0)
+  assert.deepEqual(readdirSync(dir), [])
 })
 test("CPU fleet reconciles lost writes by probe, retries reads and rejects false receipts", async (t) => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
