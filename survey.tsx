@@ -4635,6 +4635,12 @@ export function Survey({
           "The connection failed while fetching signing keys. Check firewall and proxy access to auth.openai.com.",
         identityexpired:
           "The signed ChatGPT identity expired. Check this computer’s date and time, then start a new sign-in.",
+        "identity-ahead":
+          "This computer appears more than two minutes ahead of the ChatGPT sign-in server. The signed identity expired. Sync your system clock, then start a new sign-in.",
+        "identity-behind":
+          "This computer appears more than two minutes behind the ChatGPT sign-in server. The signed identity is not valid yet. Sync your system clock, then start a new sign-in.",
+        "identity-early":
+          "The signed ChatGPT identity is not valid yet. Check this computer’s date and time, then start a new sign-in.",
         invalid:
           "Account mismatch or incomplete registration. Try Use another account.",
         authorization:

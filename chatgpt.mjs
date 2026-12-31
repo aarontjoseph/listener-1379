@@ -356,7 +356,9 @@ export function connection(db, request = fetch, jwks = keys) {
       }
       flow.claimed = true
       let step = "exchange"
+      let clockHint = ""
       try {
+        const sent = Date.now()
         const exchange = await request(issuer + "/api/accounts/oauth/token", {
           method: "POST",
           redirect: "error",
@@ -388,6 +390,16 @@ export function connection(db, request = fetch, jwks = keys) {
           if (exchange.status >= 500) return back("temporary")
           const failure = await exchange.json().catch(() => null)
           return back(rejectionReason(failure?.error, "exchange"))
+        }
+        // Only use the provider's response time to explain a failed time
+        // check. Never shift the verifier's clock or extend a grant.
+        const received = Date.now()
+        const date = exchange.headers?.get("date")
+        const remote = Date.parse(date)
+        if (Number.isFinite(remote) && new Date(remote).toUTCString() === date &&
+            received >= sent && received - sent <= 15000) {
+          if (remote < sent - 120000) clockHint = "identity-ahead"
+          if (remote > received + 120000) clockHint = "identity-behind"
         }
         const tokens = await exchange.json()
         step = "identity"
@@ -482,8 +494,13 @@ export function connection(db, request = fetch, jwks = keys) {
           const reason = issuerFailure(error)
           if (reason && reason !== "keys") return back("exchange-" + reason)
         }
-        if (step === "identity" && error?.code === "ERR_JWT_EXPIRED")
-          return back("identityexpired")
+        if (step === "identity") {
+          if (error?.code === "ERR_JWT_EXPIRED")
+            return back(clockHint === "identity-ahead" ? clockHint : "identityexpired")
+          if (error?.code === "ERR_JWT_CLAIM_VALIDATION_FAILED" &&
+              error.claim === "nbf" && error.reason === "check_failed")
+            return back(clockHint === "identity-behind" ? clockHint : "identity-early")
+        }
         return back(step)
       } finally {
         pending.delete(state)

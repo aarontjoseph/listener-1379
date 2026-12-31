@@ -221,12 +221,17 @@ async function checkSignIn(origin) {
   let nonce,
     keyUnavailable = false,
     expired = false,
+    early = false,
+    responseDate = "",
     authorized = false,
     reviews = 0
   async function provider(url, options) {
     if (url === "https://auth.openai.com/api/accounts/oauth/token") {
       assert.equal(options.body.get("client_id"), client)
-      const id_token = await new SignJWT({ nonce })
+      const id_token = await new SignJWT({
+        nonce,
+        ...(early ? { nbf: Math.floor(Date.now() / 1000) + 60 } : {}),
+      })
         .setProtectedHeader({ alg: "RS256" })
         .setIssuer("https://auth.openai.com")
         .setSubject("offline-check")
@@ -239,7 +244,7 @@ async function checkSignIn(origin) {
         access_token: "offline-only",
         expires_in: 120,
         scope: authorized ? "chatgpt.tokens.use.direct" : "openid",
-      })
+      }, { headers: responseDate ? { Date: responseDate } : {} })
     }
     assert.ok(authorized)
     assert.equal(options.headers.Authorization, "Bearer offline-only")
@@ -324,7 +329,20 @@ async function checkSignIn(origin) {
     keyUnavailable = false
     expired = true
     assert.equal(await signIn(), "/?discovery=identityexpired")
+    stage = "checking clock diagnostics without relaxing sign-in deadlines"
+    responseDate = new Date(Date.now() - 300000).toUTCString()
+    assert.equal(await signIn(), "/?discovery=identity-ahead")
+    responseDate = new Date(Date.now() + 300000).toUTCString()
+    assert.equal(await signIn(), "/?discovery=identityexpired")
     expired = false
+    early = true
+    assert.equal(await signIn(), "/?discovery=identity-behind")
+    responseDate = "invalid"
+    assert.equal(await signIn(), "/?discovery=identity-early")
+    responseDate = new Date().toUTCString()
+    assert.equal(await signIn(), "/?discovery=identity-early")
+    early = false
+    responseDate = ""
     assert.deepEqual(await call("/api/chat/status"), { connected: false })
     stage = "checking refusal of missing plan permission offline"
     assert.equal(await signIn(), "/?discovery=permission")
