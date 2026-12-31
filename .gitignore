@@ -19,6 +19,7 @@ listener-replay-*.json
 *.fits
 *.session
 *.session.tmp
+*.jsonl
 PROGRESS.md
 briefing.jpg
 observatory.jpg

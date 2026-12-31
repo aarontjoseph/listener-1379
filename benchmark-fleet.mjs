@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { registry } from "./registry.mjs"
+import { fleetReport } from "./fleet-report.mjs"
 import { hostFor, total } from "./cadence.mjs"
 import { count } from "./science.mjs"
 import { archiveMatch } from "./radio-review.ts"
@@ -20,6 +21,7 @@ const { server } = await import("./server.mjs")
 const directory = mkdtempSync(join(tmpdir(), "listener-fleet-"))
 const processes = 4
 const previousCounts = Array(processes).fill(0)
+const streams = []
 const windows = total - count
 const run = promisify(execFile)
 try {
@@ -95,6 +97,7 @@ try {
       "A local CPU worker failed.",
     )
     const reports = outcomes.map(({ value }) => {
+      streams.push(value.stdout)
       const rows = value.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))
       const end = rows.pop()
       assert.equal(end.event, "finished")
@@ -152,6 +155,7 @@ try {
       windows / processes,
     )
   const flags = first.filter((r) => r.result.hits).length
+  assert.equal(fleetReport(streams).flagsWithoutLoggedRepeat.length, flags)
   assert.ok(flags > 0)
   const repeats = await preview()
   const eligible = first.filter((r) => r.result.hits && r.team !== "FLEET-0")
@@ -179,6 +183,7 @@ try {
     mode: 0o600,
   })
   const exclusive = await phase(true, "all", selection, true)
+  assert.equal(fleetReport(streams).flagsWithoutLoggedRepeat.length, flags - shortlist.length)
   assert.equal(exclusive.length, windows + shortlist.length)
   for (const row of registry(exclusive).results)
     assert.equal(row.repeatChecks, shortlist.some((r) => r.id === row.id) ? 1 : 0)
@@ -208,6 +213,12 @@ try {
     )
   assert.equal((await preview(true)).launchableNow, 0)
   const final = await phase(true)
+  const report = fleetReport(streams)
+  assert.equal(report.streams.finished, streams.length)
+  assert.equal(report.firstPassWindows, windows)
+  assert.equal(report.uniqueWindows, windows)
+  assert.equal(report.repeatedWindows, flags)
+  assert.deepEqual(report.flagsWithoutLoggedRepeat, [])
   assert.ok(
     final.every((r) => teams.has(r.player) && teams.get(r.player) === r.team),
   )

@@ -64,6 +64,7 @@
 !dimming.ts
 !expedition.css
 !expedition.tsx
+!fleet-report.mjs
 !grid-comparison.json
 !hipparcos.xml
 !hosted.mjs

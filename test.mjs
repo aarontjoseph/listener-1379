@@ -3555,6 +3555,54 @@ test("continuous CPU workers wait out a competing pilot claim and retry the same
   }
   assert.equal(readFileSync(sessionFile, "utf8"), session)
 })
+test("fleet report deduplicates observations and rejects inconsistent worker receipts", async () => {
+  const { fleetReport } = await import("./fleet-report.mjs")
+  const row = { version: 1, event: "validated", window: 1, host: "HIP 35136", points: 10,
+    hits: 3, stoppedOnFlag: false }
+  const first = JSON.stringify(row)
+  const repeat = JSON.stringify({ ...row, points: 25 })
+  const end = JSON.stringify({ version: 1, event: "finished", validatedWindows: 1,
+    firstPasses: 1, repeatChecks: 0, points: 10 })
+  const log = first + "\n" + end
+  const report = fleetReport([repeat, log, log])
+  assert.equal(report.streams.incomplete, 1)
+  assert.equal(report.streams.finished, 2)
+  assert.equal(report.uniqueWindows, 1)
+  assert.equal(report.repeatedWindows, 1)
+  assert.deepEqual(report.flagsWithoutLoggedRepeat, [])
+  for (const bad of [
+    "", first + "\n" + first, end, repeat + "\n" + end, log + "\n" + first,
+    first.slice(0, -1), JSON.stringify({ ...row, host: "PRIVATE" }),
+    JSON.stringify({ ...row, hits: 2 }), JSON.stringify({ ...row, window: 401 }),
+  ]) assert.throws(() => fleetReport([log, bad]), /Invalid worker report/)
+})
+test("offline fleet CLI reads Windows logs and distinguishes partial work from invalid input", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-summary-"))
+  const file = join(dir, "private.jsonl")
+  t.after(() => { unlinkSync(file); rmdirSync(dir) })
+  const invoke = () => promisify(execFile)(process.execPath, ["fleet-report.mjs", file],
+    { windowsHide: true, timeout: 5000 })
+  const row = JSON.stringify({ version: 1, event: "validated", window: 257, host: "51 Peg",
+    hits: 1, points: 10, stoppedOnFlag: true })
+  writeFileSync(file, "\ufeff" + row + "\r\n", "utf16le")
+  await assert.rejects(invoke(), error => {
+    assert.equal(error.code, 2)
+    assert.deepEqual(JSON.parse(error.stdout).flagsWithoutLoggedRepeat,
+      [{ window: 257, host: "51 Peg", hits: 1 }])
+    return true
+  })
+  const end = JSON.stringify({ version: 1, event: "drained", validatedWindows: 1,
+    firstPasses: 1, repeatChecks: 0, points: 10 })
+  writeFileSync(file, row + "\n" + end)
+  assert.equal(JSON.parse((await invoke()).stdout).streams.drained, 1)
+  writeFileSync(file, "PRIVATE: invalid")
+  await assert.rejects(invoke(), error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, "")
+    assert.doesNotMatch(error.stderr, /private/i)
+    return true
+  })
+})
 test("CPU JSON Lines distinguishes a byte limit from a failed configuration without exposing paths", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "listener-report-"))
   t.after(() => rmdirSync(dir))
