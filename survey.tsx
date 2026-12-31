@@ -201,6 +201,7 @@ const matchingSystems = ranked.filter(
   (s) => !radio(s) && profile(s).matches > 0,
 )
 const published = new Set(matchingSystems.filter((s) => profile(s).tier === 3))
+const matching = new Set(matchingSystems)
 const matchMarkers = new Map(matchingSystems.map(star =>
   [star.hostname, published.has(star) ? "published" : "estimated"] as const,
 ))
@@ -1474,6 +1475,22 @@ export function useSurvey(
     (t) => !records[t.hostname] && !queue.includes(t),
   )
   const screenedNearby = vicinity.filter((t) => records[t.hostname]).length
+  // regionCandidates is distance ordered even for priority and sweep runs.
+  // Count each unscreened target outside this tab's queue once as the sphere grows.
+  const radiusPlan = useMemo(() => {
+    if (scanMode !== "Nearby" || auto) return []
+    let cursor = 0, remaining = 0, measured = 0, estimated = 0
+    return radii.map(distance => {
+      while (cursor < regionCandidates.length && regionCandidates[cursor].distance <= distance) {
+        const { target } = regionCandidates[cursor++]
+        if (records[target.hostname] || queue.includes(target)) continue
+        remaining++
+        if (published.has(target)) measured++
+        else if (matching.has(target)) estimated++
+      }
+      return { distance, remaining, measured, estimated }
+    })
+  }, [scanMode, auto, regionCandidates, records, queue])
   const nextOutside =
     scanMode === "Nearby" && !auto && !queue.length && !nearby.length
       ? regionCandidates.find(
@@ -2961,6 +2978,7 @@ export function useSurvey(
     nextOutside,
     widerRadius,
     screenedNearby,
+    radiusPlan,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
     tessLayer,
@@ -4692,6 +4710,7 @@ export function Survey({
     choose(target)
   }
   const region = a.radius + " ly from " + (a.center ? name(a.center) : "Sol")
+  const fitRadius = a.scanLimit && a.radiusPlan.find(row => row.remaining >= a.scanLimit)
   // Bind opt-in to the exact selected set. Bookmark edits and file imports
   // must disarm the changed list before a launch can be clicked.
   const selection = usesRadio(scanMode) && a.radioList ? a.selectedRadio
@@ -5489,6 +5508,33 @@ export function Survey({
                         : "Nearest first, including the center if eligible.")
                   : "No eligible planet systems in range."}
               </p>
+              <details>
+                <summary>Compare search radii</summary>
+                <p>
+                  Unscreened systems from {a.center ? name(a.center) : "Sol"} with the current
+                  target filter. Counts include smaller radii. Systems with a published
+                  radius match count once, even if they also have estimated matches.
+                </p>
+                <p role="status">
+                  {fitRadius
+                    ? `${fitRadius.distance} ly is the smallest available radius that can fill your scan limit of ${a.scanLimit}.`
+                    : a.scanLimit
+                      ? "Too few eligible systems within 80 ly to fill your scan limit."
+                      : "Set a scan limit to find the smallest radius with enough targets."}
+                </p>
+                {a.radiusPlan.map(row => (
+                  <button key={row.distance} className="systemPlan"
+                    aria-pressed={row.distance === a.radius}
+                    disabled={!!a.queue.length || row.distance === a.radius}
+                    onClick={() => {
+                      setAutoAI(false)
+                      a.setRadius(row.distance)
+                    }}>
+                    {row.distance} ly · {row.remaining} left{row.distance === a.radius && " · Selected"}
+                    <span>{row.measured} published · {row.estimated} estimated</span>
+                  </button>
+                ))}
+              </details>
               {a.regionSize > 0 && (
                 <button
                   disabled={!!a.queue.length}

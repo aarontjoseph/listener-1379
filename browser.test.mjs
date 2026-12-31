@@ -7508,6 +7508,51 @@ test(
       },
     )
     await t.test(
+      "Nearby radius planning respects scan limits, filters, center and completed systems without granting AI",
+      async () => {
+        const p = await page(360, 780)
+        const before = reviews.length
+        await p.goto(origin + "/?setup=ai")
+        await p.getByText(/ChatGPT connected/).waitFor()
+        await p.getByPlaceholder("Enter your total").fill("50000")
+        await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Autonomous scan targets").selectOption("Nearby")
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const radius = p.getByLabel("Search radius")
+        const targets = p.getByLabel("Nearby targets")
+        const consent = p.getByLabel("Include enabled AI reviews")
+        const toggle = p.getByText("Compare search radii", { exact: true })
+        await toggle.click()
+        const rows = p.locator("details").filter({ has: toggle }).locator("button.systemPlan")
+        assert.equal(await rows.count(), 7)
+        await limit.selectOption("400")
+        await p.getByText(/Too few eligible systems/).waitFor()
+        await limit.selectOption("2")
+        await p.getByText(/10 ly is the smallest available radius/).waitFor()
+        assert.match(await rows.nth(0).textContent(), /^5 ly · 1 left/)
+        assert.match(await rows.nth(1).textContent(), /^10 ly · 2 left/)
+        await targets.selectOption("published")
+        assert.match(await rows.nth(0).textContent(), /^5 ly · 0 left/)
+        await p.getByLabel("Search center").selectOption("TRAPPIST-1")
+        assert.match(await rows.nth(0).textContent(), /1 published · 0 estimated/)
+        await p.getByLabel("Search center").selectOption("")
+        await targets.selectOption("all")
+        await radius.selectOption("50")
+        await consent.check()
+        await rows.nth(1).click()
+        assert.equal(await radius.inputValue(), "10")
+        assert.equal(await consent.isChecked(), false)
+        assert.equal(await p.evaluate(() => localStorage.getItem("survey1")), null)
+        assert.ok(await p.locator(".survey").evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+        await p.getByText("Auto scan", { exact: true }).click()
+        await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+        if (!await rows.first().isVisible()) await toggle.click()
+        assert.match(await rows.nth(1).textContent(), /^10 ly · 0 left/)
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "Nearby sweep ranks within bands and resumes beyond completed hosts",
       async () => {
         const p = await page(360, 780)
