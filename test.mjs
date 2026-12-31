@@ -232,6 +232,7 @@ import {
   wiseHeader,
   trajectory,
   orbitChecks,
+  reproduceOrbit,
   pulse,
   timeSeries,
   coincidences,
@@ -521,6 +522,28 @@ test("Afterglow ranks conservative color bounds and rejects ambiguous or incompl
     wiseHeader + "\n" + (example + "\n").repeat(5001),
   ])
     assert.throws(() => screenInfrared(text))
+})
+test("Drifter replay validates all angles, source fields, bounds and individual corners", () => {
+  for (let i = -120; i <= 120; i++) {
+    const original = orbitChecks(i)
+    assert.deepEqual(reproduceOrbit(JSON.stringify(original)), original)
+  }
+  const original = orbitChecks(90)
+  const shifted = structuredClone(original)
+  shifted.nominal.xAU += 1e-15
+  assert.deepEqual(reproduceOrbit(JSON.stringify(shifted)), original)
+  for (const mutate of [
+    r => r.input.e += 1e-14, r => r.input.solution++,
+    r => r.angleDeg = 90.1, r => r.nominal.xAU += 0.001,
+    r => r.hypothetical.reverse(), r => r.checks[1].corners[2].qAU += 0.01,
+    r => r.checks[0].radiusAU[1] = null, r => r.checks[1].multiplier += 1e-14,
+    r => r.private = "unrelated", r => delete r.limits,
+  ]) {
+    const altered = structuredClone(original)
+    mutate(altered)
+    assert.throws(() => reproduceOrbit(JSON.stringify(altered)))
+  }
+  assert.throws(() => reproduceOrbit(" ".repeat(32768) + JSON.stringify(original)))
 })
 test("Drifter brackets the archived orbit and keeps the parabolic comparison finite", () => {
   const ref = orbitChecks(90)

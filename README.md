@@ -629,6 +629,12 @@ To check another participant’s download, choose **Reproduce an Atmosphere repo
 
 For an offline check in the source or extracted local app folder, run `node verify-evidence.mjs --atmosphere wasp39-contrast-1.json`. A successful check prints the contrasts and propagated errors in parts per million. A disagreement returns a nonzero exit code. The verifier accepts one file up to 128 KiB and allows a rounding difference of up to 0.0000000001 ppm in the three propagated contrast errors. Reproducing the calculation uses the same telescope observation. It provides no independent evidence of life.
 
+## Drifter · Orbit geometry
+
+Open **Research lab → Drifter** to compare the published orbit of 1I / ‘Oumuamua with two hypothetical paths at a chosen angle. **Download orbit checks** saves the calculations. To check a shared JSON file up to 32 KiB, choose **Reproduce a Drifter report**. A match opens the saved angle. Failed checks leave the current geometry unchanged.
+
+For an optional interpretation, choose a path, then open **Request an AI review → Preview review prompt**. Only **Send for review** sends the locally calculated geometry and sensitivity ranges to the selected provider. The file and its name stay local. Changing the angle or path clears the private reply. These checks cannot establish composition or artificial origin.
+
 ## Eclipse · Stellar dimming
 
 Choose **TESS** in the star cloud and select **Auto scan** to check systems missing TESS measurements. Each probe tests a known planet across three observing sectors. The counter shows how many stars remain on this device. Open **Log** to inspect the measurements. To revisit a target without changing saved work, use **Research lab → Eclipse**. The scan needs no model or radio assignment.

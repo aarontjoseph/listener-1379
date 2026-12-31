@@ -29,6 +29,8 @@ import {
   wiseHeader,
   trajectory,
   orbitChecks,
+  orbitReportLimit,
+  reproduceOrbit,
   timeSeries,
   simultaneousPulses,
   pulseOmissions,
@@ -519,13 +521,47 @@ function Afterglow() {
     </>
   )
 }
-function Drifter() {
+function Drifter({ ReviewPanel }: ReviewProps) {
   const [angle, setAngle] = useState(90)
   const [index, change] = useState(0)
+  const [verification, inform] = useState("")
+  const attempt = useRef(0)
+  async function verify(file?: File) {
+    const id = ++attempt.current
+    if (!file) return inform("")
+    if (file.size > orbitReportLimit) return inform("Choose an orbit report up to 32 KiB.")
+    inform("Checking orbit geometry…")
+    try {
+      const checked = reproduceOrbit(await file.text())
+      if (id !== attempt.current) return
+      setAngle(checked.angleDeg)
+      inform("Reproduced three paths and eight uncertainty checks at " + checked.angleDeg + "° from the same JPL solution.")
+    } catch {
+      if (id === attempt.current)
+        inform("Could not reproduce this orbit report. Check the solution, angle and calculations.")
+    }
+  }
   const report = orbitChecks(angle)
   const positions = [report.nominal, ...report.hypothetical]
   const labels = ["JPL solution", "Parabolic limit", "Bound comparison"]
   const point = positions[index]
+  const input =
+    "Review the selected path for 1I / ‘Oumuamua using the supplied two-body geometry. " +
+    "Compare its radius and reciprocal semimajor axis with the JPL solution. " +
+    "The hypothetical paths share perihelion distance and angle, not elapsed time. " +
+    "Explain whether the published orbit remains hyperbolic across the parameter ranges, " +
+    "one limitation of the corner checks and one follow-up measurement. " +
+    "Do not assign confidence levels or infer composition, engineering or life. " +
+    JSON.stringify({
+      method: report.method, angleDeg: angle, selectedPath: labels[index],
+      solution: report.input.solution, epochJD: report.input.epochJD,
+      nominal: report.nominal, parabolic: positions[1], bound: positions[2],
+      sensitivity: report.checks.map(c => ({
+        multiplier: c.multiplier, eccentricity: c.eccentricity,
+        inverseAxisPerAU: c.inverseAxisPerAU, radiusAU: c.radiusAU,
+      })),
+      limits: report.limits,
+    })
   const { track, a } = useMemo(
     () => trajectory(point.e, point.qAU),
     [point.e, point.qAU],
@@ -616,7 +652,11 @@ function Drifter() {
           max="120"
           step="1"
           value={angle}
-          onChange={(e) => setAngle(Number(e.target.value))}
+          onChange={(e) => {
+            attempt.current++
+            inform("")
+            setAngle(Number(e.target.value))
+          }}
         />
       </label>
       <h2>
@@ -655,6 +695,16 @@ function Drifter() {
         </div>
       ))}
       <button onClick={download}>Download orbit checks</button>
+      <details>
+        <summary>Reproduce a Drifter report</summary>
+        <p>Check a local download against solution 16. A match opens its angle.</p>
+        <input type="file" accept=".json,application/json" aria-label="Drifter report"
+          onChange={e => {
+            void verify(e.target.files?.[0])
+            e.target.value = ""
+          }} />
+        {verification && <p role="status">{verification}</p>}
+      </details>
       <p>
         Solar two-body approximation in the orbital plane. Rings are spaced by 1
         AU. These ranges omit correlations and perturbations. They do not
@@ -668,6 +718,7 @@ function Drifter() {
       >
         JPL Small-Body Database
       </a>
+      <ReviewPanel key={angle + ":" + index} input={input} />
     </>
   )
 }
@@ -1884,7 +1935,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
         ))}
       </div>
       <p>Local research exercises · no leaderboard points.
-        {(mode === "Lighthouse" || mode === "Atmosphere") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
+        {(mode === "Lighthouse" || mode === "Atmosphere" || mode === "Drifter") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
       {mode === "Radio registry" ? (
         <RegistryCheck />
       ) : mode === "Replay file" ? (
@@ -1896,7 +1947,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
       ) : mode === "Afterglow" ? (
         <Afterglow />
       ) : mode === "Drifter" ? (
-        <Drifter />
+        <Drifter ReviewPanel={ReviewPanel} />
       ) : (
         <Search key={mode} mode={mode} ReviewPanel={ReviewPanel} />
       )}

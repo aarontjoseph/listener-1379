@@ -312,6 +312,28 @@ export function orbitChecks(angleDeg: number) {
       "Two-body geometry at a common angle from perihelion. Independent parameter bounds without covariance or perturbations. No time prediction or origin inference.",
   }
 }
+export const orbitReportLimit = 32 * 1024
+export function reproduceOrbit(text: string) {
+  if (new TextEncoder().encode(text).length > orbitReportLimit) throw Error("Report too large")
+  const saved = JSON.parse(text)
+  const expected = orbitChecks(saved?.angleDeg)
+  // Trigonometric functions can differ slightly across browser engines.
+  // Keep source fields and discrete inputs exact. Compare every derived
+  // coordinate and range against the locally recomputed values.
+  function matches(actual: unknown, ref: unknown, derived = false): boolean {
+    if (ref === actual) return true
+    if (typeof ref === "number")
+      return derived && typeof actual === "number" && Math.abs(actual - ref) <= 1e-12
+    if (!ref || !actual || typeof ref !== "object" || typeof actual !== "object" ||
+        Array.isArray(ref) !== Array.isArray(actual)) return false
+    return Object.keys(ref).length === Object.keys(actual).length &&
+      Object.entries(ref).every(([key, value]) => Object.hasOwn(actual, key) &&
+        matches((actual as Record<string, unknown>)[key], value,
+          derived || ["radiusAU", "xAU", "yAU"].includes(key)))
+  }
+  if (!matches(saved, expected)) throw Error("Orbit report differs")
+  return expected
+}
 export function pulse(values: number[]) {
   if (values.length < 8 || !values.every(Number.isFinite))
     throw Error("Provide at least eight finite measurements.")

@@ -89,6 +89,8 @@ The verifier reruns the screen on a separately supplied CSV or the bundled examp
 
 ## Drifter
 
+**Reproduce a Drifter report** recomputes the three paths and both four-corner checks from the bundled solution at the file's angle. The comparison requires identical fields and exact source inputs. Only radii and their Cartesian coordinates allow an absolute difference of up to 10⁻¹² AU for browser trigonometry. The panel displays the local calculation. Reproduction uses the same source and model, so agreement supplies no new observation.
+
 In the Drifter panel, use **Angle from perihelion** to compare all three paths at the same angle, in whole degrees from −120° to 120°. The parabolic comparison uses e = 1 with the same q. Use reciprocal semimajor axis (1−e)/q so this boundary is represented by zero. The comparisons are hypothetical. The positions do not correspond to equal elapsed times.
 
 `drifter-geometry-1` separately tests one and three times the published uncertainties. For each multiplier, combine the lower and upper eccentricities with both limits on q. Evaluate radius and reciprocal semimajor axis at each corner. At 90° the nominal radius is 0.563296 AU. At three times the uncertainties, the radius spans 0.563235 to 0.563356 AU and the reciprocal semimajor axis spans −0.786259 to −0.785642 AU⁻¹. This is a sensitivity check without covariance or confidence levels. Download the inputs, selected angle, comparison coordinates and all eight evaluations as JSON.
