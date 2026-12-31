@@ -2107,6 +2107,56 @@ test("browser submissions require an exact lease and matching measurement receip
   )
   assert.deepEqual(requests, ["submit", "state", "submit", "state"])
 })
+test("CPU observation budget is shared across simultaneous probes and charged again for retries", async t => {
+  const origin = "http://127.0.0.1:5190"
+  const player = "BudgetPilot", logs = [], active = new Set()
+  let next = 0, reads = 0, fail = false, requests = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests++
+    const [, , action, index] = new URL(url).pathname.split("/")
+    if (action === "pilot") return Response.json({ player },
+      { headers: { "set-cookie": "listener=" + "a".repeat(48) } })
+    if (action === "state") return Response.json({ player, runs: [], active: [] })
+    if (action === "claim") {
+      const id = next++
+      active.add(id)
+      return Response.json({ id, player, probe: JSON.parse(options.body).probe, expires: Date.now() + 60000 })
+    }
+    if (action === "data") {
+      reads++
+      if (fail) return new Response(null, { status: 503 })
+      return new Response(slice(Number(index)).buffer)
+    }
+    if (action === "submit" || action === "stop") {
+      const body = JSON.parse(options.body)
+      assert.ok(active.delete(body.id))
+      return Response.json({ points: 10, result: body.result })
+    }
+    assert.fail(action)
+  })
+  const size = 273 * 256 * 4
+  const config = { origin, host: "HIP 35136", slots: 3, limit: 6,
+    observationBudget: 3 * size - 1, log: row => logs.push(row) }
+  for (const invalid of [0, -1, 1.2, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
+    await assert.rejects(work({ ...config, observationBudget: invalid }), /OBSERVATION_BYTES/)
+  assert.equal(requests, 0)
+  const plan = await work({ ...config, plan: true })
+  assert.equal(plan.withinBudget, 2)
+  assert.equal(plan.budgetedBytes, 2 * size)
+  assert.equal(plan.forecast.observationBytes, 6 * size)
+  assert.equal(reads, 0)
+  assert.equal(await work(config), 2)
+  assert.equal(active.size, 0)
+  assert.equal(reads, 2)
+  assert.equal(logs.filter(row => row.stoppedOnObservationBudget).length, 1)
+  assert.ok(logs.every(row => row.chargedBytes <= 2 * size))
+  fail = true
+  assert.equal(await work({ ...config, slots: 1, observationBudget: size }), 0)
+  assert.equal(reads, 3)
+  assert.equal(active.size, 0)
+  assert.ok(logs.at(-1).stoppedOnObservationBudget)
+  assert.equal(logs.at(-1).chargedBytes, size)
+})
 test("CPU fleet reconciles lost writes by probe, retries reads and rejects false receipts", async (t) => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   t.after(() => server.close())

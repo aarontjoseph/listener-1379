@@ -54,6 +54,7 @@ export async function work({
   plan = false,
   origin = "http://127.0.0.1:5190",
   limit = 1,
+  observationBudget,
   slots = 1,
   team,
   continuous = false,
@@ -109,6 +110,9 @@ export async function work({
     throw Error("Use an HTTPS origin or HTTP loopback.")
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 400)
     throw Error("Set WINDOWS to 1–400.")
+  if (observationBudget !== undefined &&
+      (!Number.isSafeInteger(observationBudget) || observationBudget < 1))
+    throw Error("Set OBSERVATION_BYTES to a positive whole number.")
   if (!Number.isInteger(slots) || slots < 1 || slots > 3)
     throw Error("Set PROBES to 1–3.")
   if (
@@ -236,6 +240,17 @@ export async function work({
     savedPlayer = saved.player
   }
   let halted = false
+  let cadences, charged = 0, budgetStop = false
+  const sizes = new Map()
+  function observationSize(id) {
+    if (id < count) return powerRows * powerWidth * Float32Array.BYTES_PER_ELEMENT
+    if (!sizes.has(id)) {
+      cadences ??= JSON.parse(readFileSync(new URL("./cadences.json", import.meta.url), "utf8"))
+      sizes.set(id, Buffer.byteLength(JSON.stringify(section(cadences, id))))
+    }
+    return sizes.get(id)
+  }
+  const exhausted = Error("Observation budget reached.")
   let capacity = slots
   // Only scheduling polls share a snapshot. Lost writes, lease cleanup and
   // registry exports always ask for a fresh, complete history.
@@ -244,6 +259,21 @@ export async function work({
     // Finish leases already held, including any necessary receipt recovery.
     if (action === "claim" && (halted || !capacity || !remainingMs()))
       return { id: null }
+    // Debit synchronously before every attempt, including retries. A lost
+    // response may already have transferred the full observation.
+    if (observationBudget !== undefined &&
+        (action.startsWith("data/") || action.startsWith("cadence/"))) {
+      const bytes = observationSize(Number(action.split("/")[1]))
+      if (budgetStop || bytes > observationBudget - charged) {
+        if (!budgetStop) {
+          halted = budgetStop = true
+          log({ stoppedOnObservationBudget: true, observationBudget,
+            chargedBytes: charged, nextObservationBytes: bytes })
+        }
+        throw exhausted
+      }
+      charged += bytes
+    }
     const timeout = AbortSignal.timeout(cleanup ? 5000 : 30000)
     const polling = action === "poll"
     const previous = polling ? snapshot : undefined
@@ -438,7 +468,7 @@ export async function work({
     // Keep the legacy next suggestion even when all pilot slots are busy.
     const forecast = []
     const byHost = new Map()
-    let observationBytes = 0, cadences
+    let observationBytes = 0, withinBudget = 0, budgetedBytes = 0
     for (let i = 0; i < Math.min(available, limit); i++) {
       const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range, allowed)
       if (id === undefined) throw Error("Inconsistent campaign coverage.")
@@ -452,13 +482,13 @@ export async function work({
       windows.push(id + 1)
       // Mirror the server's uncompressed observation body. Only open the
       // bundled archive when needed. Planning never fetches telescope data.
-      if (id >= count && !cadences)
-        cadences = (await import("./cadences.json", { with: { type: "json" } })).default
-      const bytes = id < count
-        ? powerRows * powerWidth * Float32Array.BYTES_PER_ELEMENT
-        : Buffer.byteLength(JSON.stringify(section(cadences, id)))
+      const bytes = observationSize(id)
       row.observationBytes += bytes
       observationBytes += bytes
+      if (observationBudget !== undefined && observationBytes <= observationBudget) {
+        withinBudget++
+        budgetedBytes = observationBytes
+      }
       forecast.push({
         window: id + 1,
         host: name,
@@ -477,6 +507,9 @@ export async function work({
       firstWave: forecast.slice(0, launchableNow),
       eligibleWithinLimit: forecast.length,
       forecast: { observationBytes, systems: [...byHost.values()] },
+      ...(observationBudget === undefined ? {} : {
+        observationBudget, withinBudget, budgetedBytes,
+      }),
       next: forecast[0] ?? null,
     }
   }
@@ -822,12 +855,14 @@ export async function work({
         hits: result.hits,
         ...(comparison ? { archiveMatch: comparison } : {}),
         ...(trigger ? { stoppedOnFlag: true } : {}),
+        ...(observationBudget === undefined ? {} : { observationBudget, chargedBytes: charged }),
         ...(replayFile ? { replayFile } : {}),
       })
     } catch (error) {
       // Stop other probes from refilling while this lease is released.
       halted = true
       if (!committed) await request("stop", reservation, true).catch(() => {})
+      if (error === exhausted) return false
       throw error
     }
     return true
@@ -991,6 +1026,8 @@ if (
       plan,
       origin: process.env.LISTENER_ORIGIN,
       limit: Number(process.env.WINDOWS ?? 1),
+      observationBudget: process.env.OBSERVATION_BYTES === undefined
+        ? undefined : Number(process.env.OBSERVATION_BYTES),
       slots: Number(process.env.PROBES ?? 1),
       minutes:
         process.env.RUN_MINUTES === undefined

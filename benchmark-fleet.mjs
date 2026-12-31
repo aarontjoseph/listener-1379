@@ -79,6 +79,7 @@ try {
             TEAM_CODE: "Fleet-" + i,
             PROBES: "3",
             WINDOWS: String(windows / processes),
+            OBSERVATION_BYTES: String(initial.forecast.observationBytes),
             VERIFY: verify ? "1" : "0",
             FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
             VERIFY_FILTER: filter,
