@@ -5517,6 +5517,22 @@ test("probe acceleration and exhaust spacing use distance along the projected ar
     assert.ok(Math.abs(arc.total - distance) < 0.05)
   }
 })
+test("probes brake continuously and settle at the observation during validation", async () => {
+  const { approach } = await import("./routes.ts")
+  assert.deepEqual(approach(-1), { distance: 0, lock: 0 })
+  assert.deepEqual(approach(2), { distance: 1, lock: 1 })
+  const join = 2 / 3, dt = 0.000001
+  const speed = t => (approach(t).distance - approach(t - dt).distance) / dt
+  assert.ok(Math.abs(speed(join) - speed(join + dt)) < 0.0001)
+  assert.ok(Math.abs(speed(1)) < 0.0001)
+  let previous = approach(0)
+  for (let i = 1; i <= 1000; i++) {
+    const next = approach(i / 1000)
+    assert.ok(next.distance > previous.distance && next.distance <= 1)
+    assert.ok(next.lock >= previous.lock && next.lock <= 1)
+    previous = next
+  }
+})
 test("dotted paths appear only for the active target", async (t) => {
   const { drawNetwork, paths, arcPose, launch, measureArc, flightDuration } =
     await import("./routes.ts")
@@ -5543,7 +5559,7 @@ test("dotted paths appear only for the active target", async (t) => {
     {
       createRadialGradient: () => ({ addColorStop() {} }),
       translate: (x, y) => { marker = { x, y } },
-      arc: (x, y) => wake.push({ x, y }),
+      arc: (x, y, radius) => wake.push({ x, y, radius }),
       setLineDash: (pattern) => {
         if (pattern.length) dashes++
       },
@@ -5656,7 +5672,15 @@ test("dotted paths appear only for the active target", async (t) => {
   const simultaneous = bends.slice(-4)
   assert.ok(simultaneous.every(Number.isFinite))
   assert.equal(new Set(simultaneous).size, 4)
+  wake.length = 0
+  assert.equal(draw(flightDuration), false)
+  assert.deepEqual(wake.slice(8), [10, 13, 16, 19].map(radius => ({
+    x: Math.hypot(100, 100), y: 0, radius,
+  })))
   fleet.forEach((finish) => finish())
+  wake.length = 0
+  draw()
+  assert.equal(wake.length, 8)
 })
 test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
   const { pilotProgress } = await import("./standings.ts")

@@ -134,7 +134,7 @@ Select **Fit probe routes** beside the zoom controls to see Sol and the full sta
 
 Probes accelerate along the displayed arc from Sol. Radio probes launch once the network confirms an assignment. If another pilot gets the window first, no flight appears for that attempt. If a star lines up with Sol on screen, the route bends into a small loop so the flight stays visible. The animation illustrates research activity. Its speed and duration do not represent interstellar travel times.
 
-When a destination overlaps Sol in the current view, the probe follows a short loop so you can still see the launch. These arcs show active research assignments. Their shape and duration do not represent physical trajectories or travel times.
+Probes slow down on approach. If research is still running when a probe arrives, its engine trail fades into a ring around the star. Separate rings show simultaneous assignments at that star. Each ring and dotted arc disappears when its assignment ends.
 
 During automatic planet screening, enable **Stop on first match with a published radius** and choose a goal of 1, 2 or 3 matching systems. Each system counts once, even if multiple planets qualify. Estimated radii alone never count toward the goal. New launches stop when the goal is met. Already assigned probes finish their work, so the shortlist can be longer. Scan and time limits can end a run earlier. Listener warns when the selected region or list has too few remaining matches. A scan preset saves the goal, and each run starts its count at zero. Changing the goal clears the automatic AI checkbox.
 

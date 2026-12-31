@@ -76,6 +76,17 @@ export function measureArc(length: number, bend: number, flare = 0) {
   return { length, bend, flare, total, at }
 }
 const flightArcs = new WeakMap<Flight, ReturnType<typeof measureArc>>()
+// Keep the launch acceleration, then ease into the observation. The
+// correction and its slope start at zero. Its final slope cancels the
+// incoming speed (1.45), so a slow measurement never freezes a moving ship.
+export function approach(t: number) {
+  const u = Math.max(0, Math.min(t, 1))
+  const final = Math.max(0, 3 * u - 2)
+  return {
+    distance: u * (0.55 + 0.45 * u) + 1.45 * (1 - u) * final ** 2,
+    lock: final * final * (3 - 2 * final),
+  }
+}
 export function drawNetwork(
   canvas: HTMLCanvasElement,
   w: number,
@@ -204,20 +215,31 @@ export function drawNetwork(
           arc = measureArc(length, bend, flare)
           flightArcs.set(flight, arc)
         }
-        const progress = arc.total * t * (0.55 + 0.45 * t)
+        const { distance, lock } = approach(t)
+        const progress = arc.total * distance
         const pose = arc.at(progress)
         g.setLineDash([])
         g.fillStyle = flight.engine
-        for (let j = 1; j <= 15; j++) {
+        for (let j = 1; j <= 15 && lock < 1; j++) {
           const distance = progress - 9 - (j - 1) * 3
           if (distance < 0) break
           const dot = arc.at(distance)
-          g.globalAlpha = 0.65 * (1 - j / 16)
+          g.globalAlpha = 0.65 * (1 - j / 16) * (1 - lock)
           g.beginPath()
           g.arc(dot.x, dot.y, 2.4 - j / 9, 0, Math.PI * 2)
           g.fill()
         }
-        g.globalAlpha = 1
+        // Keep the star visible while waiting for a measurement or server
+        // validation. Concentric rings distinguish concurrent assignments.
+        if (lock > 0) {
+          g.globalAlpha = lock
+          g.strokeStyle = flight.engine
+          g.lineWidth = 1.5
+          g.beginPath()
+          g.arc(length, 0, 10 + 3 * flight.lane + 6 * (1 - lock), 0, Math.PI * 2)
+          g.stroke()
+        }
+        g.globalAlpha = 1 - lock
         g.translate(pose.x, pose.y)
         g.rotate(pose.heading)
         g.shadowColor = flight.engine

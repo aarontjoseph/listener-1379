@@ -3223,6 +3223,7 @@ test(
       "Missions draws a temporary curved probe route during radio research",
       async () => {
         const p = await page(1440, 900)
+        const validation = Promise.withResolvers()
         const submissions = []
         const downloads = []
         p.on("request", (r) => {
@@ -3238,9 +3239,10 @@ test(
             json: { player: expectedPlayer, id, expires: Date.now() + 60000 },
           })
         })
-        await p.route(origin + "/api/submit", (r) => {
+        await p.route(origin + "/api/submit", async (r) => {
           const row = r.request().postDataJSON()
           submissions.push(row)
+          await validation.promise
           return r.fulfill({ json: { ...row, points: 10 } })
         })
         await p.goto(origin)
@@ -3248,9 +3250,15 @@ test(
         await p.getByLabel("Radio target", { exact: true }).selectOption("HIP 35136")
         await p.evaluate(() => {
           const ctx = document.querySelector("canvas.paths").getContext("2d")
+          const circle = ctx.arc.bind(ctx)
+          ctx.arc = (...args) => {
+            if (args[2] === 10 && ctx.globalAlpha === 1) window.probeArrived = true
+            circle(...args)
+          }
           const clear = ctx.clearRect.bind(ctx)
           ctx.clearRect = (...args) => {
             window.arcVisible = false
+            window.probeArrived = false
             clear(...args)
           }
           for (const name of ["quadraticCurveTo", "bezierCurveTo"]) {
@@ -3263,8 +3271,13 @@ test(
         })
         await p.getByText("Deploy probe", { exact: true }).click()
         await p.waitForFunction(() => window.arcVisible)
+        try {
+          await p.waitForFunction(() => window.arcVisible && window.probeArrived)
+        } finally {
+          validation.resolve()
+        }
         await p.getByText(/Measurement validated/).waitFor()
-        await p.waitForFunction(() => window.arcVisible === false)
+        await p.waitForFunction(() => window.arcVisible === false && !window.probeArrived)
         assert.equal(submissions.length, 1)
         const power = submissions[0]
         const { checkedPower, checkedCadence } = await import("./replay.mjs")
