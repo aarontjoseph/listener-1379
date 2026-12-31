@@ -4926,11 +4926,20 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     return new Response(null, { status: 401 })
   }
   assert.deepEqual(await call("/api/chat/status"), { connected: false })
+  const modelFailure = code => () => {
+    throw new TypeError("PRIVATE", { cause: { code, message: "PRIVATE" } })
+  }
   for (const [lookup, reason] of [
     [() => new Response("PRIVATE", { status: 403 }), /permissions/],
     [() => new Response("PRIVATE", { status: 503 }), /503/],
     [() => Response.json({ models: [] }), /No visible models/],
-    [() => new Response("PRIVATE"), /Could not load/],
+    [() => new Response("<html>PRIVATE</html>"), /not valid JSON/],
+    [() => Response.json({ error: "PRIVATE" }), /no model list/],
+    [modelFailure("ENOTFOUND"), /DNS could not resolve api\.openai\.com/],
+    [modelFailure("CERT_HAS_EXPIRED"), /certificate date check/],
+    [modelFailure("SELF_SIGNED_CERT_IN_CHAIN"), /Keep certificate checks enabled/],
+    [modelFailure("UND_ERR_CONNECT_TIMEOUT"), /Model lookup timed out/],
+    [modelFailure("UND_ERR_SOCKET"), /firewall and proxy access/],
     [
       () => {
         throw new DOMException("PRIVATE", "TimeoutError")
@@ -5195,6 +5204,11 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   assert.equal(calls, beforeLimit + 2)
   Date.now.mock.restore()
   for (const [simulate, reason, tokens] of [
+    [modelFailure("EAI_AGAIN"), /DNS could not resolve api\.openai\.com/],
+    [modelFailure("CERT_NOT_YET_VALID"), /certificate date check/],
+    [modelFailure("ERR_TLS_CERT_ALTNAME_INVALID"), /Keep certificate checks enabled/],
+    [modelFailure("UND_ERR_BODY_TIMEOUT"), /review timed out/],
+    [modelFailure("ECONNRESET"), /firewall and proxy access/],
     [() => Response.json({ error: "PRIVATE", usage: { total_tokens: 83 } }, { status: 409 }), /review conflict/, 83],
     [() => new Response("PRIVATE", { status: 409 }), /review conflict/],
     [() => new Response(null, { status: 204 }), /No complete review/],

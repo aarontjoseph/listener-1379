@@ -61,12 +61,33 @@ function issuerFailure(error) {
         return "trust"
       case "ECONNREFUSED":
       case "ECONNRESET":
+      case "UND_ERR_SOCKET":
       case "ENETUNREACH":
       case "EHOSTUNREACH":
         return "connection"
       case "ERR_JWKS_INVALID":
         return "keys"
     }
+  }
+}
+// A working authorization endpoint does not establish access to the
+// separate model host. Only pass fixed, stage-specific advice to the UI.
+function modelNetworkHint(error, review = false) {
+  const stage = review ? "ChatGPT review" : "Model lookup"
+  switch (issuerFailure(error)) {
+    case "timeout":
+      return stage + " timed out. Check connectivity to api.openai.com."
+    case "dns":
+      return stage + " failed. DNS could not resolve api.openai.com. Check your network’s DNS settings."
+    case "clock":
+      return stage + " failed the certificate date check for api.openai.com. Verify the device clock and time zone."
+    case "trust":
+      return stage + " failed HTTPS verification for api.openai.com. Check trusted certificates with your network administrator. Keep certificate checks enabled."
+    case "connection":
+      return stage + " connection interrupted. Check firewall and proxy access to api.openai.com."
+    default:
+      return review ? "ChatGPT review connection interrupted."
+        : "Could not load ChatGPT models. Check the network and retry."
   }
 }
 function issuerHint(error) {
@@ -739,6 +760,10 @@ export function connection(db, request = fetch, jwks = keys) {
           }
           const models = await catalog.json()
           if (superseded()) return catalogStatus()
+          if (!Array.isArray(models?.models) && !Array.isArray(models?.data))
+            return unavailable(
+              "Could not load ChatGPT models. The response had no model list. Check your local app version and retry the connection.",
+            )
           active.labels = modelChoices(models)
           active.models = Object.keys(active.labels)
           if (!active.models.length) {
@@ -834,11 +859,9 @@ export function connection(db, request = fetch, jwks = keys) {
     } catch (error) {
       if (path === "/api/chat/status") {
         if (superseded()) return catalogStatus()
-        return unavailable(
-          error?.name === "TimeoutError"
-            ? "Model lookup timed out. Retry the connection."
-            : "Could not load ChatGPT models. Check the network and retry.",
-        )
+        return unavailable(error instanceof SyntaxError
+          ? "Could not load ChatGPT models. The response was not valid JSON. Check whether a proxy or sign-in page replaced the response from api.openai.com."
+          : modelNetworkHint(error))
       }
       if (replaced()) return interrupted()
       if (error instanceof UnusableReview)
@@ -853,9 +876,7 @@ export function connection(db, request = fetch, jwks = keys) {
         )
       return send(
         {
-          error: (signal.reason?.name === "TimeoutError" || error?.name === "TimeoutError"
-            ? "ChatGPT review timed out."
-            : "ChatGPT review connection interrupted.") +
+          error: modelNetworkHint(signal.reason?.name === "TimeoutError" ? signal.reason : error, true) +
             " Usage unknown. Token reserve retained. Check usage before retrying.",
         },
         502,

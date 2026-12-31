@@ -110,10 +110,13 @@ test(
           simulatedReviews = [],
           unexpected = []
         let nonce,
+          modelOffline = true,
           rejectSaved = false
         const chat = connection(
           db,
           async (url, options) => {
+            if (url.endsWith("/models") && modelOffline)
+              throw new TypeError("PRIVATE proxy detail", { cause: { code: "ENOTFOUND" } })
             if (url.endsWith("/models"))
               return Response.json({
                 models: [{ slug: "test-model", visibility: "list" }],
@@ -256,6 +259,19 @@ test(
         const login = async () => {
           await p.getByText("Continue with ChatGPT", { exact: true }).click()
           await p.getByText("Return to test app").click()
+          if (modelOffline) {
+            await p.getByText(/Signed in · Model access unavailable/).waitFor()
+            await p.getByText(/DNS could not resolve api\.openai\.com/).waitFor()
+            assert.equal(await p.getByText(/PRIVATE proxy detail/).count(), 0)
+            assert.ok(await p.getByText("Enable automatic reviews", { exact: true }).isDisabled())
+            const grants = clients.length
+            modelOffline = false
+            await p.getByText("Retry connection", { exact: true }).click()
+            await p.getByText(/ChatGPT connected/).waitFor()
+            assert.equal(clients.length, grants)
+            assert.deepEqual(simulatedReviews, [])
+            assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+          }
           await p.getByText(/ChatGPT connected/).waitFor()
           assert.equal(new URL(p.url()).search, "")
           assert.equal(

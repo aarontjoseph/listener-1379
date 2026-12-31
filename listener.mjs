@@ -223,6 +223,7 @@ async function checkSignIn(origin) {
     expired = false,
     early = false,
     responseDate = "",
+    modelOffline = false,
     authorized = false,
     reviews = 0
   async function provider(url, options) {
@@ -248,6 +249,8 @@ async function checkSignIn(origin) {
     }
     assert.ok(authorized)
     assert.equal(options.headers.Authorization, "Bearer offline-only")
+    if (modelOffline)
+      throw new TypeError("Private network detail", { cause: { code: "ENOTFOUND" } })
     if (url === "https://api.openai.com/v1/models")
       return Response.json({
         models: [
@@ -350,6 +353,14 @@ async function checkSignIn(origin) {
     stage = "verifying a simulated signed ChatGPT return"
     authorized = true
     assert.equal(await signIn(), "/?discovery=connected")
+    stage = "checking a signed-in session with an unreachable model host"
+    modelOffline = true
+    const failedLookup = await call("/api/chat/status")
+    assert.match(failedLookup.modelError, /DNS could not resolve api\.openai\.com/)
+    assert.doesNotMatch(JSON.stringify(failedLookup), /Private|connectionId/)
+    assert.equal(failedLookup.connected, false)
+    assert.equal(reviews, 0)
+    modelOffline = false
     stage = "checking simulated model access and session isolation"
     const status = await call("/api/chat/status")
     assert.deepEqual(status.models, ["offline-model"])
