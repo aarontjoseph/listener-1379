@@ -3360,6 +3360,51 @@ function HipPreview({ windows, done }: {
     </>
   )
 }
+function PlanetPromptPreview({ candidates, transits, provider }: {
+  candidates: Star[]
+  transits: Map<Star, string>
+  provider: string
+}) {
+  const [expanded, expand] = useState(false)
+  const [host, choose] = useState("")
+  const target = candidates.find(t => t.hostname === host) ?? candidates[0]
+  const prompt = expanded && target
+    ? hasLightCurve(target.hostname) ? transits.get(target) : reviewPrompt(target)
+    : undefined
+  return (
+    <details onToggle={event => expand(event.currentTarget.open)}>
+      <summary>Preview automatic review prompts</summary>
+      {expanded && target && (
+        <>
+          <p>
+            Inspect an eligible system before review limits apply. This changes
+            only the preview. Probe completion order and available tokens determine
+            which reviews run.
+          </p>
+          <label>
+            System
+            <select aria-label="Automatic prompt system" style={{ flex: 1, minWidth: 0 }}
+              value={target.hostname} onChange={event => choose(event.target.value)}>
+              {candidates.map(t => <option key={t.hostname} value={t.hostname}>{name(t)}</option>)}
+            </select>
+          </label>
+          {prompt ? (
+            <>
+              <p>{reserveSize(provider, prompt).toLocaleString()} tokens estimated including the output reserve.</p>
+              <pre aria-label="Automatic review prompt" style={{
+                whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "30vh",
+                overflowY: "auto", fontSize: 12,
+              }} tabIndex={0}>{prompt}</pre>
+            </>
+          ) : (
+            <p>Choose Estimate TESS reviews to calculate this prompt locally.</p>
+          )}
+        </>
+      )}
+    </details>
+  )
+}
+
 function FitReviewLimit({ a, fits, total }: {
   a: Controls
   fits: number
@@ -4721,7 +4766,7 @@ export function Survey({
     approveSelection(enabled ? selection : false)
   }
   const [planning, setPlanning] = useState(false)
-  const [transitBytes, setTransitBytes] = useState(new Map<Star, number>())
+  const [transitPrompts, setTransitPrompts] = useState(new Map<Star, string>())
   const [hipSizes, setHipSizes] = useState<HipSizes>(new Map())
   const [estimating, setEstimating] = useState(false)
   const [estimateFailed, setEstimateFailed] = useState(false)
@@ -4892,32 +4937,31 @@ export function Survey({
   // Parallel probes can finish in any order. Budget for the largest eligible
   // prompts up to the review cap, not just the first probes to launch.
   function plannedReserve(target: Star) {
-    const bytes = transitBytes.get(target)
-    return bytes === undefined
+    const prompt = transitPrompts.get(target)
+    return prompt === undefined
       ? catalogReserve(target, c.provider)
-      : reserveSize(c.provider, "") + bytes
+      : reserveSize(c.provider, prompt)
   }
   async function estimateTransits() {
     setEstimating(true)
     setEstimateFailed(false)
     try {
-      // Measure only the selected fixtures. Keep byte counts, never a
-      // report, approval or provider setting. A real launch measures again.
-      const sizes = new Map(transitBytes)
+      // Cache only the public benchmark prompts in memory. A real
+      // launch measures again and performs its own budget check.
+      const prompts = new Map(transitPrompts)
       for (const target of reviewCandidates) {
-        if (!hasLightCurve(target.hostname) || sizes.has(target)) continue
+        if (!hasLightCurve(target.hostname) || prompts.has(target)) continue
         const transit = await analyzeLight(target.hostname)
-        const prompt = reviewPrompt(target, { transit })
-        sizes.set(target, new TextEncoder().encode(prompt).length)
+        prompts.set(target, reviewPrompt(target, { transit }))
       }
-      setTransitBytes(sizes)
+      setTransitPrompts(prompts)
     } catch {
       setEstimateFailed(true)
     } finally {
       setEstimating(false)
     }
   }
-  const measuredTransits = reviewCandidates.filter(target => transitBytes.has(target)).length
+  const measuredTransits = reviewCandidates.filter(target => transitPrompts.has(target)).length
   const reserves = reviewCandidates
     .flatMap((target) => {
       const reserve = plannedReserve(target)
@@ -5050,6 +5094,7 @@ export function Survey({
                 )}
               </>
             )}
+            <PlanetPromptPreview candidates={reviewCandidates} transits={transitPrompts} provider={c.provider} />
             {estimatedRun.length > 0 && (
               <p role="status">
                 Up to {estimatedRun.length} {reviewKind}{" "}
