@@ -3303,10 +3303,10 @@ type Controls = ReturnType<typeof useSurvey>
 
 // Estimate repeat reserves from the public snapshot only. The actual
 // review always uses the locally recomputed measurement under the budget lock.
-type HipSizes = Map<number, { result: SavedRun["result"]; bytes: number }>
+type HipPrompts = Map<number, { result: SavedRun["result"]; prompt: string }>
 function HipPreview({ windows, done }: {
   windows: SavedRun[]
-  done: (sizes: HipSizes) => void
+  done: (prompts: HipPrompts) => void
 }) {
   const active = useRef<AbortController | null>(null)
   const [progress, report] = useState("")
@@ -3317,19 +3317,19 @@ function HipPreview({ windows, done }: {
     const controller = new AbortController()
     active.current = controller
     setBusy(true)
-    const sizes: HipSizes = new Map()
+    const prompts: HipPrompts = new Map()
     let number = 0
     try {
       for (const item of windows) {
         number = item.id + 1
-        report("Checking HIP window #" + number + " · " + (sizes.size + 1) + " of " + windows.length)
+        report("Checking HIP window #" + number + " · " + (prompts.size + 1) + " of " + windows.length)
         const measurement = await replayRadio(item, controller.signal)
         controller.signal.throwIfAborted()
         if (!("timing" in measurement)) throw Error()
         const prompt = reviewPrompt(initial, { windowId: item.id }, measurement)
-        sizes.set(item.id, { result: measurement.result, bytes: new TextEncoder().encode(prompt).length })
+        prompts.set(item.id, { result: measurement.result, prompt })
       }
-      done(sizes)
+      done(prompts)
     } catch {
       if (!controller.signal.aborted)
         report("Could not verify HIP window #" + number + ". No new estimates saved.")
@@ -3357,6 +3357,17 @@ function HipPreview({ windows, done }: {
           report("HIP estimate cancelled.")
         }}>Cancel HIP estimate</button>
       ) : <button onClick={preview}>Estimate HIP repeats</button>}
+    </>
+  )
+}
+function AutomaticPrompt({ prompt, reserve }: { prompt: string; reserve: number }) {
+  return (
+    <>
+      <p>{reserve.toLocaleString()} tokens estimated including the output reserve.</p>
+      <pre aria-label="Automatic review prompt" style={{
+        whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "30vh",
+        overflowY: "auto", fontSize: 12,
+      }} tabIndex={0}>{prompt}</pre>
     </>
   )
 }
@@ -3389,13 +3400,7 @@ function PlanetPromptPreview({ candidates, transits, provider }: {
             </select>
           </label>
           {prompt ? (
-            <>
-              <p>{reserveSize(provider, prompt).toLocaleString()} tokens estimated including the output reserve.</p>
-              <pre aria-label="Automatic review prompt" style={{
-                whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "30vh",
-                overflowY: "auto", fontSize: 12,
-              }} tabIndex={0}>{prompt}</pre>
-            </>
+            <AutomaticPrompt prompt={prompt} reserve={reserveSize(provider, prompt)} />
           ) : (
             <p>Choose Estimate TESS reviews to calculate this prompt locally.</p>
           )}
@@ -3424,18 +3429,18 @@ function RadioReviewEstimate({
   a,
   filter,
   balance,
-  hipSizes,
-  saveSizes,
+  hipPrompts,
+  savePrompts,
 }: {
   a: Controls
   filter: ReviewFilter
   balance: number
-  hipSizes: HipSizes
-  saveSizes: (sizes: HipSizes) => void
+  hipPrompts: HipPrompts
+  savePrompts: (prompts: HipPrompts) => void
 }) {
   const provider = a.config.provider
   const { pending, estimates } = useMemo(() => {
-    const estimates: { id: number; reserve: number }[] = []
+    const estimates: { id: number; reserve: number; prompt: string }[] = []
     const pending: SavedRun[] = []
     if (a.scanMode === "Radio" || filter === "fresh") return { pending, estimates }
     const results = new Map(a.networkRuns.map((r) => [r.id, r]))
@@ -3450,21 +3455,24 @@ function RadioReviewEstimate({
         continue
       // HIP timing is measured locally and is absent from public records.
       if (!("input" in result) || result.method !== "cadence-1") {
-        const known = hipSizes.get(id)
+        const known = hipPrompts.get(id)
         if (known && same(result, known.result))
-          estimates.push({ id, reserve: reserveSize(provider, "") + known.bytes })
+          estimates.push({ id, reserve: reserveSize(provider, known.prompt), prompt: known.prompt })
         else pending.push(row)
         continue
       }
       const star = stars.find((s) => s.hostname === hostFor(id))
       if (!star) continue
       const prompt = reviewPrompt(star, { windowId: id }, { result })
-      estimates.push({ id, reserve: reserveSize(provider, prompt) })
+      estimates.push({ id, reserve: reserveSize(provider, prompt), prompt })
     }
     estimates.sort((x, y) => y.reserve - x.reserve)
     return { pending, estimates }
-  }, [a.scanMode, a.networkRuns, a.plannedChecks, a.records, provider, filter, hipSizes])
-  const kind = estimates.some(row => hipSizes.has(row.id)) ? "radio" : "cadence"
+  }, [a.scanMode, a.networkRuns, a.plannedChecks, a.records, provider, filter, hipPrompts])
+  const kind = estimates.some(row => hipPrompts.has(row.id)) ? "radio" : "cadence"
+  const [expanded, expand] = useState(false)
+  const [windowId, selectWindow] = useState<number>()
+  const selected = estimates.find(row => row.id === windowId) ?? estimates[0]
   const capped = estimates.slice(
     0,
     Math.min(a.scanLimit || Infinity, a.reviewLimit || Infinity),
@@ -3498,10 +3506,32 @@ function RadioReviewEstimate({
               and availability can change. No tokens reserved yet.
             </p>
           </details>
+          <details onToggle={event => expand(event.currentTarget.open)}>
+            <summary>Preview repeat review prompts</summary>
+            {expanded && selected && (
+              <>
+                <p>
+                  Cadence previews use the current network measurements. HIP 35136
+                  previews require local timing checks. Probes measure again at launch.
+                  Selecting a window here makes no claim and changes no scan settings.
+                </p>
+                <label>
+                  Window
+                  <select aria-label="Repeat prompt window" style={{ flex: 1, minWidth: 0 }}
+                    value={selected.id} onChange={e => selectWindow(Number(e.target.value))}>
+                    {estimates.map(({ id }) => (
+                      <option key={id} value={id}>{hostFor(id)} #{id + 1}</option>
+                    ))}
+                  </select>
+                </label>
+                <AutomaticPrompt key={selected.id} prompt={selected.prompt} reserve={selected.reserve} />
+              </>
+            )}
+          </details>
         </>
       )}
       {pending.length > 0 && (
-        <HipPreview key={pending.map(row => row.id).join(",")} windows={pending} done={saveSizes} />
+        <HipPreview key={pending.map(row => row.id).join(",")} windows={pending} done={savePrompts} />
       )}
       {firstPass && (
         <p>First-pass estimates depend on measurements made during the scan.</p>
@@ -4767,7 +4797,7 @@ export function Survey({
   }
   const [planning, setPlanning] = useState(false)
   const [transitPrompts, setTransitPrompts] = useState(new Map<Star, string>())
-  const [hipSizes, setHipSizes] = useState<HipSizes>(new Map())
+  const [hipPrompts, setHipPrompts] = useState<HipPrompts>(new Map())
   const [estimating, setEstimating] = useState(false)
   const [estimateFailed, setEstimateFailed] = useState(false)
   useEffect(() => {
@@ -5060,8 +5090,8 @@ export function Survey({
       {usesRadio(scanMode) && a.ready && !a.offline && (
         <RadioReviewEstimate
           a={a}
-          hipSizes={hipSizes}
-          saveSizes={next => setHipSizes(previous => new Map([...previous, ...next]))}
+          hipPrompts={hipPrompts}
+          savePrompts={next => setHipPrompts(previous => new Map([...previous, ...next]))}
           filter={selectedFilter}
           balance={runBalance}
         />
