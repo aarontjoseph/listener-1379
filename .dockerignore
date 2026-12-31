@@ -65,6 +65,8 @@
 !expedition.css
 !expedition.tsx
 !fleet-report.mjs
+!fleet-summary.d.mts
+!fleet-summary.mjs
 !grid-comparison.json
 !hipparcos.xml
 !hosted.mjs

@@ -6,6 +6,7 @@ import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch, matchesRepeat, widePeak } from "./radio-review"
 import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
+import { fleetReport } from "./fleet-summary.mjs"
 import { checkedPoints, same } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -1304,19 +1305,32 @@ export function useSurvey(
   const shortlist = selection?.flags
   const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "signal map" | "before sign-in" | "fleet summary">()
   const [registryStatus, reportRegistry] = useState("")
+  const [combinedFleet, setCombinedFleet] = useState<ReturnType<typeof fleetReport>>()
   const readingRegistry = useRef(0)
-  async function loadRegistry(file?: File) {
+  async function loadRegistry(files: File[] = []) {
     const attempt = ++readingRegistry.current
     setRegistrySource(undefined)
     setSelection(undefined)
+    setCombinedFleet(undefined)
+    const [file] = files
+    const logs = files.some(f => /\.jsonl$/i.test(f.name))
     reportRegistry(file ? "Checking radio registry…" : "")
     if (!file) return
     try {
-      if (file.size > 2 * 1024 * 1024) throw Error()
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      if (attempt !== readingRegistry.current) return
-      const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : "utf-8"
-      const packet = JSON.parse(new TextDecoder(encoding, { fatal: true }).decode(bytes))
+      if (logs ? files.length > 256 ||
+          files.some(f => !/\.jsonl$/i.test(f.name) || f.size > 1024 * 1024) ||
+          files.reduce((sum, f) => sum + f.size, 0) > 8 * 1024 * 1024
+        : files.length !== 1 || file.size > 2 * 1024 * 1024) throw Error()
+      const streams: string[] = []
+      for (const input of files) {
+        const bytes = new Uint8Array(await input.arrayBuffer())
+        if (attempt !== readingRegistry.current) return
+        const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : "utf-8"
+        streams.push(new TextDecoder(encoding, { fatal: true }).decode(bytes))
+      }
+      const summary = logs ? fleetReport(streams) : undefined
+      if (summary) setCombinedFleet(summary)
+      const packet = summary ?? JSON.parse(streams[0])
       if (packet?.schema === "listener-fleet-summary-1") {
         if (file.size > 1024 * 1024) throw Error()
         const listed = fleetFlags(packet)
@@ -1337,7 +1351,9 @@ export function useSurvey(
     } catch {
       if (attempt === readingRegistry.current)
         reportRegistry(
-          "Invalid radio registry or fleet summary. Use a registry up to 2 MiB or a fleet summary up to 1 MiB.",
+          logs
+            ? "Invalid worker logs. Select only .jsonl files with consistent results. Up to 256 files, 1 MiB each and 8 MiB combined."
+            : "Invalid radio registry or fleet summary. Use one registry up to 2 MiB or one fleet summary up to 1 MiB.",
         )
     }
   }
@@ -2906,6 +2922,7 @@ export function useSurvey(
     if (first === undefined) throw Error("No open flags")
     // A file still being read must not replace this explicit selection.
     readingRegistry.current++
+    setCombinedFleet(undefined)
     setSelection(selected)
     setRegistrySource(source)
     setRadioList(null)
@@ -3073,6 +3090,7 @@ export function useSurvey(
     repeatPacket: selection?.packet,
     restoreRepeats(selected: ReturnType<typeof repeatSelection>) {
       readingRegistry.current++
+      setCombinedFleet(undefined)
       setSelection(selected)
       setRegistrySource("before sign-in")
       reportRegistry("")
@@ -3126,6 +3144,7 @@ export function useSurvey(
       }
     },
     registryStatus,
+    combinedFleet,
     registryConflict,
     repeatFilter,
     setRepeatFilter,
@@ -5793,16 +5812,17 @@ export function Survey({
           {scanMode === "Registry" && (
             <>
               <label>
-                Registry or fleet summary
+                Registry or fleet logs
                 <input
                   type="file"
                   aria-label="Registry for automatic repeats"
-                  accept=".json,application/json"
+                  multiple
+                  accept=".json,.jsonl,application/json"
                   style={{ minWidth: 0, flex: 1 }}
                   disabled={!!a.queue.length}
                   onChange={(e) => {
                     setAutoAI(false)
-                    void a.loadRegistry(e.target.files?.[0])
+                    void a.loadRegistry(Array.from(e.target.files ?? []))
                     e.target.value = ""
                   }}
                 />
@@ -5819,8 +5839,24 @@ export function Survey({
                           : " in file · ") +
                         a.checks +
                         " eligible with current filters."
-                      : "Choose a radio registry or a fleet-report.mjs summary. The file stays in this tab.")}
+                      : "Choose a radio registry, a fleet summary or several .jsonl worker logs. Files stay in this tab.")}
               </p>
+              {a.combinedFleet && (
+                <>
+                  <p>
+                    {a.combinedFleet.uniqueWindows} distinct windows ·{" "}
+                    {a.combinedFleet.repeatedWindows} with logged repeats.
+                    {" "}Counts cover only the selected logs.
+                  </p>
+                  {!!(a.combinedFleet.streams.failed + a.combinedFleet.streams.cancelled +
+                      a.combinedFleet.streams.incomplete) && (
+                    <p role="alert">Some runs failed, stopped early or have no final report. Check network history for missing results.</p>
+                  )}
+                  <button onClick={() => downloadJSON(a.combinedFleet, "listener-fleet-summary.json")}>
+                    Download fleet summary
+                  </button>
+                </>
+              )}
               {a.shortlist && a.checks > 0 && a.ready && !a.offline && (
                 <details>
                   <summary>Eligible windows · {a.checks}</summary>
@@ -5839,7 +5875,7 @@ export function Survey({
                   </p>
                 </details>
               )}
-              {a.shortlist && (
+              {(a.shortlist || a.combinedFleet) && (
                 <button
                   disabled={!!a.queue.length}
                   onClick={() => {

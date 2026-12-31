@@ -12,7 +12,7 @@ for (const file of `
 listener.mjs server.mjs schedule.mjs local-schema.mjs backup.mjs campaigns.mjs cadence.mjs power.mjs science.mjs community.mjs chatgpt.mjs allocation.ts
 worker.mjs standings.ts compute.mjs replay.mjs crosscheck.mjs verify-evidence.mjs registry.mjs verify-registry.mjs radio-audit.mjs radio-cluster.mjs radio-fingerprints.json benchmark-fleet.mjs fleet-report.mjs
 timing-cluster.mjs cluster-hashes.json methods.ts afterglow.mjs atmosphere.mjs wasp39.json lighthouse.mjs data.mjs calibration.mjs calibrate-radio.mjs interval.mjs
-detector-check.mjs detector-trial.mjs channel-check.mjs CONTRIBUTING.md
+detector-check.mjs detector-trial.mjs channel-check.mjs fleet-summary.mjs CONTRIBUTING.md
 window-hashes.json cadences.json radio-stars.json cases.mjs radio-diagnostics.json radio-review.ts grid-comparison.json audit-cadence.mjs interference.mjs LICENSE README.md METHODS.md
 dist/listener-source.tar.gz dist/campaigns.json dist/index.html dist/listener.svg dist/privacy.html
 node_modules/jose/package.json node_modules/jose/LICENSE.md

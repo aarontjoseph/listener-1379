@@ -6080,9 +6080,27 @@ test(
       await upload(summary)
       await p.getByText(/3 flags from fleet summary · 1 eligible/).waitFor()
       assert.ok(await p.getByLabel("First repeats only").isChecked())
+      const repeat = JSON.stringify({
+        ...JSON.parse(log.split("\n")[0]), points: 25, player: "PRIVATE",
+      })
+      const one = { name: "one.jsonl", mimeType: "text/plain", buffer: Buffer.from(log) }
+      const two = { name: "two.jsonl", mimeType: "text/plain",
+        buffer: Buffer.from("\ufeff" + repeat, "utf16le") }
+      await input.setInputFiles([one, { ...two, buffer: Buffer.from("truncated") }])
+      await p.getByText(/Invalid worker logs/).waitFor()
+      assert.ok(await start.isDisabled())
+      await input.setInputFiles([one, two])
+      await p.getByText(/2 flags from fleet summary · 1 eligible/).waitFor()
+      await p.getByText(/3 distinct windows · 1 with logged repeats/).waitFor()
+      await p.getByText(/Some runs failed/).waitFor()
+      const pending = p.waitForEvent("download")
+      await p.getByText("Download fleet summary", { exact: true }).click()
+      const exported = readFileSync(await (await pending).path(), "utf8")
+      assert.deepEqual(JSON.parse(exported), fleetReport([log, repeat]))
+      assert.doesNotMatch(exported, /PRIVATE|\.jsonl/)
       assert.deepEqual(claims, [])
       await start.click()
-      await p.getByText(/3 flags from fleet summary · 0 eligible/).waitFor()
+      await p.getByText(/2 flags from fleet summary · 0 eligible/).waitFor()
       assert.deepEqual(claims.map(c => c.firstRepeatId), [10])
       assert.deepEqual(submitted, [10])
       assert.equal(reviews.length, before)
