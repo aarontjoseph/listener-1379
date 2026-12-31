@@ -282,7 +282,7 @@ export function useResearch() {
   // identity before a finished scan enters the review queue.
   const snapshot = useRef(empty)
   const version = useRef(""),
-    history = useRef<{ cursor: string; runs: Run[] }>({
+    history = useRef<{ cursor: string; reviewCursor?: string; runs: Run[] }>({
       cursor: "start",
       runs: [],
     }),
@@ -327,6 +327,7 @@ export function useResearch() {
       const response = await fetch(networkPath("state"), {
         headers: {
           "X-Listener-Runs": previous.cursor,
+          "X-Listener-Reviews": previous.reviewCursor ?? "start",
           ...(version.current ? { "If-None-Match": version.current } : {}),
         },
         signal: AbortSignal.timeout(15000),
@@ -343,6 +344,12 @@ export function useResearch() {
         if (data.cursor !== undefined) {
           if (
             !/^[a-f0-9]{64}$/.test(data.cursor) ||
+            (data.reviewCursor !== undefined &&
+              (typeof data.reviewCursor !== "string" ||
+                !/^[a-f0-9]{64}$/.test(data.reviewCursor))) ||
+            (!Array.isArray(data.reviews) &&
+              !(data.reviews === null && previous.reviewCursor &&
+                data.reviewCursor === previous.reviewCursor)) ||
             (data.base !== null && data.base !== previous.cursor)
           ) {
             history.current = { cursor: "start", runs: [] }
@@ -350,9 +357,14 @@ export function useResearch() {
             throw Error("History changed. Refreshing on the next poll.")
           }
           if (data.base !== null) data.runs = previous.runs.concat(data.runs)
+          if (data.reviews === null) data.reviews = snapshot.current.reviews
           data.leaderboard = standings(data.runs, 0, false)
         }
-        history.current = { cursor: data.cursor || "start", runs: data.runs }
+        history.current = {
+          cursor: data.cursor || "start",
+          reviewCursor: data.cursor ? data.reviewCursor : undefined,
+          runs: data.runs,
+        }
         version.current = response.headers.get("ETag") || ""
         snapshot.current = data
         set(data)

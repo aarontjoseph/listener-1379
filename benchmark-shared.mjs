@@ -175,10 +175,11 @@ reviewed.reviews = runs.map(({ id, player, at }) => ({
 const viewStore = {
   async getWithMetadata() { return { data: reviewed, etag: "reviewed" } },
 }
-async function comparePoll(worker) {
+async function comparePoll(worker, reviewCursor) {
   const request = new Request("https://benchmark.invalid/api/state", {
     headers: {
       "X-Listener-Runs": prefix.cursor,
+      ...(reviewCursor ? { "X-Listener-Reviews": reviewCursor } : {}),
       ...(worker ? { "X-Listener-View": "worker" } : {}),
     },
   })
@@ -191,10 +192,15 @@ const workerPoll = await comparePoll(true)
 const { reviews, ...scheduling } = JSON.parse(browserPoll)
 assert.equal(reviews.length, runs.length)
 assert.deepEqual(JSON.parse(workerPoll), scheduling)
+const initial = JSON.parse(await comparePoll(false, "start"))
+assert.deepEqual(initial.reviews, reviews)
+const resumed = await comparePoll(false, initial.reviewCursor)
+assert.deepEqual(JSON.parse(resumed), { ...initial, reviews: null })
 console.log({
   label: "No new runs with one follow-up per window",
   reviews: reviews.length,
   browserBytes: Buffer.byteLength(browserPoll),
+  resumedBrowserBytes: Buffer.byteLength(resumed),
   workerBytes: Buffer.byteLength(workerPoll),
 })
 console.log(

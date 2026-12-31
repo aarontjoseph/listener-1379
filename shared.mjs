@@ -52,6 +52,7 @@ function project(data, version, now) {
       runs: data.runs,
       active: data.active,
       reviews: data.reviews,
+      reviewCursor: digest(JSON.stringify(data.reviews)),
       history,
       sessions,
     },
@@ -138,18 +139,21 @@ async function readState(store, request, headers, key, cache) {
   const identity = JSON.stringify({ ...account, firstRepeatClaims: true })
   const cursor = request.headers.get("x-listener-runs")
   const incremental = cursor === "start" || /^[a-f0-9]{64}$/.test(cursor)
-  headers.set("Vary", "Cookie, X-Listener-Runs, X-Listener-View")
+  headers.set("Vary", "Cookie, X-Listener-Runs, X-Listener-Reviews, X-Listener-View")
   if (incremental && request.headers.get("x-listener-view") === "worker") {
     const reply = workerPoll(view, account, cursor, request.headers.get("if-none-match"))
     if (reply.etag) headers.set("ETag", reply.etag)
     return reply.body ? Response.json(reply.body, { headers }) : new Response(null, { status: 304, headers })
   }
-  const etag =
-    '"' + digest(identity + view.digest + (incremental ? "-compact" : "")) + '"'
+  const reviews = request.headers.get("x-listener-reviews")
+  const compactReviews = incremental && /^(start|[a-f0-9]{64})$/.test(reviews)
+  const reuseReviews = compactReviews && reviews === view.reviewCursor
+  const format = compactReviews ? "-reviews" : incremental ? "-compact" : ""
+  const etag = '"' + digest(identity + view.digest + format) + '"'
   const validator = request.headers.get("if-none-match")
   // Some hosts turn a 200 with a matching ETag into a 304 after the
   // function returns. Omit that validator when a client needs history.
-  if (!incremental || cursor === view.cursor) {
+  if (!incremental || (cursor === view.cursor && (!compactReviews || reuseReviews))) {
     headers.set("ETag", etag)
     if (validator === etag || validator === "W/" + etag)
       return new Response(null, { status: 304, headers })
@@ -162,7 +166,8 @@ async function readState(store, request, headers, key, cache) {
         ...account,
         firstRepeatClaims: true,
         active: view.active,
-        reviews: view.reviews,
+        ...(compactReviews ? { reviewCursor: view.reviewCursor } : {}),
+        reviews: reuseReviews ? null : view.reviews,
         base: start === undefined ? null : cursor,
         cursor: view.cursor,
         runs: view.runs.slice(start ?? 0),

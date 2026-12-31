@@ -6234,6 +6234,40 @@ test(
         await p.close()
       },
     )
+    await t.test("radio review reuse resets both cursors on a missing replacement", async () => {
+      const p = await page(390, 844)
+      const seen = []
+      const cursor = "a".repeat(64), reviewCursor = "b".repeat(64)
+      await p.addInitScript(() => {
+        const start = window.setTimeout.bind(window)
+        window.scheduledPolls = 0
+        window.setTimeout = (fn, ms, ...args) => {
+          if (ms >= 18000 && ms <= 22500) window.scheduledPolls++
+          return start(fn, ms, ...args)
+        }
+      })
+      await p.route(origin + "/api/state", r => {
+        const h = r.request().headers()
+        seen.push([h["x-listener-runs"], h["x-listener-reviews"]])
+        const n = seen.length
+        return r.fulfill({ json: {
+          player: "", runs: [], active: [], cursor, base: null,
+          reviewCursor: n === 3 ? "c".repeat(64) : reviewCursor,
+          reviews: n === 2 || n === 3 ? null : [],
+        } })
+      })
+      await p.goto(origin)
+      await p.getByLabel("Autonomous scan targets").selectOption("Radio")
+      for (let i = 1; i < 4; i++) {
+        await p.waitForFunction(n => window.scheduledPolls >= n, i)
+        await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      }
+      await p.waitForFunction(() => window.scheduledPolls >= 4)
+      assert.deepEqual(seen, [
+        ["start", "start"], [cursor, reviewCursor], [cursor, reviewCursor], ["start", "start"],
+      ])
+      await p.close()
+    })
     await t.test(
       "radio polling backs off across outages and recovers without duplicate reads or new claims",
       async () => {

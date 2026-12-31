@@ -1198,6 +1198,45 @@ test("a later poll observes a new version while an older read is outstanding", a
   assert.equal((await (await early).json()).active[0].id, 1)
   assert.equal(cache.view.version, "2")
 })
+test("review cursors reuse votes during launches and replace edits and deletions", async () => {
+  const vote = { id: 0, player: "A", followup: "Instrument check" }
+  const data = { pilots: [], sessions: [], reviews: [vote], active: [], runs: [] }
+  const store = { getWithMetadata: async () => ({ etag: "1", data: structuredClone(data) }) }
+  const poll = (cursor, reviews, tag = "") =>
+    shared(store, new Request("https://listener.test/api/state", {
+      headers: {
+        "X-Listener-Runs": cursor,
+        ...(reviews ? { "X-Listener-Reviews": reviews } : {}),
+        "If-None-Match": tag,
+      },
+    }), "state", references, "127.0.0.1", {})
+  const initial = await (await poll("start", "start")).json()
+  const { cursor, reviewCursor } = initial
+  assert.match(reviewCursor, /^[a-f0-9]{64}$/)
+  assert.deepEqual(initial.reviews, [vote])
+  const cached = await poll(cursor, reviewCursor)
+  assert.equal((await cached.json()).reviews, null)
+  const tag = cached.headers.get("etag")
+  assert.equal((await poll(cursor, reviewCursor, tag)).status, 304)
+  data.active.push({ id: 1, expires: Date.now() + 60000 })
+  const launch = await (await poll(cursor, reviewCursor, tag)).json()
+  assert.equal(launch.reviews, null)
+  assert.deepEqual(launch.active, data.active)
+  vote.followup = "Control pointing"
+  const edited = await (await poll(cursor, reviewCursor)).json()
+  assert.deepEqual(edited.reviews, [vote])
+  const latest = (await poll(cursor, edited.reviewCursor)).headers.get("etag")
+  assert.ok(latest)
+  const stale = await poll(cursor, reviewCursor, latest)
+  assert.equal(stale.headers.get("etag"), null)
+  assert.deepEqual((await stale.json()).reviews, [vote])
+  const legacy = await (await poll(cursor, undefined, latest)).json()
+  assert.deepEqual(legacy.reviews, [vote])
+  assert.equal(legacy.reviewCursor, undefined)
+  data.reviews = []
+  assert.deepEqual((await (await poll(cursor, edited.reviewCursor)).json()).reviews, [])
+})
+
 test("history cursors resume across cold starts and reset when a prior submission changes", async () => {
   const data = { pilots: [], sessions: [], reviews: [], active: [], runs: [] }
   let version = 0

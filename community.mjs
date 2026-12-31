@@ -73,6 +73,8 @@ export async function community(req, res, send, transport = fetch) {
     headers.set("If-None-Match", h["if-none-match"])
   if (action === "state" && /^(start|[a-f0-9]{64})$/.test(h["x-listener-runs"]))
     headers.set("X-Listener-Runs", h["x-listener-runs"])
+  if (action === "state" && /^(start|[a-f0-9]{64})$/.test(h["x-listener-reviews"]))
+    headers.set("X-Listener-Reviews", h["x-listener-reviews"])
   let body
   if (!read) {
     try {
