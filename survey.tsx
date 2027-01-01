@@ -58,6 +58,7 @@ const nearbyOrders = {
   distance: "Nearest first",
   priority: "Catalog priority",
   sweep: "Priority by 10 ly band",
+  coverage: "Most screenable planets",
 }
 type NearbyOrder = keyof typeof nearbyOrders
 const nearbyFilters = {
@@ -207,6 +208,12 @@ const matchMarkers = new Map(matchingSystems.map(star =>
   [star.hostname, published.has(star) ? "published" : "estimated"] as const,
 ))
 const planetCatalog = ranked.filter((t) => !radio(t)).map((t) => t.hostname)
+const coverageByStar = new Map(ranked.map(target => {
+  const { complete, planets } = profile(target)
+  const matches = planets.filter(p => p.match)
+  const measured = matches.filter(p => !p.estimated).length
+  return [target, { complete, measured, estimated: matches.length - measured }] as const
+}))
 const tessSystems = ranked.filter(t => !radio(t) && hasLightCurve(t.hostname))
 function downloadJSON(data: unknown, filename: string) {
   const link = document.createElement("a")
@@ -1257,23 +1264,27 @@ export function useSurvey(
       .map((target) => ({ target, distance: separation(target, center) }))
       .sort((a, b) => a.distance - b.distance)
   }, [center, nearbyFilter])
-  const vicinity = useMemo(() => {
+  const nearbyLists = useMemo(() => {
     // Keep the expansion search distance-ordered even in priority mode.
     const local = regionCandidates
       .filter((row) => row.distance <= radius)
       .map((row) => row.target)
-    if (nearbyOrder === "distance") return local
     const bands = new Map<Star, number>()
     for (const { target, distance } of regionCandidates) {
       if (distance > radius) break
       bands.set(target, Math.max(1, Math.ceil(distance / 10)))
     }
     const ordered = ranked.filter((target) => bands.has(target))
-    // Stable sort retains catalog priority within each spherical shell.
-    return nearbyOrder === "sweep"
-      ? ordered.sort((a, b) => bands.get(a)! - bands.get(b)!)
-      : ordered
-  }, [regionCandidates, radius, nearbyOrder])
+    // Both stable sorts preserve catalog priority for ties.
+    return {
+      distance: local,
+      priority: ordered,
+      sweep: [...ordered].sort((a, b) => bands.get(a)! - bands.get(b)!),
+      coverage: [...ordered].sort((a, b) =>
+        coverageByStar.get(b)!.complete - coverageByStar.get(a)!.complete),
+    }
+  }, [regionCandidates, radius])
+  const vicinity = nearbyLists[nearbyOrder]
   const [campaign, setCampaign] = useState("")
   const [radioFocus, setRadioFocus] = useState<Star | null>(null)
   const [radioList, setRadioList] = useState<"saved" | "file" | null>(null)
@@ -1509,6 +1520,22 @@ export function useSurvey(
     (t) => !records[t.hostname] && !queue.includes(t),
   )
   const screenedNearby = vicinity.filter((t) => records[t.hostname]).length
+  const orderPreview = useMemo(() => {
+    if (scanMode !== "Nearby" || auto) return []
+    return (Object.keys(nearbyOrders) as NearbyOrder[]).map(order => {
+      const targets = nearbyLists[order]
+        .filter(t => !records[t.hostname] && !queue.includes(t))
+        .slice(0, scanLimit || undefined)
+      let complete = 0, measured = 0, estimated = 0
+      for (const t of targets) {
+        const counts = coverageByStar.get(t)!
+        complete += counts.complete
+        measured += counts.measured
+        estimated += counts.estimated
+      }
+      return { order, first: targets[0], count: targets.length, complete, measured, estimated }
+    })
+  }, [scanMode, auto, nearbyLists, records, queue, scanLimit])
   // regionCandidates is distance ordered even for priority and sweep runs.
   // Count each unscreened target outside this tab's queue once as the sphere grows.
   const radiusPlan = useMemo(() => {
@@ -3014,6 +3041,7 @@ export function useSurvey(
     widerRadius,
     screenedNearby,
     radiusPlan,
+    orderPreview,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
     tessLayer,
@@ -3633,6 +3661,7 @@ function scanPreset(a: Controls) {
     nearby: mode === "Nearby" ? a.nearbyFilter : "all",
     priorityFirst: mode === "Nearby" && a.nearbyOrder === "priority",
     sweep: mode === "Nearby" && a.nearbyOrder === "sweep",
+    coverageFirst: mode === "Nearby" && a.nearbyOrder === "coverage",
     campaign: radioMode ? a.campaign : "",
     focus: radioMode ? (a.radioFocus?.hostname ?? "") : "",
     savedRadio: radioMode && a.radioList === "saved",
@@ -3681,7 +3710,8 @@ function applyScanPreset(
     (p.firstRepeatOnly !== undefined && typeof p.firstRepeatOnly !== "boolean") ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
     (p.sweep !== undefined && typeof p.sweep !== "boolean") ||
-    (p.sweep && p.priorityFirst) ||
+    (p.coverageFirst !== undefined && typeof p.coverageFirst !== "boolean") ||
+    [p.sweep, p.priorityFirst, p.coverageFirst].filter(Boolean).length > 1 ||
     (p.wideStop !== undefined && typeof p.wideStop !== "boolean") ||
     typeof p.repeat !== "string" ||
     [p.hidden, p.rapid, p.published, p.estimates, p.flag, p.unmatched].some(
@@ -3731,7 +3761,7 @@ function applyScanPreset(
       a.setCenter(center ?? null)
       a.setRadius(p.radius)
       a.setNearbyFilter(p.nearby)
-      a.setNearbyOrder(p.sweep ? "sweep" : p.priorityFirst ? "priority" : "distance")
+      a.setNearbyOrder(p.coverageFirst ? "coverage" : p.sweep ? "sweep" : p.priorityFirst ? "priority" : "distance")
     }
   }
   return usesRadio(p.mode)
@@ -5649,9 +5679,36 @@ export function Survey({
                         ? "Probes launch outward in 10 ly bands up to your radius. Each band starts with its highest catalog priorities."
                       : a.nearbyOrder === "priority"
                         ? "Matches with published radii come first. This sets follow-up priority. The chance of life is unknown."
+                      : a.nearbyOrder === "coverage"
+                        ? "Systems with more planets having both radius and starlight values come first. Catalog priority breaks ties."
                         : "Nearest first, including the center if eligible.")
                   : "No eligible planet systems in range."}
               </p>
+              {a.nearby.length > 0 && (
+                <details>
+                  <summary>Compare scan orders</summary>
+                  <p>
+                    Counts cover planets with radius and starlight values, including estimates.
+                    Matches are split by radius source. The chance of life is unknown.
+                    A timer, stop goal or competing scan can shorten this plan.
+                  </p>
+                  {a.orderPreview.map(row => (
+                    <button key={row.order} type="button" className="systemPlan"
+                      aria-pressed={row.order === a.nearbyOrder}
+                      disabled={!!a.queue.length}
+                      onClick={() => {
+                        if (row.order === a.nearbyOrder) return
+                        setAutoAI(false)
+                        a.setNearbyOrder(row.order)
+                      }}>
+                      <strong>{nearbyOrders[row.order]}</strong>
+                      <span>{row.complete} {row.complete === 1 ? "planet" : "planets"} across {row.count} {row.count === 1 ? "system" : "systems"}</span>
+                      <span>Matches · {row.measured} published · {row.estimated} estimated</span>
+                      <span>First · {name(row.first)}</span>
+                    </button>
+                  ))}
+                </details>
+              )}
               <details>
                 <summary>Compare search radii</summary>
                 <p>

@@ -76,6 +76,11 @@
   gap: 3px;
   text-align: left;
 }
+.survey .autoScan button.systemPlan[aria-pressed="true"] {
+  border-color: #79dbca;
+  background: #143738;
+  color: #a6fff1;
+}
 .survey .autoScan .systemPlan span {
   font-size: 12px;
   font-weight: 400;
