@@ -66,6 +66,7 @@ export async function work({
   targetPlan,
   campaign,
   verify = false,
+  verifyTeam,
   verifyWindow,
   verifyRegistry,
   verifyFleet,
@@ -153,6 +154,11 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  const teamScope = verifyTeam !== undefined
+  if (teamScope && (verify !== true || exact || typeof verifyTeam !== "string" ||
+      !/^[a-zA-Z0-9_-]{3,20}$/.test(verifyTeam)))
+    throw Error("VERIFY_TEAM requires a valid team code, VERIFY=1 and no VERIFY_WINDOW.")
+  const originalTeam = verifyTeam?.toUpperCase()
   const fleet = verifyFleet !== undefined
   if (fleet && (verify !== true || firstRepeatOnly !== true || exact ||
       verifyRegistry !== undefined || continuous))
@@ -179,7 +185,7 @@ export async function work({
       ? null
       : readSelection(verifyRegistry, inScope)
   const selectionName = fleet ? "VERIFY_FLEET" : "VERIFY_REGISTRY"
-  const scoped = firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
+  const scoped = teamScope || firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
     (!!allowed && !!verify)
   if (
     filtered &&
@@ -447,7 +453,8 @@ export async function work({
   }
   // Check support before a new guest or team can be created. A resumed
   // session and a read-only preview can share this same initial snapshot.
-  const initial = cookie || plan || firstRepeatOnly || allowed ? await request("poll") : null
+  const initial = cookie || plan || firstRepeatOnly || allowed || (teamScope && !continuous)
+    ? await request("poll") : null
   const resumed = cookie ? initial : null
   if (
     cookie &&
@@ -526,6 +533,7 @@ export async function work({
     }
     return {
       mode: "read-only",
+      ...(teamScope ? { verifyTeam: originalTeam } : {}),
       ...(firstRepeatOnly ? { firstRepeatOnly: true } : {}),
       ...watch,
       session: cookie ? "resumed" : "new guest",
@@ -553,7 +561,7 @@ export async function work({
   forecastTargets(initial)
   // Nothing on the shortlist may still need its first independent check.
   // Avoid creating an idle guest or changing a team in that case.
-  if (fleet && !repeatCandidates(initial).length) return 0
+  if ((fleet || (teamScope && !continuous)) && !repeatCandidates(initial).length) return 0
   if (allowed && !Array.from({ length: range.end - range.start },
       (_, i) => range.start + i).some(inScope)) return 0
   // Earlier processes can still hold leases for this pilot. Never take over
@@ -619,10 +627,16 @@ export async function work({
           )
       }
     }
+    // Only the original observation's team counts. A later repeat by a
+    // teammate must never pull an unrelated window into this selection.
+    const teamWindows = teamScope
+      ? new Set(state.runs.filter(r => r.points === 10 && r.team === originalTeam).map(r => r.id))
+      : null
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
     return checks.filter(
       (id) =>
         !baseline.has(id) &&
+        (!teamWindows || teamWindows.has(id)) &&
         (!exact || id === verifyWindow - 1) &&
         (!selection || selection.has(id)) &&
         inScope(id) &&
@@ -1125,6 +1139,7 @@ if (
       campaign: process.env.CAMPAIGN,
       verifyRegistry: process.env.VERIFY_REGISTRY,
       verifyFleet: process.env.VERIFY_FLEET,
+      verifyTeam: process.env.VERIFY_TEAM,
       verifyFilter: process.env.VERIFY_FILTER,
       verifyWindow:
         process.env.VERIFY_WINDOW === undefined

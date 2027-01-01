@@ -3260,6 +3260,50 @@ test("graceful CPU stop drains concurrent claims and writes a checked registry w
   assert.equal(await work(config), 0)
   assert.equal(claims, 2)
 })
+test("CPU team follow-ups use only first-pass credit and never fall back to unrelated work", async t => {
+  const player = "Checker"
+  const runs = [262, 276, 288, 297].map((id, i) => ({
+    id, player: id === 297 ? player : "Original",
+    points: 10, team: i === 0 ? "OTHER" : "SKY",
+    at: id, result: compare(section(cadences, id), id),
+  }))
+  runs.push({ ...runs[0], points: 25, player: "A", team: "SKY", at: 500 })
+  runs.push({ ...runs[1], points: 25, player: "B", team: "OTHER", at: 501 })
+  const calls = [], claims = []
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname
+    calls.push(path)
+    if (path === "/api/state")
+      return Response.json({ player, runs, active: [], firstRepeatClaims: true })
+    if (path === "/api/pilot")
+      return Response.json({ player }, { headers: { "set-cookie": "listener=" + "a".repeat(48) } })
+    if (path === "/api/claim") {
+      const body = JSON.parse(options.body)
+      claims.push(body.firstRepeatId)
+      assert.equal(body.firstRepeatId, 288)
+      assert.equal(body.next, undefined)
+      return Response.json({ id: 288, player, probe: body.probe, expires: Date.now() + 60000 })
+    }
+    if (path === "/api/cadence/288") return Response.json(section(cadences, 288))
+    if (path === "/api/submit") return Response.json({ result: runs[2].result, points: 25 })
+    throw Error("Unexpected request " + path)
+  })
+  const config = { verifyTeam: "Sky", verify: true, limit: 3, log: () => {} }
+  for (const invalid of [{ verify: "priority" }, { verify: false }, { verifyWindow: 289 },
+      { verifyTeam: "" }, { verifyTeam: "Not a code" }])
+    await assert.rejects(work({ ...config, ...invalid }), /VERIFY_TEAM/)
+  assert.deepEqual(calls, [])
+  const preview = await work({ ...config, plan: true })
+  assert.equal(preview.verifyTeam, "SKY")
+  assert.equal(preview.repeatChecks, 2)
+  assert.equal(preview.firstPasses, 0)
+  assert.deepEqual(preview.forecast.systems.flatMap(r => r.repeatWindows).sort(), [277, 289])
+  assert.equal(await work({ ...config, team: "Local", verifyTeam: "NONE" }), 0)
+  assert.ok(calls.every(p => p === "/api/state"))
+  assert.equal(await work({ ...config, firstRepeatOnly: true, slots: 2 }), 1)
+  assert.deepEqual(claims, [288])
+  assert.ok(!calls.includes("/api/team"))
+})
 test("strict CPU repeats skip competing leases and never redirect an exact request", async (t) => {
   const player = "Second"
   const runs = [262, 288].map((id) => ({
