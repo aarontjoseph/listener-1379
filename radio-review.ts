@@ -64,6 +64,24 @@ export function wideControlHits(id: number, result: { hits: number }) {
   return row.hits.filter((hit) => hit.controlMatchesWithin100Hz === 0)
 }
 
+// Stable ordering keeps the usual fewest-checks / oldest-first tie break.
+// These tiers describe comparisons, never a probability or a detection.
+export function prioritizeControls(
+  ids: number[],
+  results: ReadonlyMap<number, { hits: number; channel?: number }>,
+) {
+  const tier = (id: number) => {
+    const result = results.get(id)
+    if (!result) return 3
+    if (wideControlHits(id, result).length) return 0
+    const match = archiveMatch(id, result)
+    return match === "unmatched" ? 1 : match === "matched" ? 2 : 3
+  }
+  return ids.map(id => ({ id, tier: tier(id) }))
+    .sort((a, b) => a.tier - b.tier)
+    .map(row => row.id)
+}
+
 // A control-filtered map must rank the qualifying hit itself. Require the
 // archived headline measurement to agree before joining diagnostic rows.
 export function widePeak(id: number, result: {

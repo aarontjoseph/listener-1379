@@ -3260,6 +3260,25 @@ test("graceful CPU stop drains concurrent claims and writes a checked registry w
   assert.equal(await work(config), 0)
   assert.equal(claims, 2)
 })
+test("CPU control priority ranks real cadence flags without excluding other checks", async t => {
+  const runs = [276, 297, 288, 262].map((id, at) => ({
+    id, at, player: "Original", points: 10, result: compare(section(cadences, id), id),
+  }))
+  t.mock.method(globalThis, "fetch", async url => {
+    assert.equal(new URL(url).pathname, "/api/state")
+    return Response.json({ player: "Checker", runs, active: [] })
+  })
+  const config = { plan: true, verify: true, slots: 3, limit: 4, campaign: "cadence-v1" }
+  const normal = await work(config)
+  assert.equal(normal.next.window, 277)
+  const prioritized = await work({ ...config, controlPriority: true })
+  assert.equal(prioritized.controlPriority, true)
+  assert.deepEqual(prioritized.firstWave.map(r => r.window), [289, 263, 298])
+  assert.equal(prioritized.repeatChecks, 4)
+  assert.equal(prioritized.forecast.observationBytes, normal.forecast.observationBytes)
+  for (const change of [{ verify: false }, { verifyWindow: 289, limit: 1 }, { controlPriority: "bad" }])
+    await assert.rejects(work({ ...config, controlPriority: true, ...change }), /CONTROL_PRIORITY/)
+})
 test("CPU team follow-ups use only first-pass credit and never fall back to unrelated work", async t => {
   const player = "Checker"
   const runs = [262, 276, 288, 297].map((id, i) => ({

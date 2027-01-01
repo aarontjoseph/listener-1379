@@ -6444,6 +6444,51 @@ test(
         await p.close()
       },
     )
+    await t.test("control priority sends one probe to the widest unmatched flag without dropping other checks", async () => {
+      const p = await page(390, 844)
+      const player = "Verifier"
+      const before = reviews.length
+      const runs = [276, 297, 288].map((id, i) => ({
+        id, player: "Original", at: Date.now() - 10000 + i, points: 10,
+        result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+      }))
+      const claims = []
+      await p.route(origin + "/api/state", r => r.fulfill({ json: {
+        player, runs, active: [], reviews: [], leaderboard: [],
+      } }))
+      await p.route(origin + "/api/claim", r => {
+        const { id, probe } = r.request().postDataJSON()
+        claims.push(id)
+        return r.fulfill({ json: { id, probe, player, expires: Date.now() + 60000 } })
+      })
+      await p.route(origin + "/api/submit", r => {
+        const row = { ...r.request().postDataJSON(), player, points: 25, at: Date.now() }
+        runs.push(row)
+        return r.fulfill({ json: row })
+      })
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText(/ChatGPT connected/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      await p.getByText("Enable automatic reviews", { exact: true }).click()
+      await p.getByLabel("Autonomous scan targets").selectOption("Verify")
+      await p.getByLabel("1 parallel probes").click()
+      const consent = p.getByLabel("Include enabled AI reviews")
+      await consent.check()
+      const priority = p.getByLabel("Prioritize flags without close matches")
+      await priority.check()
+      assert.equal(await consent.isChecked(), false)
+      await p.getByText("Scan preset", { exact: true }).click()
+      await p.getByText("Save scan settings", { exact: true }).click()
+      await priority.uncheck()
+      await p.getByText("Load scan settings", { exact: true }).click()
+      assert.ok(await priority.isChecked())
+      assert.deepEqual(claims, [])
+      await p.getByText("Auto scan", { exact: true }).click()
+      await p.getByText(/No available targets left · 3 scanned/).waitFor()
+      assert.deepEqual(claims, [288, 297, 276])
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test("Watch follows original team credit and pins new flags to the right window", async () => {
       const { slice } = await import("./data.mjs")
       const { analyze } = await import("./science.mjs")

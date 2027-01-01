@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
-import { archiveMatch, matchesRepeat } from "./radio-review.ts"
+import { archiveMatch, matchesRepeat, prioritizeControls } from "./radio-review.ts"
 import { campaignCoverage, systemPlan, teamFirstPasses, verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
 import { fleetSelection } from "./fleet-report.mjs"
@@ -67,6 +67,7 @@ export async function work({
   campaign,
   verify = false,
   verifyTeam,
+  controlPriority = false,
   verifyWindow,
   verifyRegistry,
   verifyFleet,
@@ -154,6 +155,8 @@ export async function work({
   if (![false, true, "priority"].includes(verify))
     throw Error("Set VERIFY to 0, 1 or priority.")
   const exact = verifyWindow !== undefined
+  if (typeof controlPriority !== "boolean" || (controlPriority && (!verify || exact)))
+    throw Error("CONTROL_PRIORITY=1 requires VERIFY=1 or priority and no VERIFY_WINDOW.")
   const teamScope = verifyTeam !== undefined
   if (teamScope && (verify !== true || exact || typeof verifyTeam !== "string" ||
       !/^[a-zA-Z0-9_-]{3,20}$/.test(verifyTeam)))
@@ -185,7 +188,7 @@ export async function work({
       ? null
       : readSelection(verifyRegistry, inScope)
   const selectionName = fleet ? "VERIFY_FLEET" : "VERIFY_REGISTRY"
-  const scoped = teamScope || firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
+  const scoped = controlPriority || teamScope || firstRepeatOnly || newFlagsOnly || filtered || selection !== null ||
     (!!allowed && !!verify)
   if (
     filtered &&
@@ -534,6 +537,7 @@ export async function work({
     return {
       mode: "read-only",
       ...(teamScope ? { verifyTeam: originalTeam } : {}),
+      ...(controlPriority ? { controlPriority } : {}),
       ...(firstRepeatOnly ? { firstRepeatOnly: true } : {}),
       ...watch,
       session: cookie ? "resumed" : "new guest",
@@ -629,7 +633,7 @@ export async function work({
     }
     const teamWindows = teamScope ? teamFirstPasses(state.runs, originalTeam) : null
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
-    return checks.filter(
+    const eligible = checks.filter(
       (id) =>
         !baseline.has(id) &&
         (!teamWindows || teamWindows.has(id)) &&
@@ -638,6 +642,7 @@ export async function work({
         inScope(id) &&
         (!filtered || matchesRepeat(verifyFilter, id, results.get(id))),
     )
+    return controlPriority ? prioritizeControls(eligible, results) : eligible
   }
   function selectRepeat(state, rejected) {
     if (state.player !== pilot.player)
@@ -1136,6 +1141,8 @@ if (
       verifyRegistry: process.env.VERIFY_REGISTRY,
       verifyFleet: process.env.VERIFY_FLEET,
       verifyTeam: process.env.VERIFY_TEAM,
+      controlPriority: process.env.CONTROL_PRIORITY === "1"
+        ? true : (process.env.CONTROL_PRIORITY ?? "0") === "0" ? false : process.env.CONTROL_PRIORITY,
       verifyFilter: process.env.VERIFY_FILTER,
       verifyWindow:
         process.env.VERIFY_WINDOW === undefined

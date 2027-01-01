@@ -4,7 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { archiveMatch, matchesRepeat, widePeak } from "./radio-review"
+import { archiveMatch, matchesRepeat, prioritizeControls, widePeak } from "./radio-review"
 import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
 import { fleetReport } from "./fleet-summary.mjs"
 import { checkedPoints, same } from "./replay.mjs"
@@ -1317,6 +1317,7 @@ export function useSurvey(
   }
   const radioRunHosts = useRef(new Set<string>())
   const [repeatFilter, setRepeatFilter] = useState<RepeatFilter>("all")
+  const [controlPriority, setControlPriority] = useState(false)
   const [firstRepeatOnly, setFirstRepeatOnly] = useState(false)
   const supportsFirstRepeat = network.network.firstRepeatClaims === true
   const strictUnavailable = (mode: AutoMode) =>
@@ -2692,14 +2693,15 @@ export function useSurvey(
           (!registryConflict && shortlist?.has(id))) &&
         (!radioFocus || hostFor(id) === radioFocus.hostname),
     )
-    if (repeatFilter === "all") return inCampaign
+    if (repeatFilter === "all" && !controlPriority) return inCampaign
     const measurements = new Map(
       network.network.runs.map((r) => [r.id, r.result]),
     )
-    return inCampaign.filter((id) => {
+    const checks = repeatFilter === "all" ? inCampaign : inCampaign.filter((id) => {
       const result = measurements.get(id)
       return result && matchesRepeat(repeatFilter, id, result)
     })
+    return controlPriority ? prioritizeControls(checks, measurements) : checks
   }, [
     verificationIds,
     auto,
@@ -2715,6 +2717,7 @@ export function useSurvey(
     range.start,
     range.end,
     repeatFilter,
+    controlPriority,
     radioFocus,
   ])
   const verifyHosts = [...new Set(scopedChecks.map(hostFor))]
@@ -2755,7 +2758,7 @@ export function useSurvey(
           if (reserved !== round || reserved >= (available ?? 0)) continue
           if (
             verify &&
-            (repeatFilter !== "all" ||
+            (repeatFilter !== "all" || controlPriority ||
               firstRepeatOnly ||
               mode === "Registry" ||
               (mode === "Watch" && (newFlagsOnly || watchTeam)))
@@ -2903,6 +2906,7 @@ export function useSurvey(
     registryConflict,
     radioFocus,
     repeatFilter,
+    controlPriority,
     firstRepeatOnly,
     matchPool,
     vicinity,
@@ -3192,6 +3196,8 @@ export function useSurvey(
     registryConflict,
     repeatFilter,
     setRepeatFilter,
+    controlPriority,
+    setControlPriority,
     firstRepeatOnly,
     setFirstRepeatOnly,
     supportsFirstRepeat,
@@ -3688,6 +3694,7 @@ function scanPreset(a: Controls) {
     savedRadio: radioMode && a.radioList === "saved",
     fileRadio: radioMode && a.radioList === "file",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
+    controlPriority: usesRepeats(mode) && a.controlPriority,
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
     watchTeam: mode === "Watch" ? a.watchTeam : "",
     firstRepeatOnly: usesRepeats(mode) && a.firstRepeatOnly,
@@ -3729,6 +3736,7 @@ function applyScanPreset(
     !Object.hasOwn(repeatFilters, p.repeat) ||
     typeof p.nearby !== "string" ||
     (p.newFlagsOnly !== undefined && typeof p.newFlagsOnly !== "boolean") ||
+    (p.controlPriority !== undefined && typeof p.controlPriority !== "boolean") ||
     (p.watchTeam !== undefined && (typeof p.watchTeam !== "string" ||
       (p.watchTeam !== "" && (p.mode !== "Watch" || !/^[A-Za-z0-9_-]{3,20}$/.test(p.watchTeam))))) ||
     (p.firstRepeatOnly !== undefined && typeof p.firstRepeatOnly !== "boolean") ||
@@ -3767,6 +3775,7 @@ function applyScanPreset(
     a.setCampaign(p.campaign)
     a.setRadioFocus(focus ?? null, p.fileRadio ? "file" : p.savedRadio ? "saved" : null)
     a.setRepeatFilter(p.repeat)
+    a.setControlPriority(usesRepeats(p.mode) && !!p.controlPriority)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
     a.setWatchTeam(p.mode === "Watch" ? p.watchTeam ?? "" : "")
     a.setFirstRepeatOnly(usesRepeats(p.mode) && !!p.firstRepeatOnly)
@@ -6183,6 +6192,25 @@ export function Survey({
                   {scanMode === "Priority" && " Free probes still make first passes."}
                 </p>
               )}
+              {(a.repeatFilter === "all" || a.repeatFilter === "unmatched" || a.controlPriority) && (
+                <>
+                  <label>
+                    <input type="checkbox" checked={a.controlPriority} disabled={!!a.queue.length}
+                      onChange={e => {
+                        setAutoAI(false)
+                        a.setControlPriority(e.target.checked)
+                      }} />
+                    Prioritize flags without close matches
+                  </label>
+                  {a.controlPriority && (
+                    <p>
+                      Start with cadence hits lacking control matches within ±100 Hz,
+                      then other flags without close matches. All eligible flags stay
+                      in the queue. Interference remains possible.
+                    </p>
+                  )}
+                </>
+              )}
               {scanMode === "Watch" && (
                 <>
                   {a.watchTeams.length > 0 && (
@@ -6498,6 +6526,7 @@ export function Survey({
             </p>
           )}
           {usesRepeats(a.auto) && a.firstRepeatOnly && <p>First repeats only</p>}
+          {usesRepeats(a.auto) && a.controlPriority && <p>Control comparisons prioritized</p>}
           {a.auto === "Watch" && a.watchTeam && <p>Watching first passes by {a.watchTeam}</p>}
           {usesRepeats(a.auto) &&
             a.repeatFilter !== "all" && (
