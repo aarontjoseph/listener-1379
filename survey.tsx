@@ -212,8 +212,40 @@ const coverageByStar = new Map(ranked.map(target => {
   const { complete, planets } = profile(target)
   const matches = planets.filter(p => p.match)
   const measured = matches.filter(p => !p.estimated).length
-  return [target, { complete, measured, estimated: matches.length - measured }] as const
+  return [target, { complete, missing: planets.length - complete, measured, estimated: matches.length - measured }] as const
 }))
+function planetCoverage(targets: Star[]) {
+  let complete = 0, missing = 0, measured = 0, estimated = 0
+  for (const target of targets) {
+    const counts = coverageByStar.get(target)!
+    complete += counts.complete
+    missing += counts.missing
+    measured += counts.measured
+    estimated += counts.estimated
+  }
+  return { count: targets.length, complete, missing, measured, estimated }
+}
+type Coverage = ReturnType<typeof planetCoverage>
+
+function RunCoverage({ systems, plan }: { systems: Star[], plan?: Coverage }) {
+  const result = planetCoverage(systems)
+  return (
+    <div role="group" aria-label="Completed planet screens">
+      <p>
+        {result.complete} screened · {result.missing} incomplete · {result.count}{" "}
+        {result.count === 1 ? "system" : "systems"} finished
+        <br />
+        Matches by radius · {result.measured} published · {result.estimated} estimated
+      </p>
+      {plan && (
+        <p>
+          Planned at launch · {plan.complete} screenable {plan.complete === 1 ? "planet" : "planets"} across{" "}
+          {plan.count} {plan.count === 1 ? "system" : "systems"}
+        </p>
+      )}
+    </div>
+  )
+}
 const tessSystems = ranked.filter(t => !radio(t) && hasLightCurve(t.hostname))
 function downloadJSON(data: unknown, filename: string) {
   const link = document.createElement("a")
@@ -377,10 +409,12 @@ function MatchSensitivity({ systems, choose }: {
 function CatalogResults({
   systems,
   choose,
+  plan,
   team = false,
 }: {
   systems: Star[]
   choose: (s: Star) => void
+  plan?: Coverage
   team?: boolean
 }) {
   const [open, expand] = useState(false)
@@ -421,6 +455,7 @@ function CatalogResults({
         {team ? "Combined team screens" : "Full catalog run"} · {planets.length}{" "}
         {planets.length === 1 ? "planet" : "planets"}
       </summary>
+      <RunCoverage systems={systems} plan={plan} />
       <p>
         {matches} matched · {groups[2].rows.length} outside the screen ·{" "}
         {groups[3].rows.length} missing a usable radius or flux. These are size
@@ -1414,6 +1449,7 @@ export function useSurvey(
   const publishedCount = () =>
     Array.from(runMatches.current).filter((star) => published.has(star)).length
   const runScreens = useRef(new Set<Star>())
+  const launchCoverage = useRef<Coverage | undefined>(undefined)
   const runTransits = useRef(new Map<Star, Transit>())
   const radioReceipts = useRef(new Map<number, RunReceipt>())
   const publishedStop = useRef(false)
@@ -1526,14 +1562,7 @@ export function useSurvey(
       const targets = nearbyLists[order]
         .filter(t => !records[t.hostname] && !queue.includes(t))
         .slice(0, scanLimit || undefined)
-      let complete = 0, measured = 0, estimated = 0
-      for (const t of targets) {
-        const counts = coverageByStar.get(t)!
-        complete += counts.complete
-        measured += counts.measured
-        estimated += counts.estimated
-      }
-      return { order, first: targets[0], count: targets.length, complete, measured, estimated }
+      return { order, first: targets[0], ...planetCoverage(targets) }
     })
   }, [scanMode, auto, nearbyLists, records, queue, scanLimit])
   // regionCandidates is distance ordered even for priority and sweep runs.
@@ -3085,6 +3114,7 @@ export function useSurvey(
     setStopOnPublished,
     runMatches: matchingSystems.filter((t) => runMatches.current.has(t)),
     runScreens: Array.from(runScreens.current),
+    launchCoverage: launchCoverage.current,
     runTransits: Array.from(runTransits.current),
     publishedStop: publishedStop.current,
     setStopOnFlag,
@@ -3271,6 +3301,9 @@ export function useSurvey(
       flaggedWindow.current = null
       runMatches.current.clear()
       runScreens.current.clear()
+      launchCoverage.current = mode === "Nearby"
+        ? orderPreview.find(row => row.order === nearbyOrder)
+        : undefined
       runTransits.current.clear()
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
@@ -6448,6 +6481,9 @@ export function Survey({
             </p>
           )}
           {reviewSummary}
+          {!usesRadio(a.auto) && a.auto !== "TESS" && (
+            <RunCoverage systems={a.runScreens} plan={a.launchCoverage} />
+          )}
           {a.stopOnPublished && !usesRadio(a.auto) && a.auto !== "TESS" && (
             <p role="status">
               Published radius matches · {a.publishedCount} of {a.matchGoal} systems
@@ -6543,7 +6579,7 @@ export function Survey({
         </div>
       )}
       {!mode && !a.auto && !a.queue.length && a.runScreens.length > 0 && (
-        <CatalogResults systems={a.runScreens} choose={choose} />
+        <CatalogResults systems={a.runScreens} choose={choose} plan={a.launchCoverage} />
       )}
       {a.manualRadioWaiting && a.pilotBusy && (
         <p role="status">
