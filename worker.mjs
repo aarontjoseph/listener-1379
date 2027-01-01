@@ -21,7 +21,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
 import { archiveMatch, matchesRepeat } from "./radio-review.ts"
-import { campaignCoverage, systemPlan, verificationWindows } from "./standings.ts"
+import { campaignCoverage, systemPlan, teamFirstPasses, verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
 import { fleetSelection } from "./fleet-report.mjs"
 
@@ -627,11 +627,7 @@ export async function work({
           )
       }
     }
-    // Only the original observation's team counts. A later repeat by a
-    // teammate must never pull an unrelated window into this selection.
-    const teamWindows = teamScope
-      ? new Set(state.runs.filter(r => r.points === 10 && r.team === originalTeam).map(r => r.id))
-      : null
+    const teamWindows = teamScope ? teamFirstPasses(state.runs, originalTeam) : null
     const results = new Map(state.runs.map((r) => [r.id, r.result]))
     return checks.filter(
       (id) =>

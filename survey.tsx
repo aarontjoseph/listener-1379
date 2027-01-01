@@ -25,6 +25,7 @@ import {
   systemPlan,
   fleetSummary,
   verificationWindows,
+  teamFirstPasses,
 } from "./standings"
 import {
   planetPlan,
@@ -1430,6 +1431,14 @@ export function useSurvey(
   const [runMinutes, setRunMinutes] = useState(0)
   const [watchMinutes, setWatchMinutes] = useState(15)
   const [newFlagsOnly, setNewFlagsOnly] = useState(false)
+  const [watchTeam, setWatchTeam] = useState("")
+  const watchTeams = useMemo(() => {
+    if (scanMode !== "Watch") return []
+    const codes = new Set<string>()
+    for (const team of [watchTeam, network.network.team, ...network.network.runs.map(r => r.team)])
+      if (team && /^[A-Za-z0-9_-]{3,20}$/.test(team)) codes.add(team)
+    return [...codes].sort()
+  }, [scanMode, watchTeam, network.network])
   const [watchBaseline, setWatchBaseline] = useState<Set<number> | null>(null)
   const minutes = scanMode === "Watch" ? watchMinutes : runMinutes
   const runPilot = useRef("")
@@ -2668,6 +2677,8 @@ export function useSurvey(
   const scopedChecks = useMemo(() => {
     const fresh = scanMode === "Watch" && newFlagsOnly
     if (fresh && (auto !== "Watch" || !watchBaseline)) return []
+    const teamWindows = scanMode === "Watch" && watchTeam
+      ? teamFirstPasses(network.network.runs, watchTeam) : null
     const eligible = usesRepeats(scanMode) && firstRepeatOnly
       ? verificationWindows(network.network, true)
       : verificationIds
@@ -2676,6 +2687,7 @@ export function useSurvey(
         contains(range, id) &&
         campaignHosts.has(hostFor(id)) &&
         (!fresh || !watchBaseline?.has(id)) &&
+        (!teamWindows || teamWindows.has(id)) &&
         (scanMode !== "Registry" ||
           (!registryConflict && shortlist?.has(id))) &&
         (!radioFocus || hostFor(id) === radioFocus.hostname),
@@ -2692,6 +2704,7 @@ export function useSurvey(
     verificationIds,
     auto,
     watchBaseline,
+    watchTeam,
     newFlagsOnly,
     firstRepeatOnly,
     scanMode,
@@ -2745,7 +2758,7 @@ export function useSurvey(
             (repeatFilter !== "all" ||
               firstRepeatOnly ||
               mode === "Registry" ||
-              (mode === "Watch" && newFlagsOnly))
+              (mode === "Watch" && (newFlagsOnly || watchTeam)))
           ) {
             // A host can have several flags in different categories. Reserve
             // the exact window so a new claim cannot silently change scope.
@@ -3185,6 +3198,9 @@ export function useSurvey(
     strictUnavailable: strictUnavailable(scanMode),
     newFlagsOnly,
     setNewFlagsOnly,
+    watchTeam,
+    watchTeams,
+    setWatchTeam,
     campaign,
     campaignHosts,
     allCampaignHosts,
@@ -3673,6 +3689,7 @@ function scanPreset(a: Controls) {
     fileRadio: radioMode && a.radioList === "file",
     repeat: radioMode && mode !== "Radio" ? a.repeatFilter : "all",
     newFlagsOnly: mode === "Watch" && a.newFlagsOnly,
+    watchTeam: mode === "Watch" ? a.watchTeam : "",
     firstRepeatOnly: usesRepeats(mode) && a.firstRepeatOnly,
     flag,
     unmatched: flag && a.requireUnmatched,
@@ -3712,6 +3729,8 @@ function applyScanPreset(
     !Object.hasOwn(repeatFilters, p.repeat) ||
     typeof p.nearby !== "string" ||
     (p.newFlagsOnly !== undefined && typeof p.newFlagsOnly !== "boolean") ||
+    (p.watchTeam !== undefined && (typeof p.watchTeam !== "string" ||
+      (p.watchTeam !== "" && (p.mode !== "Watch" || !/^[A-Za-z0-9_-]{3,20}$/.test(p.watchTeam))))) ||
     (p.firstRepeatOnly !== undefined && typeof p.firstRepeatOnly !== "boolean") ||
     (p.priorityFirst !== undefined && typeof p.priorityFirst !== "boolean") ||
     (p.sweep !== undefined && typeof p.sweep !== "boolean") ||
@@ -3749,6 +3768,7 @@ function applyScanPreset(
     a.setRadioFocus(focus ?? null, p.fileRadio ? "file" : p.savedRadio ? "saved" : null)
     a.setRepeatFilter(p.repeat)
     a.setNewFlagsOnly(p.mode === "Watch" && !!p.newFlagsOnly)
+    a.setWatchTeam(p.mode === "Watch" ? p.watchTeam ?? "" : "")
     a.setFirstRepeatOnly(usesRepeats(p.mode) && !!p.firstRepeatOnly)
     a.setStopOnFlag(p.flag)
     a.setRequireUnmatched(p.unmatched)
@@ -6165,6 +6185,22 @@ export function Survey({
               )}
               {scanMode === "Watch" && (
                 <>
+                  {a.watchTeams.length > 0 && (
+                    <label>
+                      First-pass team
+                      <select aria-label="First-pass team" value={a.watchTeam}
+                        disabled={!!a.queue.length}
+                        style={{ flex: 1, minWidth: 0 }}
+                        onChange={e => {
+                          setAutoAI(false)
+                          a.setWatchTeam(e.target.value)
+                        }}>
+                        <option value="">All flags</option>
+                        {a.watchTeams.map(code => <option key={code}>{code}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {a.watchTeam && <p>Only flags first measured by {a.watchTeam}. Your team stays unchanged.</p>}
                   <label>
                     <input
                       type="checkbox"
@@ -6462,6 +6498,7 @@ export function Survey({
             </p>
           )}
           {usesRepeats(a.auto) && a.firstRepeatOnly && <p>First repeats only</p>}
+          {a.auto === "Watch" && a.watchTeam && <p>Watching first passes by {a.watchTeam}</p>}
           {usesRepeats(a.auto) &&
             a.repeatFilter !== "all" && (
               <p>Repeat checks · {repeatFilters[a.repeatFilter]}</p>

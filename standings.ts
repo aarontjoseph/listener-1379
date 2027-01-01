@@ -121,6 +121,15 @@ export function fleetSummary(row: Coverage) {
     " verifying"
   )
 }
+// Team credit at submission is immutable. A later repeat or a membership
+// change must not move a flag to a different team's watch list.
+export function teamFirstPasses(
+  runs: readonly { id: number; points: number; team?: string | null }[],
+  team: string,
+) {
+  return new Set(runs.filter(r => r.points === 10 && r.team === team).map(r => r.id))
+}
+
 // Only server-validated threshold crossings are eligible for another pilot's check.
 export function verificationWindows(network: Snapshot, firstOnly = false) {
   const slots = new Map<

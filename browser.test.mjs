@@ -6444,6 +6444,62 @@ test(
         await p.close()
       },
     )
+    await t.test("Watch follows original team credit and pins new flags to the right window", async () => {
+      const { slice } = await import("./data.mjs")
+      const { analyze } = await import("./science.mjs")
+      const p = await page(390, 844)
+      const player = "Verifier"
+      const original = (id, team) => ({
+        id, team, player: "First", at: Date.now(), probe: "First",
+        points: 10, result: analyze(slice(id), id),
+      })
+      const runs = [original(2, "OTHER"), original(6, "SKY")]
+      runs.push({ ...runs[0], player: "Second", team: "SKY", points: 25 })
+      const before = reviews.length
+      const claims = []
+      await p.route(origin + "/api/state", r => r.fulfill({ json: {
+        player, team: "HOME", runs, active: [], reviews: [], leaderboard: [],
+      } }))
+      await p.route(origin + "/api/claim", r => {
+        const { id, probe } = r.request().postDataJSON()
+        claims.push(id)
+        return r.fulfill({ json: { id, probe, player, expires: Date.now() + 60000 } })
+      })
+      await p.route(origin + "/api/submit", r => {
+        const row = { ...r.request().postDataJSON(), player, team: "HOME", points: 25, at: Date.now() }
+        runs.push(row)
+        return r.fulfill({ json: row })
+      })
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText(/ChatGPT connected/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      await p.getByText("Enable automatic reviews", { exact: true }).click()
+      await p.getByLabel("Autonomous scan targets").selectOption("Watch")
+      await p.getByLabel("Scan limit", { exact: true }).selectOption("1")
+      const consent = p.getByLabel("Include enabled AI reviews")
+      await consent.check()
+      const team = p.getByLabel("First-pass team")
+      await team.selectOption("SKY")
+      assert.equal(await consent.isChecked(), false)
+      await p.getByText("Scan preset", { exact: true }).click()
+      await p.getByText("Save scan settings", { exact: true }).click()
+      await team.selectOption("HOME")
+      await p.getByText("Load scan settings", { exact: true }).click()
+      assert.equal(await team.inputValue(), "SKY")
+      const start = p.getByText("Auto scan", { exact: true })
+      await start.click()
+      await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+      assert.deepEqual(claims, [6])
+      await p.getByLabel("New flags only").check()
+      await start.click()
+      await p.getByText("Watching first passes by SKY").waitFor()
+      runs.push(original(10, "OTHER"), original(14, "SKY"))
+      await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+      assert.deepEqual(claims, [6, 14])
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test(
       "filtered automatic repeats claim distinct eligible windows at one star and Watch waits for a match",
       async () => {
