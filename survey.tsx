@@ -790,12 +790,13 @@ function LifeSearch({ target }: { target: Star }) {
     </div>
   )
 }
-import { AllocationPanel, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
+import { AllocationPanel, ProviderBudgets, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
 import { OllamaModels } from "./OllamaModels"
 import {
   approve,
   dayKey,
   stopProviderReviews,
+  reviewProviders,
   budgetUnsaved,
   available,
   reportedTokens,
@@ -6600,6 +6601,7 @@ export function Survey({
       {mode === "AI" ? (
         <>
           <h2>AI discovery</h2>
+          <ProviderBudgets stop={a.stopAI} />
           {a.returnedTarget && !a.auto && (
             <>
               <p role="status">
@@ -6979,10 +6981,7 @@ export function Survey({
                   a.configure({ ...defaults, provider: e.target.value })
                 }
               >
-                <option>ChatGPT</option>
-                <option>Ollama</option>
-                <option>OpenAI</option>
-                <option>OpenRouter</option>
+                {reviewProviders.map(provider => <option key={provider}>{provider}</option>)}
               </select>
               {(c.provider !== "ChatGPT" || loopback) && (
                 <>

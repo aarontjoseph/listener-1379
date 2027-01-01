@@ -115,6 +115,24 @@ export function savePreference(provider: string, next: Allowance) {
 export function stopProviderReviews(provider: string) {
   return persistPreference(provider)
 }
+export const reviewProviders = ["ChatGPT", "Ollama", "OpenAI", "OpenRouter"] as const
+
+// Check every provider at click time. An unreadable setting must not hide
+// a failed stop or prevent stopping reviews under the remaining providers.
+export function stopAllProviderReviews() {
+  return reviewProviders.filter(provider => {
+    try {
+      if (budgetUnsaved(provider)) return true
+      const raw = localStorage.getItem(preferenceKey(provider))
+      if (raw === null) return false
+      const saved = JSON.parse(raw)
+      if (!saved || !validPreference(saved)) return true
+      return allocation(saved) > 0 && !stopProviderReviews(provider)
+    } catch {
+      return true
+    }
+  })
+}
 function persistPreference(provider: string, edit?: Allowance) {
   const key = preferenceKey(provider)
   try {

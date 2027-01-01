@@ -3,6 +3,8 @@ import {
   allocation,
   budgetUnsaved,
   savePreference,
+  reviewProviders,
+  stopAllProviderReviews,
   dayKey,
   ledger,
   ledgerKey,
@@ -11,6 +13,52 @@ import {
   validPreference,
   watchSessionExpiry,
 } from "./allocation"
+
+export function ProviderBudgets({ stop }: { stop: () => void }) {
+  const [open, expand] = useState(false)
+  const [notice, notify] = useState("")
+  function stopAll() {
+    stop()
+    const failed = stopAllProviderReviews()
+    notify(failed.length
+      ? "Check other tabs. Could not confirm the stop request for " + failed.join(", ") + "."
+      : "Stop requested for all configured providers. Enable reviews again to resume.")
+  }
+  return (
+    <details onToggle={e => {
+      expand(e.currentTarget.open)
+      notify("")
+    }}>
+      <summary>Today's AI budgets across tabs</summary>
+      {open && (
+        <>
+          <p>Each provider has a separate daily allowance on this site in this browser. These figures exclude usage outside Listener.</p>
+          {reviewProviders.map(provider => {
+            const { used, held, invalid } = ledger(provider)
+            const cap = allocation(preference(provider))
+            return (
+              <p key={provider} role="group" aria-label={provider + " daily totals"}>
+                <strong>{provider}</strong>{" · "}
+                {invalid || budgetUnsaved(provider)
+                  ? "Unable to verify budget"
+                  : !cap && !used && !held
+                    ? "No allocation"
+                    : <>
+                        {Math.max(0, cap - used - held).toLocaleString()} available of {cap.toLocaleString()}
+                        <br />
+                        Reported {used.toLocaleString()} · Reserved {held.toLocaleString()}
+                      </>}
+              </p>
+            )
+          })}
+          <button type="button" onClick={stopAll}>Stop all AI reviews across tabs</button>
+          <p>Scans continue. Saved budgets stay in place. Sent requests may still use tokens.</p>
+          {notice && <p role="status">{notice}</p>}
+        </>
+      )}
+    </details>
+  )
+}
 
 export function useRetryUntil(retryAt?: number) {
   const [, refresh] = useState(0)

@@ -1482,6 +1482,58 @@ test(
         await p.context().close()
       },
     )
+    await t.test("all-provider stop disarms ChatGPT and Ollama across tabs without erasing receipts", async () => {
+      const p = await page(360, 780, true)
+      const other = await p.context().newPage()
+      const before = reviews.length
+      for (const tab of [p, other]) {
+        await tab.goto(origin + "/?setup=ai")
+        await tab.getByText(/ChatGPT connected/).waitFor()
+      }
+      await p.getByText("Today's AI budgets across tabs").click()
+      await other.getByLabel("AI provider").selectOption("Ollama")
+      await other.getByPlaceholder("Model ID").fill("mock")
+      await other.getByPlaceholder("Enter your total").fill("50000")
+      await other.getByText("Enable automatic reviews", { exact: true }).click()
+      await other.getByText(/AI · 10,000 tokens/).click()
+      await p.getByText(/10,000 available of 10,000/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("25000")
+      await p.getByText("Enable automatic reviews", { exact: true }).click()
+      await p.getByText(/AI · 5,000 tokens/).click()
+      const toggle = p.getByText("Today's AI budgets across tabs")
+      await toggle.click()
+      const snapshot = () => p.evaluate(() => ["ChatGPT", "Ollama"].map(name =>
+        JSON.parse(localStorage.getItem("allocation:" + name))))
+      const initial = await snapshot()
+      const receipt = await other.evaluate(() => {
+        const now = new Date()
+        const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join("-")
+        const row = JSON.stringify({ day, used: 123, held: 456 })
+        localStorage.setItem("ledger:Ollama", row)
+        return row
+      })
+      await p.getByText(/9,421 available of 10,000/).waitFor()
+      assert.match(await p.getByLabel("Ollama daily totals").innerText(), /Reported 123 · Reserved 456/)
+      assert.match(await p.getByLabel("ChatGPT daily totals").innerText(), /5,000 available of 5,000/)
+      await p.getByText("Stop all AI reviews across tabs").click()
+      await p.getByText(/Stop requested for all configured providers/).waitFor()
+      for (const tab of [p, other]) {
+        await tab.getByText("Enable automatic reviews", { exact: true }).waitFor()
+        assert.equal(await tab.getByLabel("Share for Listener").inputValue(), "20")
+      }
+      const after = await snapshot()
+      assert.deepEqual(after.map(x => x.daily), [25000, 50000])
+      assert.ok(after.every((x, i) => x.revision !== initial[i].revision))
+      assert.equal(await p.evaluate(() => localStorage.getItem("ledger:Ollama")), receipt)
+      assert.equal(await p.evaluate(() => localStorage.getItem("allocation:OpenAI")), null)
+      await other.evaluate(() => localStorage.setItem("allocation:OpenAI", "invalid"))
+      await p.getByText("Stop all AI reviews across tabs").click()
+      await p.getByText(/Could not confirm the stop request for OpenAI/).waitFor()
+      assert.ok((await snapshot()).every((x, i) => x.revision !== after[i].revision))
+      assert.equal(reviews.length, before)
+      assert.ok(await p.locator(".survey").evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      await p.context().close()
+    })
     await t.test(
       "clearing a budget aborts an in-flight review across tabs while numerical scans finish",
       async () => {
