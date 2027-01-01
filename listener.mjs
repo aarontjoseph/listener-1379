@@ -3,6 +3,8 @@ import { once } from "node:events"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { join } from "node:path"
+import { createServer } from "node:http"
+import { readFileSync, statSync } from "node:fs"
 
 const check = process.argv[2] === "--check"
 const checkAuth = process.argv[2] === "--check-auth"
@@ -67,16 +69,43 @@ function openBrowser(url) {
   }
 }
 
+function setupAssets(html) {
+  const files = [...html.matchAll(/(?:src|href)="(\/assets\/index-[\w-]+\.(?:js|css))"/g)]
+    .map(match => match[1])
+  assert.ok(files.some(file => file.endsWith(".js")))
+  assert.ok(files.some(file => file.endsWith(".css")))
+  return files
+}
+
 async function runLocal() {
   process.env.HOST = "127.0.0.1"
   process.env.LISTENER_DB = check ? ":memory:" : "listener.sqlite"
   delete process.env.SECURE_COOKIE
   let server
   try {
-    server = (await import("./server.mjs")).server
+    // Check the extraction and own the port before importing server.mjs,
+    // which opens and migrates the local research database.
+    stage = "checking the AI setup page and its JavaScript and CSS"
+    for (const file of setupAssets(readFileSync("dist/index.html", "utf8"))) {
+      const entry = statSync("dist" + file)
+      assert.ok(entry.isFile() && entry.size > 0)
+    }
+    stage = "checking the campaign manifest"
+    const { manifest } = await import("./campaigns.mjs")
+    const expected = manifest()
+    assert.deepEqual(JSON.parse(readFileSync("dist/campaigns.json", "utf8")), expected)
     stage = "starting the local server"
+    let handler
+    server = createServer((req, res) => {
+      if (handler) return handler(req, res)
+      res.writeHead(503, { "Cache-Control": "no-store", "Retry-After": "1" })
+      res.end("Listener is starting. Reload in a moment.")
+    })
     server.listen(check ? 0 : 5190, "127.0.0.1")
     await once(server, "listening")
+    stage = "loading the server, dependencies and local database"
+    handler = (await import("./server.mjs")).handleRequest
+    assert.equal(typeof handler, "function")
     const origin = "http://127.0.0.1:" + server.address().port
     if (check) {
       const post = async (action) =>
@@ -90,26 +119,18 @@ async function runLocal() {
       const page = await fetch(origin + "/?setup=ai", { redirect: "error" })
       assert.ok(page.ok)
       const html = await page.text()
-      for (const [extension, type] of [
-        ["js", "text/javascript"],
-        ["css", "text/css"],
-      ]) {
-        const asset = [
-          ...html.matchAll(
-            /(?:src|href)="(\/assets\/index-[\w-]+\.(?:js|css))"/g,
-          ),
-        ].find((match) => match[1].endsWith("." + extension))
-        assert.ok(asset)
-        const response = await fetch(origin + asset[1], { redirect: "error" })
+      for (const asset of setupAssets(html)) {
+        const type = asset.endsWith(".js") ? "text/javascript" : "text/css"
+        const response = await fetch(origin + asset, { redirect: "error" })
         assert.ok(
           response.ok && response.headers.get("content-type")?.startsWith(type),
         )
         assert.ok((await response.arrayBuffer()).byteLength)
       }
       stage = "checking the campaign manifest"
-      assert.equal(
-        (await (await fetch(origin + "/campaigns.json")).json()).windows.length,
-        400,
+      assert.deepEqual(
+        await (await fetch(origin + "/campaigns.json")).json(),
+        expected,
       )
       stage = "checking the local ChatGPT session"
       assert.equal((await (await post("status")).json()).connected, false)

@@ -718,11 +718,16 @@ test("portable launcher opens only the listening loopback setup page and support
     import assert from "node:assert/strict"
     const listen=Server.prototype.listen
     let server
+    const occupied = process.env.TEST_BUSY ? new Server() : null
+    if (occupied) {
+      await new Promise(resolve => occupied.listen(0,"127.0.0.1",resolve))
+      occupied.unref()
+    }
     Server.prototype.listen=function(port,host){
       assert.equal(port,5190)
       assert.equal(host,"127.0.0.1")
       server=this
-      return listen.call(this,0,host)
+      return listen.call(this,occupied?.address().port ?? 0,host)
     }
     child.spawn=(command,args,options)=>{
       const fake=new EventEmitter()
@@ -742,6 +747,27 @@ test("portable launcher opens only the listening loopback setup page and support
     syncBuiltinESMExports()
   `,
   )
+  const blocked = (reason, busy = "") => {
+    const result = spawnSync(process.execPath, ["--import", "./launch-fixture.mjs", "listener.mjs", "--open"], {
+      cwd: root, encoding: "utf8", windowsHide: true, timeout: 10000,
+      env: { ...process.env, TEST_BUSY: busy },
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, reason)
+    assert.doesNotMatch(result.stdout + result.stderr, /Verified local launch|PRIVATE|http:\/\//)
+    assert.equal(existsSync(join(root, "listener.sqlite")), false)
+  }
+  blocked(/Port 5190 is already in use/, "1")
+  const campaign = join(root, "dist", "campaigns.json")
+  const changed = JSON.parse(readFileSync(campaign, "utf8"))
+  changed.windows[399].host = "PRIVATE mismatch"
+  writeFileSync(campaign, JSON.stringify(changed))
+  blocked(/campaign manifest/)
+  writeFileSync(campaign, files["Listener/dist/campaigns.json"])
+  const asset = Object.keys(files).find(name => /^Listener\/dist\/assets\/index-.*\.js$/.test(name))
+  writeFileSync(join(dir, asset), "")
+  blocked(/AI setup page/)
+  writeFileSync(join(dir, asset), files[asset])
   for (const fallback of ["", "1"]) {
     const win = process.platform === "win32"
     const result = spawnSync(

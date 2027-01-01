@@ -109,7 +109,7 @@ function throttle(ip, maximum = 20) {
     "Too many account requests. Try again in a minute.",
   )
 }
-export const server = createServer(async (req, res) => {
+export async function handleRequest(req, res) {
   const path = req.url.split("?")[0],
     now = Date.now()
   res.setHeader("X-Content-Type-Options", "nosniff")
@@ -532,7 +532,8 @@ export const server = createServer(async (req, res) => {
   } catch (e) {
     send({ error: e.code ? "Request failed" : e.message }, 400)
   }
-})
+}
+export const server = createServer(handleRequest)
 if (process.argv[1]?.endsWith("server.mjs"))
   server.listen(
     Number(process.env.PORT || 5190),
