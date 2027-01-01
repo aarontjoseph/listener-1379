@@ -65,6 +65,8 @@ test(
               connected: true,
               models: ["mock-model"],
               connectionId: "test-session",
+              // Clock tests move through the end of 2026 and across midnight.
+              expiresAt: Math.max(Date.now() + 3600000, Date.UTC(2027, 0, 5)),
             },
           })
         if (url.pathname === "/api/chat/review") {
@@ -646,7 +648,7 @@ test(
         assert.equal(new URL(p.url()).search, "")
         await p.unroute("**/api/chat/status")
         await p.route("**/api/chat/status", (r) => r.fulfill({
-          json: { connected: true, connectionId: "test-session", models: "PRIVATE" },
+          json: { connected: true, connectionId: "test-session", expiresAt: Date.now() + 60000, models: "PRIVATE" },
         }), { times: 1 })
         await p.getByText("Retry connection").click()
         await p.getByText(/Incomplete ChatGPT status/).waitFor()
@@ -658,6 +660,43 @@ test(
         await p.close()
       },
     )
+    await t.test("expired and inconsistent ChatGPT replies disarm reviews until a fresh opt-in", async () => {
+      const p = await page(390, 844)
+      const before = reviews.length
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText(/ChatGPT connected/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      const enable = p.getByText("Enable automatic reviews", { exact: true })
+      await enable.click()
+      const stale = { connected: true, connectionId: "test-session", models: ["PRIVATE"] }
+      const valid = { ...stale, expiresAt: Date.now() + 60000 }
+      const replies = [
+        { ...stale, expiresAt: Date.now() - 1000 },
+        stale,
+        { ...valid, expiresAt: "PRIVATE" },
+        { ...valid, labels: { PRIVATE: { name: "PRIVATE" } } },
+        { ...valid, connected: false },
+        { ...valid, reviewRetryAt: "PRIVATE" },
+      ]
+      for (const [i, json] of replies.entries()) {
+        await p.route("**/api/chat/status", r => r.fulfill({ json }), { times: 1 })
+        const request = p.waitForResponse(origin + "/api/chat/status")
+        await (i === 0 ? p.getByText(/AI · 10,000 tokens/) : p.getByText("Retry connection")).click()
+        await (await request).finished()
+        await p.getByText(i === 0 ? /session expired during setup/ : /Incomplete ChatGPT status/).waitFor()
+        await p.getByText(/Local session status unknown/).waitFor()
+        assert.equal(await p.getByLabel("ChatGPT model").count(), 0)
+        assert.equal(await p.getByText(/PRIVATE/).count(), 0)
+        assert.ok(await enable.isDisabled())
+      }
+      await p.getByText("Retry connection").click()
+      await p.getByText(/ChatGPT connected/).waitFor()
+      assert.ok(await enable.isEnabled())
+      assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+      assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test(
       "refreshing ChatGPT models updates the selection without enabling reviews",
       async () => {
@@ -670,6 +709,7 @@ test(
             json: {
               connected: true,
               connectionId: "test-session",
+              expiresAt: Date.now() + 3600000,
               models: ["new-model"],
             },
           }),
@@ -955,6 +995,7 @@ test(
             json: {
               connected: true,
               connectionId: "same-session",
+              expiresAt: Date.now() + 3600000,
               models,
               labels: { chosen: "Chosen model" },
             },
@@ -1197,6 +1238,7 @@ test(
                 ? {
                     connected: true,
                     connectionId: "shared",
+                    expiresAt: Date.now() + 3600000,
                     models: ["mock-model"],
                   }
                 : { connected: false },

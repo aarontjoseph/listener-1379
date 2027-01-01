@@ -256,10 +256,24 @@ export async function chatSetup(
       parent ? AbortSignal.any([parent, deadline]) : deadline,
     )
     if (action === "chat/status") {
+      // An old or interrupted local app response must not turn a timed
+      // session into an approval without an expiry, or expose stale models.
+      const timestamp = (n: number) =>
+        Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000
       if (
         typeof data?.connected !== "boolean" ||
+        [data.signInRetryAt, data.modelRetryAt, data.reviewRetryAt, data.expiresAt]
+          .some(value => value !== undefined && !timestamp(value)) ||
+        (data.modelError !== undefined && typeof data.modelError !== "string") ||
+        (data.labels !== undefined && (
+          !data.labels || typeof data.labels !== "object" || Array.isArray(data.labels) ||
+          Object.values(data.labels).some(label => typeof label !== "string")
+        )) ||
+        (!data.connected && (data.models !== undefined || data.connectionId !== undefined)) ||
         (data.connected &&
-          (typeof data.connectionId !== "string" ||
+          (!timestamp(data.expiresAt) ||
+            data.modelError ||
+            typeof data.connectionId !== "string" ||
             !data.connectionId.trim() ||
             !Array.isArray(data.models) ||
             !data.models.length ||
@@ -267,7 +281,11 @@ export async function chatSetup(
               (id: unknown) => typeof id === "string" && id.trim(),
             )))
       )
-        throw Error("Incomplete ChatGPT status. Retry the connection.")
+        throw Error("Incomplete ChatGPT status. Retry the connection. If this repeats, restart the latest local Listener app.")
+      if (data.expiresAt !== undefined && data.expiresAt <= Date.now())
+        throw Error("ChatGPT session expired during setup. Check your computer’s clock and sign in again.")
+      if (data.connected)
+        data.labels = Object.assign(Object.create(null), data.labels)
     }
     return data
   } catch (error) {
