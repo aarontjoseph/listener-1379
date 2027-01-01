@@ -3273,6 +3273,14 @@ test("CPU control priority ranks real cadence flags without excluding other chec
   assert.equal(normal.next.window, 277)
   const prioritized = await work({ ...config, controlPriority: true })
   assert.equal(prioritized.controlPriority, true)
+  assert.deepEqual(prioritized.controlForecast, [
+    { window: 289, reason: "no-control-100" },
+    { window: 263, reason: "no-control-100" },
+    { window: 298, reason: "unmatched" },
+    { window: 277, reason: "matched" },
+  ])
+  assert.equal(prioritized.next.controlReason, "no-control-100")
+  assert.equal(normal.controlForecast, undefined)
   assert.deepEqual(prioritized.firstWave.map(r => r.window), [289, 263, 298])
   assert.equal(prioritized.repeatChecks, 4)
   assert.equal(prioritized.forecast.observationBytes, normal.forecast.observationBytes)

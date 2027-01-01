@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { randomBytes } from "node:crypto"
 import { checkedPoints, createPacket } from "./replay.mjs"
-import { archiveMatch, matchesRepeat, prioritizeControls } from "./radio-review.ts"
+import { archiveMatch, controlReason, matchesRepeat, prioritizeControls } from "./radio-review.ts"
 import { campaignCoverage, systemPlan, teamFirstPasses, verificationWindows } from "./standings.ts"
 import { registryFlags, registry } from "./registry.mjs"
 import { fleetSelection } from "./fleet-report.mjs"
@@ -506,6 +506,8 @@ export async function work({
     // first pass counts toward host coverage before selecting the next one.
     // Keep the legacy next suggestion even when all pilot slots are busy.
     const forecast = []
+    const controlForecast = []
+    const measurements = controlPriority ? new Map(state.runs.map(r => [r.id, r.result])) : null
     const byHost = new Map()
     let observationBytes = 0, withinBudget = 0, budgetedBytes = 0
     for (let i = 0; i < Math.min(available, limit); i++) {
@@ -517,6 +519,8 @@ export async function work({
         byHost.set(name, { host: name, firstPassWindows: [], repeatWindows: [], observationBytes: 0 })
       const row = byHost.get(name)
       const repeat = i < repeats.length
+      const reason = repeat && measurements ? controlReason(id, measurements.get(id)) : undefined
+      if (reason) controlForecast.push({ window: id + 1, reason })
       const windows = repeat ? row.repeatWindows : row.firstPassWindows
       windows.push(id + 1)
       // Mirror the server's uncompressed observation body. Only open the
@@ -532,12 +536,13 @@ export async function work({
         window: id + 1,
         host: name,
         task: repeat ? "repeat" : "first pass",
+        ...(reason ? { controlReason: reason } : {}),
       })
     }
     return {
       mode: "read-only",
       ...(teamScope ? { verifyTeam: originalTeam } : {}),
-      ...(controlPriority ? { controlPriority } : {}),
+      ...(controlPriority ? { controlPriority, controlForecast } : {}),
       ...(firstRepeatOnly ? { firstRepeatOnly: true } : {}),
       ...watch,
       session: cookie ? "resumed" : "new guest",

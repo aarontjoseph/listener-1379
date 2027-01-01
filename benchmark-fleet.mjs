@@ -11,7 +11,7 @@ import { registry } from "./registry.mjs"
 import { fleetReport } from "./fleet-report.mjs"
 import { hostFor, total } from "./cadence.mjs"
 import { count } from "./science.mjs"
-import { archiveMatch } from "./radio-review.ts"
+import { archiveMatch, wideControlHits } from "./radio-review.ts"
 
 process.chdir(fileURLToPath(new URL(".", import.meta.url)))
 process.env.LISTENER_DB = ":memory:"
@@ -29,7 +29,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function preview(firstOnly = false, fleet) {
+  async function preview(firstOnly = false, fleet, prioritize = false) {
     const { stdout } = await run(process.execPath, ["worker.mjs", "--plan"], {
       windowsHide: true,
       timeout: 15000,
@@ -38,6 +38,7 @@ try {
         WORKER_SESSION: join(directory, "pilot-0.session"),
         CAMPAIGN: "cadence-v1",
         VERIFY: fleet ? "1" : "priority",
+        CONTROL_PRIORITY: prioritize ? "1" : "0",
         ...(fleet ? { VERIFY_FLEET: fleet } : {}),
         FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
         PROBES: "3",
@@ -70,7 +71,7 @@ try {
   assert.equal(new Set(initial.firstWave.map((r) => r.host)).size, 3)
   assert.ok(initial.firstWave.every((r) => r.task === "first pass"))
   assert.deepEqual(readdirSync(directory), [])
-  async function phase(verify, filter = "all", selection, firstOnly = false, fleet) {
+  async function phase(verify, filter = "all", selection, firstOnly = false, fleet, followTeams = false) {
     const outcomes = await Promise.allSettled(
       Array.from({ length: processes }, (_, i) =>
         run(process.execPath, ["worker.mjs", "--jsonl"], {
@@ -87,6 +88,10 @@ try {
             VERIFY: verify ? "1" : "0",
             FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
             VERIFY_FILTER: filter,
+            ...(followTeams ? {
+              VERIFY_TEAM: "Fleet-" + ((i + 1) % processes),
+              CONTROL_PRIORITY: "1",
+            } : {}),
             ...(selection ? { VERIFY_REGISTRY: selection } : {}),
             ...(fleet ? { VERIFY_FLEET: fleet } : {}),
             CAMPAIGN: "cadence-v1",
@@ -163,6 +168,23 @@ try {
   assert.ok(flags > 0)
   const repeats = await preview()
   const eligible = first.filter((r) => r.result.hits && r.team !== "FLEET-0")
+  const prioritized = await preview(false, undefined, true)
+  const expectedOrder = ["no-control-100", "unmatched", "matched", "unknown"]
+  const expectedWindows = new Map(eligible.map(r => [
+    r.id + 1,
+    wideControlHits(r.id, r.result).length ? "no-control-100" : archiveMatch(r.id, r.result),
+  ]))
+  let previous = -1
+  for (const { window, reason } of prioritized.controlForecast) {
+    assert.equal(expectedWindows.get(window), reason)
+    expectedWindows.delete(window)
+    const current = expectedOrder.indexOf(reason)
+    assert.ok(current >= 0 && current >= previous)
+    previous = current
+  }
+  assert.equal(expectedWindows.size, 0)
+  assert.deepEqual(prioritized.firstWave.map(r => r.controlReason),
+    prioritized.controlForecast.slice(0, 3).map(r => r.reason))
   assert.ok(repeats.systems.every((s) => s.measured === 9 && !s.firstPasses))
   assert.equal(repeats.systems.reduce((n, s) => n + s.flagged, 0), flags)
   assert.equal(repeats.systems.reduce((n, s) => n + s.repeatChecks, 0), eligible.length)
@@ -202,6 +224,19 @@ try {
       row.repeatChecks,
       shortlist.some((r) => r.id === row.id) ? 3 : 0,
     )
+  // Each process follows the next team in a ring. A teammate's prior
+  // verification cannot move credit away from the original observer.
+  const followed = await phase(true, "unmatched", undefined, true, undefined, true)
+  const outstanding = unmatched.filter(r => !shortlist.some(s => s.id === r.id))
+  const handoffs = followed.filter(r => r.points === 25 && outstanding.some(s => s.id === r.id))
+  assert.equal(followed.length - selected.length, outstanding.length)
+  assert.equal(handoffs.length, outstanding.length)
+  for (const row of outstanding) {
+    const checks = handoffs.filter(r => r.id === row.id)
+    assert.equal(checks.length, 1)
+    const index = Number(row.team.slice("FLEET-".length))
+    assert.equal(checks[0].team, "FLEET-" + ((index + processes - 1) % processes))
+  }
   const selective = await phase(true, "unmatched")
   assert.equal(selective.length, windows + 3 * unmatched.length)
   for (const row of registry(selective).results)
@@ -256,7 +291,8 @@ try {
       exclusiveRegistryChecks: exclusive.length - windows,
       exclusiveRemainingChecks: firstChecks.length - selective.length,
       registryChecks: selected.length - windows,
-      filteredChecks: selective.length - selected.length,
+      teamFirstRepeats: handoffs.length,
+      filteredChecks: selective.length - followed.length,
       repeatChecks: final.length - windows,
       remainingLeases: 0,
       elapsedMs: Math.round(performance.now() - started),
