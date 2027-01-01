@@ -767,7 +767,19 @@ test("portable launcher opens only the listening loopback setup page and support
   const asset = Object.keys(files).find(name => /^Listener\/dist\/assets\/index-.*\.js$/.test(name))
   writeFileSync(join(dir, asset), "")
   blocked(/AI setup page/)
+  const damaged = Buffer.from(files[asset])
+  damaged[damaged.length - 1] ^= 1
+  writeFileSync(join(dir, asset), damaged)
+  blocked(/packaged AI setup page.*Keep your original folder and database/)
   writeFileSync(join(dir, asset), files[asset])
+  const worker = Object.keys(files).find(name => /^Listener\/dist\/assets\/radio\.worker-.*\.js$/.test(name))
+  writeFileSync(join(dir, worker), files[worker].subarray(0, 32))
+  blocked(/packaged research workers/)
+  writeFileSync(join(dir, worker), files[worker])
+  const page = "Listener/dist/index.html"
+  writeFileSync(join(dir, page), Buffer.from(files[page]).toString() + "<!-- PRIVATE -->")
+  blocked(/packaged AI setup page/)
+  writeFileSync(join(dir, page), files[page])
   for (const fallback of ["", "1"]) {
     const win = process.platform === "win32"
     const result = spawnSync(

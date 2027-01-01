@@ -42,6 +42,19 @@ for (const name of readdirSync("dist/assets")) {
     throw Error("Unexpected frontend artifact: " + name)
   add("dist/assets/" + name)
 }
+// Pin the page, styles, split bundles and workers to this build. Only
+// include known frontend artifacts, never files from a user's extraction.
+const assets = Object.entries(entries)
+  .filter(([name]) => /^Listener\/dist\/(?:index\.html|assets\/[^/]+\.(?:js|css))$/.test(name))
+  .map(([name, bytes]) => [
+    name.slice("Listener/".length), bytes.length,
+    createHash("sha256").update(bytes).digest("hex"),
+  ])
+const launcher = entries["Listener/listener.mjs"].toString()
+const marker = "/* portable assets */ []"
+if (!launcher.includes(marker) || !assets.some(([path]) => path.includes("radio.worker-")))
+  throw Error("Incomplete portable frontend")
+entries["Listener/listener.mjs"] = Buffer.from(launcher.replace(marker, () => JSON.stringify(assets)))
 for (const name of readdirSync("node_modules/jose/dist/webapi", {
   recursive: true,
 })) {
@@ -71,6 +84,8 @@ entries["Listener/Start-Listener.cmd"] = Buffer.from(
 )
 entries["Listener/START-HERE.txt"] = Buffer.from(`Listener 1379
 Extract the entire ZIP into a private writable folder. Use Node.js 24.
+If the packaged page or research worker check fails, extract a fresh ZIP
+into a new folder. Keep the old folder and its private database intact.
 On Windows, double-click Start-Listener.cmd to open AI setup.
 Keep the terminal open while using Listener. Press Ctrl+C to stop.
 On other systems or to start from a terminal in the Listener folder run

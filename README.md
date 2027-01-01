@@ -16,6 +16,8 @@ To continue a hosted planet survey locally, choose **Download follow-up plan** i
 
 The portable launcher checks the setup page, its main JavaScript and CSS files and the campaign manifest before opening the research database. If port 5190 is busy, it stops before opening the database or browser. Close the earlier Listener terminal with Ctrl+C before restarting. If a file check fails, extract the complete download into a fresh folder and keep the original research folder intact.
 
+The ZIP launcher checks the page, JavaScript, styles and research workers against the packaged build before opening the local database. If the check fails, extract a fresh ZIP into a new private folder and run `node listener.mjs --check` there. Keep the original folder and its database. The check diagnoses incomplete or mixed installations and cannot authenticate the ZIP's publisher.
+
 If you leave sign-in unfinished, use the browser’s Back button to return to AI setup and retry. If the sign-in cookie does not match, allow cookies for 127.0.0.1 and restart in one browser profile using the newest sign-in tab. AI reviews require Web Locks to coordinate daily token usage across tabs. Numerical scans can run without them.
 
 If sign-in stalls, open **AI setup → Trouble signing in? → Check this browser** in the local app. It checks a temporary cookie, storage writes and Web Locks on this computer without contacting OpenAI or changing your registration. If the app reports blocked storage on startup, allow cookies and site data for the displayed host and retry. Keep your existing site data to preserve your Log and token history.

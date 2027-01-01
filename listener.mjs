@@ -4,8 +4,12 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { join } from "node:path"
 import { createServer } from "node:http"
-import { readFileSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { readFileSync, lstatSync } from "node:fs"
 
+// portable.mjs fills this list only in the ZIP. A source checkout can
+// rebuild the frontend independently of the launcher.
+const packedAssets = /* portable assets */ []
 const check = process.argv[2] === "--check"
 const checkAuth = process.argv[2] === "--check-auth"
 const openSetup = process.argv[2] === "--open"
@@ -87,8 +91,18 @@ async function runLocal() {
     // which opens and migrates the local research database.
     stage = "checking the AI setup page and its JavaScript and CSS"
     for (const file of setupAssets(readFileSync("dist/index.html", "utf8"))) {
-      const entry = statSync("dist" + file)
+      const entry = lstatSync("dist" + file)
       assert.ok(entry.isFile() && entry.size > 0)
+    }
+    // A partial extraction can leave a nonempty bundle, or an old page
+    // pointing at a complete but incompatible set of scripts.
+    for (const [path, bytes, digest] of packedAssets) {
+      stage = path.includes(".worker-")
+        ? "checking the packaged research workers"
+        : "checking the packaged AI setup page and browser files"
+      const file = lstatSync(path)
+      assert.ok(file.isFile() && file.size === bytes)
+      assert.equal(createHash("sha256").update(readFileSync(path)).digest("hex"), digest)
     }
     stage = "checking the campaign manifest"
     const { manifest } = await import("./campaigns.mjs")
@@ -221,7 +235,9 @@ async function runLocal() {
         ? "Port 5190 is already in use. Close the previous server before starting Listener."
         : "Listener failed while " +
             stage +
-            ". Check Node.js and extract the complete ZIP into a writable folder.",
+            (stage.startsWith("checking the packaged")
+              ? ". Files are missing, damaged or from different releases. Extract the complete ZIP into a new folder. Keep your original folder and database."
+              : ". Check Node.js and extract the complete ZIP into a writable folder."),
     )
     process.exitCode = 1
   }
