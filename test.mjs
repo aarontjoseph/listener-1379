@@ -6221,7 +6221,14 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
   const previous = approve(provider)
   edit("restored")
   assert.equal(available(previous), 0)
-  await assert.rejects(send(review, previous), /reserve/)
+  await assert.rejects(send(review, previous), /approval ended/)
+  const originalRequest = navigator.locks.request
+  navigator.locks.request = (_, opts, call) => {
+    edit("revoked during wait")
+    return call()
+  }
+  await assert.rejects(send(review, approve(provider)), /approval ended/)
+  navigator.locks.request = originalRequest
   assert.equal(available(approve(provider)), 5000)
   assert.equal(calls, 0)
   edit(undefined)

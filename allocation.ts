@@ -39,8 +39,8 @@ export function watchSessionExpiry(expiresAt: number, expire: () => void) {
 export const dayKey = (date = new Date()) =>
   [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-")
 
-// Leave a sleeping tab's lock queue when consent expires. The deadline
-// applies only while waiting. Sent requests can still supply a receipt.
+// The result lock can be queued before withAllocation starts watching the
+// provider. Stop waiting on either lock as soon as that approval ends.
 export async function reviewLock<T>(
   key: string, approval: Approval, parent: AbortSignal, run: () => Promise<T>,
 ): Promise<T> {
@@ -54,6 +54,8 @@ export async function reviewLock<T>(
       expired.abort(Error("New day. Enable reviews again."))
     else if (session !== undefined && !(session > Date.now()))
       expired.abort(Error("ChatGPT session expired. Sign in again to enable reviews."))
+    else if (!currentBudget(approval))
+      expired.abort(Error("Review approval ended. No tokens reserved for this review."))
     else if (typeof window !== "undefined") {
       window.clearTimeout(timer)
       const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
@@ -66,17 +68,23 @@ export async function reviewLock<T>(
     window.clearTimeout(timer)
     window.removeEventListener("focus", check)
     window.removeEventListener("pageshow", check)
+    window.removeEventListener("storage", check)
+    window.removeEventListener("listener-budget", check)
     document.removeEventListener("visibilitychange", check)
   }
   if (typeof window !== "undefined") {
     window.addEventListener("focus", check)
     window.addEventListener("pageshow", check)
+    window.addEventListener("storage", check)
+    window.addEventListener("listener-budget", check)
     document.addEventListener("visibilitychange", check)
   }
   try {
     check()
     signal.throwIfAborted()
     return await navigator.locks.request(key, { signal }, () => {
+      // The lock can be granted before a sibling tab's storage event arrives.
+      check()
       stop()
       signal.throwIfAborted()
       return run()

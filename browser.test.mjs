@@ -2862,6 +2862,46 @@ test(
         await p.context().close()
       },
     )
+    await t.test("stop across providers cancels a waiting planet review before the sibling releases its result", async () => {
+      const p = await page(390, 844, true)
+      const other = await p.context().newPage()
+      const before = reviews.length
+      const key = "survey1:review:Gliese 12"
+      await p.addInitScript(() => localStorage.setItem("survey1",
+        JSON.stringify({ "Gliese 12": { summary: "saved" } })))
+      for (const tab of [p, other]) {
+        await tab.goto(origin + "/?setup=ai")
+        await tab.getByText(/ChatGPT connected/).waitFor()
+      }
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      await other.evaluate(key => new Promise(ready => {
+        void navigator.locks.request(key, () => new Promise(resolve => {
+          window.unlock = resolve
+          ready()
+        }))
+      }), key)
+      await p.getByText("Review planet matches", { exact: true }).click()
+      await p.waitForFunction(async key =>
+        (await navigator.locks.query()).pending.some(l => l.name === key), key)
+      await other.getByText("Today's AI budgets across tabs").click()
+      await other.getByText("Stop all AI reviews across tabs").click()
+      await p.getByText(/Stopped after 0 of 1 saved reviews/).waitFor({ timeout: 5000 })
+      const state = await p.evaluate(async key => {
+        const { pending, held } = await navigator.locks.query()
+        return {
+          waiting: pending.some(l => l.name === key),
+          held: held.some(l => l.name === key),
+          ledger: localStorage.getItem("ledger:ChatGPT"),
+          log: JSON.parse(localStorage.getItem("survey1")),
+        }
+      }, key)
+      assert.deepEqual(state, {
+        waiting: false, held: true, ledger: null, log: { "Gliese 12": { summary: "saved" } },
+      })
+      await other.evaluate(() => window.unlock())
+      assert.equal(reviews.length, before)
+      await p.context().close()
+    })
     await t.test(
       "two saved reviews of the same planet use one request across tabs",
       async () => {
