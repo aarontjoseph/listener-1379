@@ -16,7 +16,7 @@ import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, map, type Star } from "./map"
 import planets from "./planets.json"
 import { flightDuration, rapidFlightDuration, launch, paths } from "./routes"
-import { api, chatSetup, ClaimDeferred, useResearch } from "./expedition"
+import { api, chatSetup, ClaimDeferred, SignInWait, useResearch } from "./expedition"
 
 import "./survey.css"
 import {
@@ -4645,8 +4645,15 @@ export function Survey({
       location.assign(url)
     } catch (e) {
       if (signal.aborted) return
-      if (recovery !== "fresh" && !newAccount) setRecovery("status")
-      notify(String(e))
+      if (e instanceof SignInWait) {
+        // No authorization started. Don't turn a blocked account switch
+        // into an implicit fresh registration on the next normal login.
+        setRecovery(recovery)
+        setSignInRetryAt(e.until)
+      } else {
+        if (recovery !== "fresh" && !newAccount) setRecovery("status")
+        notify(String(e))
+      }
       wait(false)
     } finally {
       if (pendingSignIn.current === request) pendingSignIn.current = null

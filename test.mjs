@@ -4911,6 +4911,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     const blocked = await call("/api/chat/start", { newAccount }, "; ", tab)
     assert.equal(tab.status, 429)
     assert.match(blocked.error, /Wait 45 seconds/)
+    assert.equal(blocked.signInRetryAt, signInClock + 45000)
     assert.doesNotMatch(JSON.stringify(blocked), /PRIVATE|authorize|state=/)
   }
   assert.equal(await call(callbackPath()), "/?discovery=expired")

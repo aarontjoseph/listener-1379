@@ -470,6 +470,26 @@ test(
         assert.ok(await alternate.isEnabled())
         assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
         assert.deepEqual(attempts, [])
+        // A stale tab missed the callback. Its first rejected start should
+        // disable both login paths until the server's new deadline.
+        await p.route("**/api/chat/start", r => r.fulfill({
+          status: 429, json: { error: "Wait 30 seconds", signInRetryAt: now + 76000 },
+        }))
+        await alternate.click()
+        await wait.waitFor()
+        assert.ok(await login.isDisabled())
+        assert.ok(await alternate.isDisabled())
+        await p.clock.setFixedTime(new Date(now + 77000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
+        await wait.waitFor({ state: "detached" })
+        assert.ok(await login.isEnabled())
+        assert.ok(await alternate.isEnabled())
+        assert.deepEqual(attempts, [origin + "/api/chat/start"])
+        assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+        assert.equal(await p.evaluate(() => localStorage.getItem("ledger:ChatGPT")), null)
+        const retry = p.waitForRequest("**/api/chat/start")
+        await login.click()
+        assert.equal((await retry).postDataJSON().newAccount, false)
         await other.close()
         await p.close()
       },

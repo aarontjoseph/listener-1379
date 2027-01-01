@@ -550,7 +550,7 @@ export function connection(db, request = fetch, jwks = keys) {
     }
     if (path === "/api/chat/start") {
       if (signInRetryAt > Date.now())
-        return send({ error: rateNotice("sign-in requests", signInRetryAt) }, 429)
+        return send({ error: rateNotice("sign-in requests", signInRetryAt), signInRetryAt }, 429)
       cancelAuthorization()
       const registration = cookie("registration")
       const previous = db

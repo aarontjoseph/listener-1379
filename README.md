@@ -30,6 +30,8 @@ The local app pairs each sign-in with its saved selection using a random identif
 
 If sign-in fails after you return from ChatGPT, follow the local app’s advice for DNS, timeouts, certificate checks or connection failures. After correcting the problem, start a fresh sign-in. Reloading the callback cannot reuse the code.
 
+When ChatGPT gives a sign-in retry time, Listener shows it in local time and pauses both sign-in buttons. A tab that missed the update picks up the deadline on its next blocked attempt. You can continue numerical scans while waiting. When the buttons return, choose an account again. Listener never replays the blocked request automatically.
+
 If Listener cannot retrieve a signing key, open **AI setup → Trouble signing in? → Check sign-in keys** in the local app. This refreshes the keys used by that running app. Start a fresh sign-in after the check succeeds. You can also diagnose connectivity in a separate process with `node listener.mjs --check-auth`. Both checks load public keys from auth.openai.com and verify that the sign-in library can import at least one compatible RSA signing key. They send no account credentials and spend no model tokens. Success does not establish account or model access. If the signed identity expired, check your computer’s time and start a fresh sign-in.
 
 The browser and CLI distinguish DNS failures, timeouts, blocked connections, certificate problems and invalid key responses when the underlying connection supplies a recognized error code. Diagnostics omit raw errors and private network details. Keep HTTPS certificate checks enabled.

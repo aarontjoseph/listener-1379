@@ -142,6 +142,11 @@ import {
 } from "./workspace"
 export class ClaimDeferred extends RequestRefused {}
 
+export class SignInWait extends Error {
+  constructor(readonly until: number) {
+    super("ChatGPT is limiting sign-in requests.")
+  }
+}
 export async function api(
   action: string,
   body?: unknown,
@@ -222,6 +227,11 @@ async function requestApi(
       if (action === "account" || action === "logout") notifyPilotChange()
       return data
     }
+    // A tab can miss another tab's sign-in callback while suspended.
+    if (action === "chat/start" && res.status === 429 &&
+        Number.isSafeInteger(data?.signInRetryAt) &&
+        data.signInRetryAt > Date.now() && data.signInRetryAt <= Date.now() + 86400000)
+      throw new SignInWait(data.signInRetryAt)
     // Only the shared store's explicit version conflict guarantees the
     // request did not commit. Never repeat inference or ambiguous writes.
     if (
