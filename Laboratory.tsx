@@ -1193,7 +1193,7 @@ function Search({ mode, ReviewPanel }: ReviewProps & { mode: string }) {
               </select>
             </label>
           )}
-          {transit && <Eclipse report={transit} />}
+          {transit && <Eclipse report={transit} ReviewPanel={busy ? undefined : ReviewPanel} />}
         </>
       )}
       {mode === "Lighthouse" && (
@@ -1995,7 +1995,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
         ))}
       </div>
       <p>Local research exercises · no leaderboard points.
-        {(mode === "Lighthouse" || mode === "Atmosphere" || mode === "Drifter" || mode === "Afterglow") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
+        {["Lighthouse", "Atmosphere", "Drifter", "Afterglow", "Eclipse"].includes(mode) && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
       {mode === "Radio registry" ? (
         <RegistryCheck />
       ) : mode === "Replay file" ? (

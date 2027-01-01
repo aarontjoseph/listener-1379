@@ -187,10 +187,45 @@ function PhaseBackground({ bins, peak }: Pick<Transit, "bins" | "peak">) {
     </section>
   )
 }
-export function Eclipse({ report }: { report: Transit }) {
-  return <Comparison key={report.host} report={report} />
+export const transitGuidance = "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. The range shows how the upper median varies when omitting one complete pair at a time at fixed phase. Do not interpret it as a confidence interval. The sector peak comparison shows the first deepest bin and its gain over the fixed bin. Bin separation alone cannot establish a timing change. Half-orbit background compares absolute differences of pooled opposite bins excluding five bins around each reference and control. Counts are descriptive, not significance estimates. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
+// Send only reproducible measurements, never a locally stored summary or URL.
+export function transitMetrics(t: Transit) {
+  return {
+    method: "tess-phase-2",
+    tic: t.tic,
+    planet: t.planet,
+    periodDays: t.period,
+    durationMinutes: t.minutes,
+    observations: t.observations?.map((o) => {
+      const sensitivity = visitSensitivity(o.visits.pairs)
+      return {
+        sector: o.sector,
+        phaseBin: o.peak,
+        sectorPeakComparison: phaseComparison(o.bins, o.peak),
+        halfOrbitBackground: phaseBackground(o.bins, o.peak),
+        binCount: o.bins.length,
+        depthPpm: o.depth,
+        oppositePpm: o.opposite,
+        cycles: o.cycles,
+        pairedVisits: o.visits.pairs.length,
+        deeperVisits: o.visits.deeper,
+        medianContrastPpm: o.visits.contrast,
+        omitOnePairMedianRangePpm: sensitivity
+          ? [sensitivity.low, sensitivity.high]
+          : null,
+      }
+    }),
+  }
 }
-function Comparison({ report }: { report: Transit }) {
+
+type EclipseProps = {
+  report: Transit
+  ReviewPanel?: React.ComponentType<{ input: string }>
+}
+export function Eclipse(props: EclipseProps) {
+  return <Comparison key={props.report.host} {...props} />
+}
+function Comparison({ report, ReviewPanel }: EclipseProps) {
   const [selected, select] = useState(0)
   const [update, set] = useState<Transit | null>(null)
   const [message, status] = useState("")
@@ -332,6 +367,13 @@ function Comparison({ report }: { report: Transit }) {
         </>
       )}
       <p>{r.summary}</p>
+      {ReviewPanel && active && (
+        <ReviewPanel key={active.sector} input={
+          "Focus on the selected TESS sector in comparison with the other two. Explain one uncertainty and one follow-up observation in 80 words. No life probabilities. " +
+          transitGuidance +
+          JSON.stringify({ selectedSector: active.sector, ...transitMetrics(r) })
+        } />
+      )}
       {active && r.observations?.every((o) => o.visits) ? (
         <button
           disabled={message === "Checking…"}

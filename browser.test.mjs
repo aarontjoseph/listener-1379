@@ -9773,6 +9773,56 @@ test(
         await p.close()
       },
     )
+    await t.test("Eclipse reviews focus on a verified sector and exclude imported metadata", async () => {
+      const p = await page(390, 844)
+      const sent = []
+      await p.route(origin + "/api/chat/review", r => {
+        sent.push(r.request().postDataJSON().input)
+        return r.fulfill({ json: { ai: "PRIVATE comparison", tokens: 57 } })
+      })
+      await p.goto(origin)
+      await p.getByText(/Open research lab/).click()
+      await p.getByText("Eclipse", { exact: true }).click()
+      await p.locator(".tabs button").getByText("LHS 3844", { exact: true }).click()
+      const save = async () => {
+        const download = p.waitForEvent("download")
+        await p.getByText("Download three sectors · JSON").click()
+        return readFileSync(await (await download).path())
+      }
+      const original = await save()
+      const load = buffer => p.getByLabel("Verify three-sector JSON").setInputFiles({
+        name: "PRIVATE.json", mimeType: "application/json", buffer,
+      })
+      await load(original)
+      await p.getByText(/All three sectors match/).waitFor()
+      await p.getByText("Sector 28", { exact: true }).click()
+      const panel = p.getByText("Request an AI review", { exact: true })
+      await panel.click()
+      await p.getByLabel("Evidence review provider").selectOption("ChatGPT")
+      await p.getByLabel("Evidence review model").waitFor()
+      await p.getByText("Preview review prompt").click()
+      const prompt = await p.locator("details pre").filter({ hasText: "selectedSector" }).textContent()
+      const facts = JSON.parse(prompt.slice(prompt.indexOf("{")))
+      assert.equal(facts.selectedSector, 28)
+      assert.deepEqual(facts.observations.map(o => o.sector), [1, 27, 28])
+      assert.equal(facts.observations[2].pairedVisits, 42)
+      assert.equal(Math.round(facts.observations[2].depthPpm), 2887)
+      assert.equal(facts.observations[2].deeperVisits, 41)
+      assert.doesNotMatch(prompt, /PRIVATE|https?:|filename|pilot|session|"bins"|"pairs"/i)
+      assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      assert.deepEqual(sent, [])
+      await p.getByText("Send for review", { exact: true }).click()
+      await p.getByText(/PRIVATE comparison · 57 tokens/).waitFor()
+      assert.deepEqual(await save(), original)
+      await p.getByText("Sector 27", { exact: true }).click()
+      assert.equal(await p.getByText(/PRIVATE comparison/).count(), 0)
+      await load(Buffer.from('{"method":"PRIVATE"}'))
+      await p.getByText(/Could not verify this file/).waitFor()
+      assert.equal(await panel.count(), 0)
+      assert.deepEqual(sent, [prompt])
+      await p.close()
+    })
     await t.test(
       "Eclipse checks fixed phases across three sectors and exports only photometry",
       async () => {
