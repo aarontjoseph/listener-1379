@@ -148,7 +148,7 @@ Select **Fit probe routes** beside the zoom controls to see Sol and the full sta
 
 Probes accelerate along the displayed arc from Sol. Radio probes launch once the network confirms an assignment. If another pilot gets the window first, no flight appears for that attempt. If a star lines up with Sol on screen, the route bends into a small loop so the flight stays visible. The animation illustrates research activity. Its speed and duration do not represent interstellar travel times.
 
-Probes slow down on approach. If research is still running when a probe arrives, its engine trail fades into a ring around the star. Separate rings show simultaneous assignments at that star. Each ring and dotted arc disappears when its assignment ends.
+Probes slow down on approach. If research is still running when a probe arrives, its engine trail fades into a ring around the star. Separate rings show simultaneous assignments. If rotating or zooming brings two stars into alignment, overlapping flights separate into distinct arcs and rings. Each ring and dotted arc disappears when its assignment ends.
 
 When several destinations overlap on the map at launch, probes take separate arcs out of Sol. Each flight keeps its side of the route as you rotate or zoom, even when a neighboring probe finishes. The arcs illustrate active research assignments.
 

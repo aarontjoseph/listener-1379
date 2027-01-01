@@ -6005,6 +6005,30 @@ test("dotted paths appear only for the active target", async (t) => {
   assert.deepEqual(project(), [-c, b, a, c])
   for (const finish of [leaveAgain, leaveB, leaveC, replacement]) finish()
   assert.deepEqual(project(), [])
+  // Separate stars can move onto the same sightline after launch.
+  coords[12] = 700
+  coords[24] = 800
+  const finish = [...hosts.keys()].map(host => launch(host, ship))
+  assert.equal(new Set(project().map(Math.sign)).size, 1)
+  coords[12] = coords[24] = 600
+  const merged = project()
+  assert.equal(new Set(merged).size, 3)
+  const arrivals = () => {
+    wake.length = 0
+    drawNetwork(canvas, 800, 600, 400, 300, 1, 0, 0, hosts, coords, flightDuration)
+    return wake.slice(8).map(dot => dot.radius)
+  }
+  const rings = arrivals()
+  assert.deepEqual([...rings].sort((a, b) => a - b), [10, 13, 16])
+  coords[12] = 605
+  project()
+  coords[12] = 600
+  assert.deepEqual(project(), merged)
+  finish[1]()
+  assert.deepEqual(arrivals(), [rings[0], rings[2]])
+  finish[0]()
+  finish[2]()
+  assert.deepEqual(arrivals(), [])
 })
 test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
   const { pilotProgress } = await import("./standings.ts")
