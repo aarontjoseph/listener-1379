@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import {
   bandWindows,
+  archiveReportLimit,
+  checkArchive,
   interferenceReport,
   recoveryReport,
   type Band,
@@ -101,6 +103,8 @@ export async function auditBand(
 
 export function ArchiveResults({ bands }: { bands: Report[][] }) {
   const [selected, choose] = useState(0)
+  const [verification, show] = useState("")
+  const attempt = useRef(0)
   const reports = bands.flat().sort((a, b) => a.window - b.window)
   const hits = reports.flatMap((r) => r.candidates)
   const current = reports.find((r) => r.window === selected) ?? reports[0]
@@ -139,9 +143,39 @@ export function ArchiveResults({ bands }: { bands: Report[][] }) {
         match cannot establish a celestial origin.
       </p>
       {bands.length === 9 && (
-        <button onClick={() => download(reports)}>
-          Download full comparison
-        </button>
+        <>
+          <button onClick={() => download(reports)}>
+            Download full comparison
+          </button>
+          <details>
+            <summary>Verify a full comparison</summary>
+            <p>Compare a JSON file up to 1 MiB with this survey. Files stay here. A match repeats the same analysis of the same observations.</p>
+            <input type="file" accept=".json" aria-label="Archive comparison file"
+              style={{ maxWidth: "100%" }}
+              onChange={async e => {
+                const file = e.target.files?.[0]
+                e.target.value = ""
+                if (!file) return
+                const id = ++attempt.current
+                if (file.size > archiveReportLimit) return show("Choose a full comparison up to 1 MiB.")
+                show("Checking the comparison…")
+                let text
+                try {
+                  text = await file.text()
+                } catch {
+                  if (id === attempt.current) show("Could not read this file.")
+                  return
+                }
+                if (id !== attempt.current) return
+                try {
+                  show(checkArchive(text, reports))
+                } catch (error) {
+                  show(error instanceof Error ? error.message : "Comparison failed.")
+                }
+              }} />
+            <p role="status">{verification}</p>
+          </details>
+        </>
       )}
       <label>
         Survey window{" "}

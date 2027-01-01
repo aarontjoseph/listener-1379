@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { section } from "./cadence.mjs"
 import { verifyBytes } from "./replay.mjs"
 import {
   bandWindows,
+  archiveReportLimit,
+  checkArchive,
   interferenceReport,
   recoveryReport,
 } from "./interference.mjs"
@@ -11,7 +13,8 @@ const input = JSON.parse(
   readFileSync(new URL("./cadences.json", import.meta.url)),
 )
 const recovery = process.argv[2] === "--recovery"
-const arg = process.argv[recovery ? 3 : 2]
+const verify = process.argv[2] === "--verify"
+const arg = verify ? undefined : process.argv[recovery ? 3 : 2]
 const selected = arg === undefined ? undefined : Number(arg) - 1
 const reports = []
 for (const start of selected === undefined
@@ -33,10 +36,24 @@ for (const start of selected === undefined
     if (selected !== undefined || report.candidates.length) reports.push(report)
   }
 }
-console.log(
-  JSON.stringify(
-    recovery ? reports : reports.sort((a, b) => a.window - b.window),
-    null,
-    2,
-  ),
-)
+if (!recovery) reports.sort((a, b) => a.window - b.window)
+if (verify) {
+  let text
+  try {
+    if (process.argv.length !== 4) throw Error()
+    const file = statSync(process.argv[3])
+    if (!file.isFile() || file.size > archiveReportLimit) throw Error()
+    text = readFileSync(process.argv[3], "utf8")
+  } catch {
+    console.error("Choose one full comparison JSON file up to 1 MiB.")
+    process.exitCode = 1
+  }
+  if (text !== undefined) {
+    try {
+      console.log(checkArchive(text, reports))
+    } catch (error) {
+      console.error(error.message)
+      process.exitCode = 1
+    }
+  }
+} else console.log(JSON.stringify(reports, null, 2))

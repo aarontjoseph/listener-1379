@@ -1,5 +1,7 @@
 import type { Scan } from "./cadence.mjs"
 export function bandWindows(id: number): number[]
+export const archiveReportLimit: number
+export function checkArchive(text: string, reports: ReturnType<typeof interferenceReport>[]): string
 export type Band = Array<{ id: number; scans: Scan[] }>
 export function recoveryReport(band: Band): {
   method: "cadence-ideal-repeat-1"

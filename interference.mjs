@@ -7,6 +7,29 @@ import {
   total,
 } from "./cadence.mjs"
 import hashes from "./window-hashes.json" with { type: "json" }
+import { same } from "./replay.mjs"
+
+export const archiveReportLimit = 1024 * 1024
+
+// Compare with a freshly completed nine-band survey. File contents never
+// choose an observation, URL, or the measurements displayed to the pilot.
+export function checkArchive(text, reports) {
+  if (new TextEncoder().encode(text).length > archiveReportLimit)
+    throw Error("Choose a full comparison up to 1 MiB.")
+  let rows
+  try {
+    rows = JSON.parse(text)
+  } catch {
+    throw Error("Could not read the comparison JSON.")
+  }
+  if (!Array.isArray(rows) || rows.length !== reports.length)
+    throw Error("Expected a full comparison with " + reports.length + " windows containing retained hits.")
+  const mismatch = reports.find((r, i) => !same(r, rows[i]))
+  if (mismatch)
+    throw Error("Comparison differs at window " + mismatch.window + ". Check the measurements, order and release.")
+  const hits = reports.reduce((n, r) => n + r.candidates.length, 0)
+  return "Reproduced " + hits + " retained hits in " + reports.length + " windows from all nine bands."
+}
 
 const halfWidthHz = 600
 const offsetsHz = [

@@ -7718,6 +7718,20 @@ test(
           }),
         )
         assert.deepEqual(actual, expected)
+        await p.getByText("Verify a full comparison", { exact: true }).click()
+        const verify = data => p.getByLabel("Archive comparison file").setInputFiles({
+          name: "PRIVATE.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(data)),
+        })
+        await verify(actual)
+        await p.getByText(/Reproduced 24 retained hits in 15 windows/).waitFor()
+        await verify(actual.slice(1))
+        await p.getByText(/Expected a full comparison with 15 windows/).waitFor()
+        actual[0].candidates[0].sensitivity[0].control++
+        await verify(actual)
+        await p.getByText("Comparison differs at window " + actual[0].window, { exact: false }).waitFor()
+        assert.equal(await p.getByLabel("Survey window").inputValue(), "263")
+        assert.deepEqual(await rows.allTextContents(), ["13", "11", "22", "2", "24", "0"])
         const urls = requests
           .map((r) => r.url())
           .filter((u) => u.includes("/api/cadence/"))

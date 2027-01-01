@@ -336,6 +336,8 @@ After tuning, a reviewer can [generate a fresh offline trial](CONTRIBUTING.md#te
 
 In **Research lab → Archive**, select **Scan all nine bands** to check 144 radio windows across 16 stars automatically. Keep Archive open to pause and resume at the last complete band. The survey downloads about 12 MB, verifies each input and runs two cadence implementations locally. It uses no AI, public claims or points. The table shows how many retained hits have matches in other sequences’ control observations as you widen the frequency tolerance. Select a window for the evidence or download the completed comparison as JSON. Repeat the same survey offline with `node audit-cadence.mjs`.
 
+After all nine bands finish, open **Verify a full comparison** and choose a shared `interference-all.json` file up to 1 MiB. Listener compares every retained window in order, including input hashes, hits and control counts. A mismatch leaves your survey unchanged. To run the check offline from the source or local app folder, use `node audit-cadence.mjs --verify interference-all.json`. A match reproduces the calculation using the same observations. Independent confirmation requires new evidence.
+
 ## Split a calibration run across machines
 
 Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.

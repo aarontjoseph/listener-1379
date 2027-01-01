@@ -5354,6 +5354,35 @@ import {
   recoveryReport,
   surroundings,
 } from "./interference.mjs"
+test("offline archive verification rejects altered hits, lost windows and duplicate rows", async t => {
+  const { checkArchive } = await import("./interference.mjs")
+  const dir = mkdtempSync(join(tmpdir(), "listener-archive-"))
+  const file = join(dir, "PRIVATE.json")
+  t.after(() => {
+    if (readdirSync(dir).includes("PRIVATE.json")) unlinkSync(file)
+    rmdirSync(dir)
+  })
+  const audit = (...args) => execFileSync(process.execPath, ["audit-cadence.mjs", ...args],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+  const rows = JSON.parse(audit())
+  const check = data => {
+    writeFileSync(file, JSON.stringify(data))
+    return audit("--verify", file)
+  }
+  assert.match(check(rows), /Reproduced 24 retained hits in 15 windows/)
+  const reject = data => assert.throws(() => checkArchive(JSON.stringify(data), rows))
+  reject(rows.slice(1))
+  reject([rows[1], ...rows.slice(1)])
+  reject("PRIVATE".repeat(160000))
+  reject([{ ...rows[0], url: "PRIVATE" }, ...rows.slice(1)])
+  rows.at(-1).candidates[0].sensitivity[0].control++
+  assert.throws(() => check(rows), error => {
+    assert.equal(error.status, 1)
+    assert.match(error.stderr, /Comparison differs at window/)
+    assert.doesNotMatch(error.stderr, /PRIVATE/)
+    return true
+  })
+})
 test("ideal repeats isolate control vetoes across all archived hit lists", () => {
   const rows = []
   for (let i = 0; i < 9; i++) {
