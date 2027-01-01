@@ -238,7 +238,9 @@ Choose **Plan these alerts** to prepare a fleet for the current alerts only. Thi
 
 When only some alerts have a cadence hit without a control match within ±100 Hz in other sequences, **Plan ±100 Hz subset** selects just those windows. The remaining alerts stay available. This comparison cannot rule out interference. While all three pilot probes are busy, you can still inspect alerts and prepare plans. One-off repeats become available again after a network update shows a free slot.
 
-To move the selection to another computer, choose **Download repeat plan** under **Eligible windows**. The file contains the listed measurements before the scan limit, with no pilot names, AI reviews or credentials. Load it in **Verify registry** or set `VERIFY_REGISTRY` to the file path with `VERIFY=1` on a CPU worker. Each pilot's eligibility is checked again at launch.
+Open **Eligible windows** in any repeat mode to see the current order and each window's control comparison. For a small follow-up batch, set a scan limit below the number of eligible windows and choose **Download first 2 windows** (the number follows your limit). **Download repeat plan** includes every listed window regardless of the limit. Parallel probes may visit different stars first, and downloading reserves no work.
+
+Both files contain a snapshot of the selected measurements sorted by window number, with no pilot names, AI reviews or credentials. Load the file in **Verify registry** or set `VERIFY_REGISTRY` to the file path with `VERIFY=1` on a CPU worker. Each pilot's eligibility is checked again at launch.
 
 Choose **Verify** in the Auto scan menu to redirect available probes to other pilots’ flagged radio windows. The number indicates eligible windows, excluding your submissions, your active reservations and windows with all check slots taken. The server rechecks each assignment. A successful repeat earns 25 points and checks the calculation on the same data. It cannot establish an independent observation or a discovery. No external announcement is triggered.
 

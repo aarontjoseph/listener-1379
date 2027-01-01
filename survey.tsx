@@ -4,7 +4,7 @@ const radio = (star: Star) =>
   star === initial || targets.includes(star.hostname)
 import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
-import { archiveMatch, matchesRepeat, prioritizeControls, widePeak } from "./radio-review"
+import { archiveMatch, controlReason, matchesRepeat, prioritizeControls, widePeak } from "./radio-review"
 import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
 import { fleetReport } from "./fleet-summary.mjs"
 import { checkedPoints, same } from "./replay.mjs"
@@ -3155,9 +3155,9 @@ export function useSurvey(
       const rows = network.network.runs.filter(r => selected.has(r.id))
       return planRepeats(registry(rows), "signal map")
     },
-    downloadPlannedChecks() {
+    downloadPlannedChecks(limited = false) {
       if (
-        scanMode !== "Registry" ||
+        !usesRepeats(scanMode) ||
         !network.ready ||
         network.offline ||
         !scopedChecks.length ||
@@ -3165,11 +3165,11 @@ export function useSurvey(
       )
         return
       try {
-        const ids = new Set(scopedChecks)
+        const ids = new Set(limited && scanLimit ? scopedChecks.slice(0, scanLimit) : scopedChecks)
         const rows = network.network.runs.filter((r) => ids.has(r.id))
         const packet = registry(rows)
         if (registryFlags(packet).size !== ids.size) throw Error()
-        downloadJSON(packet, "listener-repeat-plan.json")
+        downloadJSON(packet, limited ? "listener-repeat-shortlist.json" : "listener-repeat-plan.json")
       } catch {
         warn("Could not export this repeat plan. Check Network and try again.")
       }
@@ -3392,6 +3392,50 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+
+function EligibleWindows({ actions: a }: { actions: Controls }) {
+  const [open, expand] = useState(false)
+  const measurements = useMemo(() => open
+    ? new Map(a.networkRuns.map(r => [r.id, r.result]))
+    : null, [open, a.networkRuns])
+  const descriptions = {
+    "no-control-100": "A hit has no control match within ±100 Hz",
+    unmatched: "No close archive match",
+    matched: "Close archive match",
+    unknown: "No usable comparison",
+  }
+  return (
+    <details onToggle={e => expand(e.currentTarget.open)}>
+      <summary>Eligible windows · {a.checks}</summary>
+      {measurements && (
+        <>
+          <p>
+            Current repeat order. Parallel probes can spread across stars.
+            Availability changes as pilots claim work.
+          </p>
+          {a.plannedChecks.map(id => (
+            <p key={id}>
+              <strong>{hostFor(id)} · #{id + 1}</strong>
+              <br />
+              {descriptions[controlReason(id, measurements.get(id))]}
+            </p>
+          ))}
+          {a.scanLimit > 0 && a.scanLimit < a.checks && (
+            <button onClick={() => a.downloadPlannedChecks(true)}>
+              Download first {a.scanLimit} {a.scanLimit === 1 ? "window" : "windows"}
+            </button>
+          )}
+          <button onClick={() => a.downloadPlannedChecks()}>Download repeat plan</button>
+          <p>
+            The full plan includes all listed windows before the scan limit.
+            Files keep measurements in window number order without pilot names or AI reviews.
+            Use Verify registry or VERIFY_REGISTRY on a CPU worker. No reservations are made.
+          </p>
+        </>
+      )}
+    </details>
+  )
+}
 
 // Estimate repeat reserves from the public snapshot only. The actual
 // review always uses the locally recomputed measurement under the budget lock.
@@ -5949,24 +5993,6 @@ export function Survey({
                   </button>
                 </>
               )}
-              {a.shortlist && a.checks > 0 && a.ready && !a.offline && (
-                <details>
-                  <summary>Eligible windows · {a.checks}</summary>
-                  {a.plannedChecks.map((id) => (
-                    <p key={id}>
-                      {hostFor(id)} · #{id + 1}
-                    </p>
-                  ))}
-                  <button onClick={a.downloadPlannedChecks}>
-                    Download repeat plan
-                  </button>
-                  <p>
-                    Includes all eligible windows above, before the scan limit.
-                    Open in Verify registry or use VERIFY_REGISTRY on a CPU
-                    worker. No pilot names or AI reviews.
-                  </p>
-                </details>
-              )}
               {(a.shortlist || a.combinedFleet) && (
                 <button
                   disabled={!!a.queue.length}
@@ -6249,6 +6275,7 @@ export function Survey({
                   )}
                 </>
               )}
+              {a.checks > 0 && a.ready && !a.offline && <EligibleWindows actions={a} />}
               {a.repeatFilter !== "all" && (
                 <p>
                   {a.checks} eligible for repeat.{" "}
