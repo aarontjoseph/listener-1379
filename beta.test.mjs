@@ -476,6 +476,35 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
     writeFileSync(file, content, { flag: "wx" })
   }
   const root = join(dir, "Listener")
+  const sample = join(dir, "PRIVATE-comparison.json")
+  const cadence = (...args) => spawnSync(process.execPath, ["audit-cadence.mjs", ...args],
+    { cwd: root, encoding: "utf8", timeout: 15000 })
+  const checkSingle = (data, valid = false) => {
+    writeFileSync(sample, JSON.stringify(data))
+    const result = cadence("--verify-single", sample)
+    assert.equal(result.status, valid ? 0 : 1, result.stderr)
+    assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE|https?:|\.json\b/)
+    if (valid) return JSON.parse(result.stdout)
+    assert.equal(result.stdout, "")
+  }
+  const [windowReport] = JSON.parse(cadence("263").stdout)
+  assert.deepEqual(checkSingle(windowReport, true), {
+    schema: "listener-interference-1", window: 263, host: "51 Peg",
+    retainedHits: 2, comparisonDirections: 15,
+  })
+  assert.equal(cadence("--verify", sample).status, 1)
+  checkSingle([windowReport])
+  checkSingle({ ...windowReport, window: "263" })
+  checkSingle({ ...windowReport, archive: "https://PRIVATE.invalid" })
+  windowReport.inputs[15].sha256 = "PRIVATE"
+  checkSingle(windowReport)
+  const [ideal] = JSON.parse(cadence("--recovery", "263").stdout)
+  assert.deepEqual(checkSingle(ideal, true), {
+    method: "cadence-ideal-repeat-1", lowMHz: 1626, highMHz: 1726, windows: 16,
+    simulatedRepeatsRejected: ideal.windows.reduce((n, row) => n + row.idealVetoed, 0),
+  })
+  ideal.windows[15].contaminatedRetained++
+  checkSingle(ideal)
   for (const mode of ["run", "fill", "status", "merge"]) {
     const output = execFileSync(
       process.execPath,

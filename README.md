@@ -338,6 +338,8 @@ In **Research lab → Archive**, select **Scan all nine bands** to check 144 rad
 
 After all nine bands finish, open **Verify a full comparison** and choose a shared `interference-all.json` file up to 1 MiB. Listener compares every retained window in order, including input hashes, hits and control counts. A mismatch leaves your survey unchanged. To run the check offline from the source or local app folder, use `node audit-cadence.mjs --verify interference-all.json`. A match reproduces the calculation using the same observations. Independent confirmation requires new evidence.
 
+To check a single browser download, use `node audit-cadence.mjs --verify-single interference-263.json` for window 263 or `node audit-cadence.mjs --verify-single ideal-repeats-1626.json` for its simulated control test. Substitute your downloaded filename. Listener checks all 16 bundled observations in that band by digest and with two cadence algorithms, then compares the complete report. Success prints a JSON summary. A mismatch exits with code 1. This command accepts one report up to 1 MiB, uses no network and grants no points. Simulated rejections describe how the control filter behaves under ideal repeats.
+
 ## Split a calibration run across machines
 
 Research lab → Calibration → Test detector → Does the start time matter? shows the 138 possible starts of a synthetic carrier lasting 136 samples. To reproduce the [full timing experiment](METHODS.md#arrival-time-sweep--onset-1) across the 256 HIP 35136 windows, run the same code revision on each machine with Node 24. The first run retrieves the public filterbank if `hip.fil` is absent. For offline work, place a verified copy of that file in each working directory first.
