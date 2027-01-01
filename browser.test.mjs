@@ -9613,6 +9613,52 @@ test(
         await p.close()
       },
     )
+    await t.test("Afterglow reviews share one source's photometry only after explicit approval", async () => {
+      const p = await page(390, 844)
+      const sent = []
+      await p.route(origin + "/api/chat/review", r => {
+        sent.push(r.request().postDataJSON().input)
+        return r.fulfill({ json: { ai: "PRIVATE hypothesis", tokens: 48 } })
+      })
+      await p.goto(origin)
+      await p.getByText(/Open research lab/).click()
+      await p.getByText("Afterglow", { exact: true }).click()
+      const [header, first] = wiseExample.split("\n")
+      const second = first.replace("081824", "081823").replace("4.082", "5.791")
+      await p.getByText("Screen a local AllWISE CSV").click()
+      await p.getByLabel("AllWISE CSV").setInputFiles({
+        name: "PRIVATE.csv", mimeType: "text/csv",
+        buffer: Buffer.from([header + ",ra,dec", first + ",124.601,-12.63", second + ",124.602,-12.63"].join("\n")),
+      })
+      const select = p.getByLabel("Infrared review source")
+      await select.waitFor()
+      const toggle = p.getByText("Request an AI review", { exact: true })
+      assert.equal(await toggle.count(), 0)
+      await select.selectOption(first.split(",")[0])
+      await toggle.click()
+      await p.getByLabel("Evidence review provider").selectOption("ChatGPT")
+      await p.getByLabel("Evidence review model").waitFor()
+      await p.getByText("Preview review prompt").click()
+      const prompt = await p.locator("details pre").filter({ hasText: "AllWISE" }).textContent()
+      const facts = JSON.parse(prompt.slice(prompt.indexOf("{")))
+      assert.equal(facts.w3Mag, 4.082)
+      assert.equal(facts.w4Mag, 3.696)
+      assert.equal(facts.minLowerMag.toFixed(3), "0.278")
+      assert.equal(facts.maxLowerMag.toFixed(3), "0.368")
+      assert.doesNotMatch(prompt, /PRIVATE|08182|124\.60|5\.791|HD 69830|session|pilot/i)
+      assert.equal(await p.getByLabel("Share for Listener").inputValue(), "20")
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      assert.deepEqual(sent, [])
+      await p.getByText("Send for review", { exact: true }).click()
+      await p.getByText(/PRIVATE hypothesis · 48 tokens/).waitFor()
+      const download = p.waitForEvent("download")
+      await p.getByText("Download infrared checks").click()
+      assert.doesNotMatch(readFileSync(await (await download).path(), "utf8"), /PRIVATE|tokens|review/i)
+      await select.selectOption(second.split(",")[0])
+      assert.equal(await p.getByText(/PRIVATE hypothesis/).count(), 0)
+      assert.deepEqual(sent, [prompt])
+      await p.close()
+    })
     await t.test(
       "Atmosphere reviews compare omission effects without sharing imported files or private replies",
       async () => {

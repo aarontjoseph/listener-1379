@@ -301,7 +301,7 @@ function Atmosphere({ ReviewPanel }: ReviewProps) {
     </>
   )
 }
-function Afterglow() {
+function Afterglow({ ReviewPanel }: ReviewProps) {
   const [batch, setBatch] = useState<ReturnType<typeof screenInfrared> | null>(
     null,
   )
@@ -310,6 +310,28 @@ function Afterglow() {
   const [limit, show] = useState(10)
   const report = useMemo(() => batch ?? screenInfrared(wiseExample), [batch])
   const sensitivity = useMemo(() => infraredSensitivity(report), [report])
+  const [reviewSource, selectSource] = useState("")
+  const source = batch
+    ? sensitivity.sources.find(s => s.designation === reviewSource)
+    : sensitivity.sources[0]
+  // Never serialize a catalog row. Local labels, file contents and other
+  // sources must stay out of the provider request.
+  const input = source && (
+    "Review one AllWISE W3 minus W4 infrared color screen. Explain how correlated errors affect the three-error lower bound. " +
+    "Discuss dust, contamination and the need for a photosphere model. Suggest one follow-up measurement. " +
+    "Do not infer a confirmed excess, technology or a probability of life. " +
+    JSON.stringify({
+      method: sensitivity.method,
+      origin: batch ? "Unverified local measurements" : "HD 69830 example",
+      w3Mag: source.w3mpro, w3ErrorMag: source.w3sigmpro,
+      w4Mag: source.w4mpro, w4ErrorMag: source.w4sigmpro,
+      colorMag: source.colorMag,
+      independentErrorMag: source.errorMag,
+      independentLowerMag: source.lowerMag,
+      minLowerMag: source.minLowerMag, maxLowerMag: source.maxLowerMag,
+      limits: sensitivity.limits,
+    })
+  )
   const [verification, setVerification] = useState("")
   async function verify(file: File) {
     working(true)
@@ -328,6 +350,7 @@ function Afterglow() {
   const [rows, setRows] = useState(10)
   const matches = sensitivity.sources.filter(s => filter === "all" || s.positive === filter)
   function resetView() {
+    selectSource("")
     setVerification("")
     show(10)
     setFilter("all")
@@ -511,6 +534,18 @@ function Afterglow() {
         and checks for contamination. Color alone provides no evidence for
         technology.
       </p>
+      {batch && report.sources.length > 0 && (
+        <>
+          <p>Choose one accepted source for optional review. Sending shares its W3 and W4 measurements and calculated bounds. The designation and CSV stay here.</p>
+          <select aria-label="Infrared review source" value={reviewSource}
+            style={{ maxWidth: "100%" }} disabled={busy}
+            onChange={e => selectSource(e.target.value)}>
+            <option value="">Choose a source</option>
+            {report.sources.map(s => <option key={s.designation}>{s.designation}</option>)}
+          </select>
+        </>
+      )}
+      {!busy && input && <ReviewPanel key={reviewSource} input={input} />}
       <a
         target="_blank"
         rel="noreferrer"
@@ -1960,7 +1995,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
         ))}
       </div>
       <p>Local research exercises · no leaderboard points.
-        {(mode === "Lighthouse" || mode === "Atmosphere" || mode === "Drifter") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
+        {(mode === "Lighthouse" || mode === "Atmosphere" || mode === "Drifter" || mode === "Afterglow") && " Optional AI review sends the selected measurements only when you choose Send for review."}</p>
       {mode === "Radio registry" ? (
         <RegistryCheck />
       ) : mode === "Replay file" ? (
@@ -1970,7 +2005,7 @@ export function Laboratory({ ReviewPanel }: ReviewProps) {
       ) : mode === "Atmosphere" ? (
         <Atmosphere ReviewPanel={ReviewPanel} />
       ) : mode === "Afterglow" ? (
-        <Afterglow />
+        <Afterglow ReviewPanel={ReviewPanel} />
       ) : mode === "Drifter" ? (
         <Drifter ReviewPanel={ReviewPanel} />
       ) : (
