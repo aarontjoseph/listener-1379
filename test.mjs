@@ -5875,6 +5875,35 @@ test("dotted paths appear only for the active target", async (t) => {
   wake.length = 0
   draw()
   assert.equal(wake.length, 8)
+
+  // Three separate hosts project onto the same point. A second probe
+  // joins the first host after the others already have their routes.
+  const hosts = new Map([["a", 0], ["b", 4], ["c", 8]])
+  const coords = new Float32Array(27)
+  for (const index of hosts.values()) coords.set([600, 300, 0], index * 3)
+  const project = () => {
+    bends.length = 0
+    drawNetwork(canvas, 800, 600, 400, 300, 1, 0, 0, hosts, coords, 500)
+    return [...bends]
+  }
+  const leaveA = launch("a", ship)
+  const leaveB = launch("b", ship)
+  const leaveC = launch("c", ship)
+  const [a, b, c] = project()
+  assert.equal(new Set([a, b, c]).size, 3)
+  assert.equal(a, -b)
+  const leaveAgain = launch("a", ship)
+  assert.deepEqual(project(), [a, -c, b, c])
+  leaveA()
+  coords[12] = 602
+  assert.deepEqual(project().map(Math.sign), [-c, b, c].map(Math.sign))
+  coords[12] = 720
+  assert.deepEqual(project().map(Math.sign), [-c, b, c].map(Math.sign))
+  coords[12] = 600
+  const replacement = launch("b", ship)
+  assert.deepEqual(project(), [-c, b, a, c])
+  for (const finish of [leaveAgain, leaveB, leaveC, replacement]) finish()
+  assert.deepEqual(project(), [])
 })
 test("pilot game ranks and patches use distinct lifetime windows and link earned evidence", async () => {
   const { pilotProgress } = await import("./standings.ts")

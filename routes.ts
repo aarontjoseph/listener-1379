@@ -76,6 +76,38 @@ export function measureArc(length: number, bend: number, flare = 0) {
   return { length, bend, flare, total, at }
 }
 const flightArcs = new WeakMap<Flight, ReturnType<typeof measureArc>>()
+// Different stars can share a patch of sky. Reserve a side and curvature
+// on first projection, then keep them through camera moves and other arrivals.
+// The assignment's original lane still controls its ring at its own star.
+const projectedLanes = new WeakMap<Flight, number>()
+function routeLane(
+  flight: Flight,
+  index: number,
+  byHost: ReadonlyMap<string, number>,
+  coords: Float32Array,
+) {
+  const saved = projectedLanes.get(flight)
+  if (saved !== undefined) return saved
+  const occupied = new Set<number>()
+  for (const [host, group] of paths.flights) {
+    const other = byHost.get(host)
+    if (other === undefined) continue
+    const dx = coords[3 * other] - coords[3 * index]
+    const dy = coords[3 * other + 1] - coords[3 * index + 1]
+    if (dx * dx + dy * dy > 24 ** 2) continue
+    for (const neighbor of group) {
+      const lane = projectedLanes.get(neighbor)
+      if (lane !== undefined) occupied.add(lane)
+    }
+  }
+  // Even and odd catalog entries prefer opposite sides of the launch axis.
+  const preferred = index % 2
+  let slot = 0
+  while (occupied.has(slot ^ preferred)) slot++
+  const lane = slot ^ preferred
+  projectedLanes.set(flight, lane)
+  return lane
+}
 // Keep the launch acceleration, then ease into the observation. The
 // correction and its slope start at zero. Its final slope cancels the
 // incoming speed (1.45), so a slow measurement never freezes a moving ship.
@@ -162,13 +194,13 @@ export function drawNetwork(
     const near = span > 0 ? Math.max(0, 1 - length / span) ** 2 : 0
     const flare = span * near
     for (const flight of group) {
+      const lane = routeLane(flight, i, byHost, coords)
       const bend =
         // Missions can share a target with the three survey probes.
-        (flight.lane % 2 ? -1 : 1) *
-        (flight.lane < 2
+        (lane % 2 ? 1 : -1) *
+        (lane < 2
           ? 1
-          : (0.4 + 0.2 * near) / Math.floor(flight.lane / 2)) *
-        (i % 2 === 0 ? -1 : 1) *
+          : (0.4 + 0.2 * near) / Math.floor(lane / 2)) *
         Math.min(
           Math.max(
             length * (0.36 + 0.045 * (i % 4)),

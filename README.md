@@ -144,6 +144,8 @@ Probes accelerate along the displayed arc from Sol. Radio probes launch once the
 
 Probes slow down on approach. If research is still running when a probe arrives, its engine trail fades into a ring around the star. Separate rings show simultaneous assignments at that star. Each ring and dotted arc disappears when its assignment ends.
 
+When several destinations overlap on the map at launch, probes take separate arcs out of Sol. Each flight keeps its side of the route as you rotate or zoom, even when a neighboring probe finishes. The arcs illustrate active research assignments.
+
 During automatic planet screening, enable **Stop on first match with a published radius** and choose a goal of 1, 2 or 3 matching systems. Each system counts once, even if multiple planets qualify. Estimated radii alone never count toward the goal. New launches stop when the goal is met. Already assigned probes finish their work, so the shortlist can be longer. Scan and time limits can end a run earlier. Listener warns when the selected region or list has too few remaining matches. A scan preset saves the goal, and each run starts its count at zero. Changing the goal clears the automatic AI checkbox.
 
 Use **Inspect a system** to focus the map on a match without launching another probe. The list ranks systems with published matches first and resets on the next run or reload.
