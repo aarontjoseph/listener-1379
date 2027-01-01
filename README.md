@@ -797,6 +797,8 @@ In **Network → Leaderboard**, rank pilots or teams by points, first passes, re
 
 **First repeat checks** recognizes the earliest accepted repeat by a different pilot for each window. The repeat date determines the period even when the original measurement is older. Equal timestamps share credit, with each team counted once per window. No extra points are awarded. Choose **Plan first repeats** to bring unclaimed flags from that campaign into the star cloud. This includes older flags regardless of the leaderboard period. The plan enables **First repeats only** on supported networks. Review the selection and choose **Auto scan** to start.
 
+To help a specific pilot or team, open **View windows** on their leaderboard row. **Plan first repeats for** appears when that row has unclaimed flags you can check. This selection respects the leaderboard period, campaign and ranking metric. It skips your own observations, active assignments and windows with a completed repeat. Opening the plan leaves probes idle until you choose **Auto scan**.
+
 Choose **View windows** on a ranking to inspect its contributing evidence. A team can receive credit for several checks on a window, which appears only once in this list. Select the host and window number to see the underlying observation, replay it or download its provenance.
 
 ## ChatGPT plan access

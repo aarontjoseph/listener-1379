@@ -4372,6 +4372,55 @@ test(
         await p.close()
       },
     )
+    await t.test("leaderboard row plans follow pilot, team and period without claiming unrelated flags", async () => {
+      const p = await page(390, 844)
+      const before = reviews.length
+      const player = "Checker"
+      const runs = [262, 276, 285, 288, 297, 305, 308].map(id => ({
+        id, points: 10, at: Date.now() - (id === 285 ? 9 * 86400000 : 10000),
+        player: id === 288 ? player : id === 276 ? "Second" : id === 308 ? "Elsewhere" : "Original",
+        team: id === 308 ? "Other" : "Sky",
+        result: compare(JSON.parse(readFileSync("dist/api/cadence/" + id, "utf8")), id),
+      }))
+      runs.push({ ...runs[5], player: "Witness", team: "Other", points: 25, at: Date.now() })
+      const claims = []
+      await p.route(origin + "/api/state", r => r.fulfill({ json: {
+        player, team: "Sky", runs, firstRepeatClaims: true, reviews: [], leaderboard: [],
+        active: [{ id: 297, player: "Busy", expires: Date.now() + 60000, probe: "Probe" }],
+      } }))
+      await p.route(origin + "/api/claim", r => {
+        const body = r.request().postDataJSON()
+        claims.push(body.firstRepeatId)
+        return r.fulfill({ json: { id: body.firstRepeatId, player, probe: body.probe, expires: Date.now() + 60000 } })
+      })
+      await p.route(origin + "/api/submit", r => {
+        const row = { ...r.request().postDataJSON(), player, team: "Sky", points: 25, at: Date.now() }
+        runs.push(row)
+        return r.fulfill({ json: row })
+      })
+      await p.goto(origin)
+      await p.locator("nav button[title=Network]").click()
+      await p.getByLabel("Rank by").selectOption("firsts")
+      const expand = name => p.getByRole("button", { name: "Windows for " + name, exact: true }).click()
+      await expand("Original")
+      await p.getByText("Plan first repeats for Original · 2").waitFor()
+      await p.getByText("7 days", { exact: true }).click()
+      await expand("Original")
+      await p.getByText("Plan first repeats for Original · 1").waitFor()
+      await expand(player)
+      assert.equal(await p.getByText(/Plan first repeats for/).count(), 0)
+      await p.getByText("Teams", { exact: true }).click()
+      await expand("Sky")
+      await p.getByText("Plan first repeats for Sky · 2").click()
+      await p.getByText(/2 flags from Leaderboard · 2 eligible/).waitFor()
+      assert.ok(await p.getByLabel("First repeats only").isChecked())
+      assert.deepEqual(claims, [])
+      await p.getByText("Auto scan", { exact: true }).click()
+      await p.getByText(/No available targets left · 2 scanned/).waitFor()
+      assert.deepEqual(claims.sort((a,b) => a-b), [262, 276])
+      assert.equal(reviews.length, before)
+      await p.close()
+    })
     await t.test(
       "first repeat leaderboard plans only eligible unclaimed flags in the selected campaign",
       async () => {

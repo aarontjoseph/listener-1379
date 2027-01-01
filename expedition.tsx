@@ -1362,10 +1362,14 @@ export function Expedition({
     (r) => r.player === (teams ? n.team : n.player),
   )
   const firstRepeatIds = page === "Network" && tab === "Leaderboard" &&
-    metric === "firstRepeats" && n.firstRepeatClaims && !offline
+    (metric === "firstRepeats" || expandedLeader !== null) && n.firstRepeatClaims && !offline
     ? verificationWindows(n, true).filter(id =>
         !boardCampaign || identity(id).campaign === boardCampaign)
     : []
+  // A row follows the selected period as well as the campaign. Eligibility
+  // still uses the entire network, including repeats outside this view.
+  const expandedWindows = new Set(leaders.find(r => r.player === expandedLeader)?.windowIds)
+  const rowRepeats = firstRepeatIds.filter(id => expandedWindows.has(id))
   const [comparison, display] = useState<{
     id: number
     result: Comparison
@@ -1378,6 +1382,13 @@ export function Expedition({
   }))
   for (const run of n.runs) jobs[run.id]?.runs.push(run)
   for (const lease of n.active) jobs[lease.id]?.active.push(lease)
+  function prepareFirstRepeats(ids: number[]) {
+    try {
+      planRepeats(registry(ids.flatMap(id => jobs[id].runs)), "Leaderboard")
+    } catch {
+      say("Could not prepare first repeats. Refresh Network and try again.")
+    }
+  }
   const flagged = jobs.filter((j) => j.runs[0]?.result.hits),
     done = jobs.filter((j) => j.runs.length)
   const [campaign, switchCampaign] = useState("HIP 35136")
@@ -2117,13 +2128,7 @@ export function Expedition({
                           <>
                             <button
                               disabled={busy || running || !!mine}
-                              onClick={() => {
-                                try {
-                                  planRepeats(registry(firstRepeatIds.flatMap(id => jobs[id].runs)), "Leaderboard")
-                                } catch {
-                                  say("Could not prepare first repeats. Refresh Network and try again.")
-                                }
-                              }}
+                              onClick={() => prepareFirstRepeats(firstRepeatIds)}
                             >
                               Plan first repeats · {firstRepeatIds.length}
                             </button>
@@ -2190,6 +2195,14 @@ export function Expedition({
                           )}
                         {expandedLeader === r.player && (
                           <div className="rankWindows">
+                            {rowRepeats.length > 0 && (
+                              <button
+                                disabled={busy || running || !!mine}
+                                onClick={() => prepareFirstRepeats(rowRepeats)}
+                              >
+                                Plan first repeats for {r.player} · {rowRepeats.length}
+                              </button>
+                            )}
                             {metric === "stars" && r.hosts.map(([host, count]) => (
                               <button key={host} onClick={() => focusHost(host)}>
                                 Center on {host} · {count} {count === 1 ? "window" : "windows"}
