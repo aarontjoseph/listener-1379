@@ -44,6 +44,10 @@ While exploring **View planets** or **Cinematic**, the scan controls show progre
 
 When you return after the computer sleeps, Listener checks the ChatGPT session expiry again. An expired session stops automatic reviews. A review still waiting for the daily budget lock uses no tokens if the session expires before it gets the lock. Your daily share stays saved. Reconnect and opt in again to resume reviews.
 
+Listener counts time spent exchanging the sign-in code and checking the signed identity against the session lifetime. If access runs out during those checks, start a new sign-in. An expired switch leaves your previous registration saved.
+
+When you include AI in an autonomous scan, Listener shows the earlier of local midnight and ChatGPT session expiry if the scan has no timer or could run past that deadline. Reviews can stop sooner when you reach a budget or review limit. Numerical work can continue after AI stops.
+
 If ChatGPT rejects a saved registration, select **Continue with ChatGPT** to start fresh. For ten minutes the running local server remembers which browser registration was rejected. Reopening AI setup, reloading the page or retrying a failed connection check during this period still offers a fresh registration. If the local server restarted or the notice has disappeared, **Use another account** also starts fresh. Your scans and daily usage stay saved.
 
 A successful account switch replaces the registration linked to this browser. An incomplete grant leaves the previous registration saved and the session disconnected. A rejected code requires a new sign-in. If ChatGPT rate-limits the code exchange and supplies a retry time, the local app shows when you can start again. Both sign-in buttons pause across tabs in that browser profile for the indicated wait, up to 24 hours while the app is running. Numerical scans can continue. Listener never automatically resends the rejected code or enables reviews on reconnect.

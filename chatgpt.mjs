@@ -460,6 +460,13 @@ export function connection(db, request = fetch, jwks = keys) {
           !tokens.scope.split(/\s+/).includes("chatgpt.tokens.use.direct")
         )
           return back("permission")
+        // The provider's lifetime already runs during response transfer and
+        // signing-key lookup. Never restart it after verification, or replace
+        // a remembered account when no usable session time remains.
+        const verified = Date.now()
+        const expires = Math.min(sent, verified) +
+          Math.min(3600, Math.floor(tokens.expires_in)) * 1000
+        if (expires - verified < 1000) return back("access-expired")
         // Do not retain a new identity on an incomplete grant. On a successful
         // switch rotate the browser handle in place, leaving other browsers
         // untouched. A forgotten or superseded registration must stay gone.
@@ -492,15 +499,15 @@ export function connection(db, request = fetch, jwks = keys) {
           stamp("registration", reg, 31536000),
           stamp("authorize", "", 0),
         ]
-        const id = nonce(),
-          ttl = Math.min(3600, Math.floor(tokens.expires_in))
+        const id = nonce()
         endSession(session)
         sessions.set(id, {
           controller: new AbortController(),
           connectionId: randomUUID(),
           token: tokens.access_token,
-          expires: Date.now() + ttl * 1000,
+          expires,
         })
+        const ttl = Math.ceil((expires - verified) / 1000)
         res.setHeader("Set-Cookie", [...cookies, stamp("discovery", id, ttl)])
         return back("connected")
       } catch (error) {

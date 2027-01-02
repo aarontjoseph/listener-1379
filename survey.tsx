@@ -4872,6 +4872,8 @@ export function Survey({
           "The connection failed while fetching signing keys. Check firewall and proxy access to auth.openai.com.",
         identityexpired:
           "The signed ChatGPT identity expired. Check this computer’s date and time, then start a new sign-in.",
+        "access-expired":
+          "ChatGPT access ran out during sign-in. Check your connection and clock, then start a fresh sign-in. Your saved registration is unchanged.",
         "identity-ahead":
           "This computer appears more than two minutes ahead of the ChatGPT sign-in server. The signed identity expired. Sync your system clock, then start a new sign-in.",
         "identity-behind":
@@ -5055,6 +5057,20 @@ export function Survey({
     open("")
     document.querySelector(".survey")?.scrollTo(0, 0)
   }, [a.shortlist, a.registrySource])
+  const now = new Date()
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+  const sessionEnd = c.provider === "ChatGPT" && c.expiresAt && c.expiresAt < midnight
+    ? c.expiresAt : undefined
+  const cutoff = sessionEnd ?? midnight
+  const scanEnd = a.auto ? a.endTime : a.minutes ? now.getTime() + a.minutes * 60000 : 0
+  const reviewCutoff = (!scanEnd || scanEnd > cutoff) && (
+    <p role="status" aria-label="AI review deadline">
+      {sessionEnd
+        ? "ChatGPT access ends at " + new Date(sessionEnd).toLocaleTimeString() + " local time."
+        : "AI approval ends at local midnight."}
+      {" "}Numerical scans can continue after that. Reviews require fresh approval.
+    </p>
+  )
   const stats = a.autoReviews
   const reviewSummary = stats && (
     <p role="status">
@@ -6563,7 +6579,7 @@ export function Survey({
               Include enabled AI reviews
             </label>
           )}
-          {a.credits > 0 && includeAI && reviewPlan}
+          {a.credits > 0 && includeAI && <>{reviewCutoff}{reviewPlan}</>}
           {a.outcome && reviewSummary}
           <p>
             {a.outcome && a.outcome + " · " + a.scanned + " scanned. "}
@@ -6636,6 +6652,7 @@ export function Survey({
             </p>
           )}
           {reviewSummary}
+          {a.autoAIEnabled && reviewCutoff}
           {!usesRadio(a.auto) && a.auto !== "TESS" && (
             <RunCoverage systems={a.runScreens} plan={a.launchCoverage} />
           )}

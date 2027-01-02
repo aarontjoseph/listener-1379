@@ -4644,7 +4644,7 @@ test("local sign-in diagnostics only refresh public keys and suppress upstream d
 
 test("local ChatGPT registration, callback validation and streamed inference", async (t) => {
   const { privateKey, publicKey } = await generateKeyPair("RS256")
-  let keyFailure
+  let keyFailure, duringKeyLookup
   let auth,
     duringExchange,
     duringCatalog,
@@ -4714,6 +4714,7 @@ test("local ChatGPT registration, callback validation and streamed inference", a
     },
     async () => {
       if (keyFailure) throw Object.assign(Error("PRIVATE"), keyFailure)
+      duringKeyLookup?.()
       return publicKey
     },
   )
@@ -4956,6 +4957,26 @@ test("local ChatGPT registration, callback validation and streamed inference", a
   Date.now.mock.restore()
   let signInClock = expiredHint
   t.mock.method(Date, "now", () => signInClock)
+  const originalHandle = cookies.registration
+  const beforeDelay = signInClock
+  duringKeyLookup = () => { signInClock += 3500 }
+  tokenOverrides = { expires_in: 3 }
+  auth = new URL((await call("/api/chat/start", { newAccount: true })).url).searchParams
+  const delayedSwitch = callbackPath() + "&client_id=oaiapp_test"
+  assert.equal(await call(delayedSwitch), "/?discovery=access-expired")
+  assert.equal(await call(delayedSwitch), "/?discovery=expired")
+  assert.equal(cookies.registration, originalHandle)
+  assert.deepEqual(await call("/api/chat/status"), { connected: false, registered: true })
+  tokenOverrides = { expires_in: 10 }
+  auth = new URL((await call("/api/chat/start")).url).searchParams
+  assert.equal(await call(callbackPath()), "/?discovery=connected")
+  const delayed = await call("/api/chat/status")
+  assert.equal(delayed.expiresAt, beforeDelay + 3500 + 10000)
+  assert.equal(delayed.expiresAt - signInClock, 6500)
+  signInClock = delayed.expiresAt
+  assert.equal((await call("/api/chat/status")).connected, false)
+  duringKeyLookup = undefined
+  tokenOverrides = {}
   auth = new URL((await call("/api/chat/start")).url).searchParams
   duringExchange = () => Response.json(
     { error: "PRIVATE" }, { status: 429, headers: { "Retry-After": "45" } },

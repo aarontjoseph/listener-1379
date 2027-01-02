@@ -521,6 +521,7 @@ test(
           ["signingkeys-trust", /HTTPS verification failed while fetching/],
           ["signingkeys-connection", /connection failed while fetching signing keys/],
           ["identityexpired", /signed ChatGPT identity expired/],
+          ["access-expired", /ChatGPT access ran out during sign-in/],
           ["identity-ahead", /two minutes ahead of the ChatGPT sign-in server/],
           ["identity-behind", /two minutes behind the ChatGPT sign-in server/],
           ["identity-early", /signed ChatGPT identity is not valid yet/],
@@ -1098,13 +1099,15 @@ test(
       async () => {
         const initial = reviews.length
         const p = await page(1440, 900)
+        const noon = new Date(2026, 11, 15, 12).getTime()
+        await p.clock.setFixedTime(new Date(noon))
         await p.route("**/api/chat/status", (r) =>
           r.fulfill({
             json: {
               connected: true,
               models: ["mock-model"],
               connectionId: "short",
-              expiresAt: Date.now() + 2500,
+              expiresAt: noon + 60000,
             },
           }),
         )
@@ -1112,7 +1115,11 @@ test(
         await p.getByText(/Local session until/).waitFor()
         await p.getByPlaceholder("Enter your total").fill("50000")
         await p.getByText("Enable automatic reviews", { exact: true }).click()
+        await p.getByLabel("Include enabled AI reviews").check()
+        assert.match(await p.getByLabel("AI review deadline").innerText(), /ChatGPT access ends at/)
         await p.getByText(/AI · .*tokens/).click()
+        await p.clock.setFixedTime(new Date(noon + 61000))
+        await p.evaluate(() => window.dispatchEvent(new Event("focus")))
         await p.getByText(/session expired/).waitFor()
         await p.getByText("Continue with ChatGPT", { exact: true }).waitFor()
         assert.equal(
@@ -3935,10 +3942,16 @@ test(
         await p.getByPlaceholder("Enter your total").fill("50000")
         await enable.click()
         await p.getByLabel("Include enabled AI reviews").check()
+        const cutoff = p.getByLabel("AI review deadline")
+        assert.match(await cutoff.innerText(), /AI approval ends at local midnight/)
+        await p.getByLabel("Time limit", { exact: true }).selectOption("5")
+        assert.equal(await cutoff.count(), 0)
+        await p.getByLabel("Time limit", { exact: true }).selectOption("0")
         await p.getByLabel("1 parallel probes").click()
         await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
         await p.getByText("Auto scan", { exact: true }).click()
         const route = await pending.promise
+        assert.match(await cutoff.innerText(), /AI approval ends at local midnight/)
         const ledger = () => p.evaluate(() =>
           JSON.parse(localStorage.getItem("ledger:ChatGPT")),
         )
