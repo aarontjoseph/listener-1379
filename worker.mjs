@@ -509,7 +509,8 @@ export async function work({
     const controlForecast = []
     const measurements = controlPriority ? new Map(state.runs.map(r => [r.id, r.result])) : null
     const byHost = new Map()
-    let observationBytes = 0, withinBudget = 0, budgetedBytes = 0
+    let observationBytes = 0, budgetedBytes = 0, firstOverBudget = null
+    const budgetedWindows = []
     for (let i = 0; i < Math.min(available, limit); i++) {
       const id = repeats[i] ?? nextPrimary(occupied, host || undefined, range, allowed)
       if (id === undefined) throw Error("Inconsistent campaign coverage.")
@@ -528,16 +529,24 @@ export async function work({
       const bytes = observationSize(id)
       row.observationBytes += bytes
       observationBytes += bytes
-      if (observationBudget !== undefined && observationBytes <= observationBudget) {
-        withinBudget++
-        budgetedBytes = observationBytes
-      }
-      forecast.push({
+      const assignment = {
         window: id + 1,
         host: name,
         task: repeat ? "repeat" : "first pass",
         ...(reason ? { controlReason: reason } : {}),
-      })
+      }
+      forecast.push(assignment)
+      // A worker stops at the first unaffordable observation. Never skip a
+      // priority repeat to make a cheaper first pass appear affordable.
+      if (observationBudget !== undefined && !firstOverBudget) {
+        const item = { ...assignment, observationBytes: bytes }
+        if (observationBytes <= observationBudget) {
+          budgetedBytes = observationBytes
+          budgetedWindows.push(item)
+        } else {
+          firstOverBudget = { ...item, shortByBytes: observationBytes - observationBudget }
+        }
+      }
     }
     return {
       mode: "read-only",
@@ -554,7 +563,10 @@ export async function work({
       eligibleWithinLimit: forecast.length,
       forecast: { observationBytes, systems: [...byHost.values()] },
       ...(observationBudget === undefined ? {} : {
-        observationBudget, withinBudget, budgetedBytes,
+        observationBudget, withinBudget: budgetedWindows.length, budgetedBytes,
+        remainingBytes: observationBudget - budgetedBytes,
+        budgetedFirstWave: budgetedWindows.slice(0, launchableNow),
+        budgetedWindows, firstOverBudget,
       }),
       next: forecast[0] ?? null,
     }

@@ -31,7 +31,7 @@ try {
   await once(server, "listening")
   const origin = "http://127.0.0.1:" + server.address().port
   const started = performance.now()
-  async function preview(firstOnly = false, fleet, prioritize = false) {
+  async function preview(firstOnly = false, fleet, prioritize = false, budget) {
     const { stdout } = await run(process.execPath, ["worker.mjs", "--plan"], {
       windowsHide: true,
       timeout: 15000,
@@ -45,6 +45,7 @@ try {
         FIRST_REPEAT_ONLY: firstOnly ? "1" : "0",
         PROBES: "3",
         WINDOWS: String(windows),
+        ...(budget ? { OBSERVATION_BYTES: String(budget) } : {}),
       },
     })
     return JSON.parse(stdout)
@@ -64,6 +65,10 @@ try {
   }
   server.prependListener("request", recordSize)
   const initial = await preview()
+  const capped = await preview(false, undefined, false, initial.forecast.observationBytes - 1)
+  assert.equal(capped.withinBudget, windows - 1)
+  assert.equal(capped.firstOverBudget.shortByBytes, 1)
+  assert.deepEqual(capped.budgetedFirstWave, capped.budgetedWindows.slice(0, 3))
   assert.equal(payloads.size, 0)
   assert.equal(initial.systems.length, windows / 9)
   assert.ok(initial.systems.every((s) => s.measured === 0 && s.firstPasses === 9))
@@ -146,6 +151,11 @@ try {
   assert.equal(payloads.size, windows)
   const measuredBytes = [...payloads.values()].reduce((a, b) => a + b, 0)
   assert.equal(initial.forecast.observationBytes, measuredBytes)
+  const predicted = [...capped.budgetedWindows, capped.firstOverBudget]
+  assert.equal(new Set(predicted.map(row => row.window)).size, windows)
+  for (const row of predicted)
+    assert.equal(row.observationBytes, payloads.get(row.window))
+  assert.equal(capped.budgetedBytes, measuredBytes - payloads.get(capped.firstOverBudget.window))
   for (const system of initial.forecast.systems) {
     assert.equal(system.firstPassWindows.length, 9)
     assert.equal(system.repeatWindows.length, 0)

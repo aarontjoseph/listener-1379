@@ -2080,6 +2080,10 @@ test("leased window, validation, verification, session recovery and concurrency"
   assert.equal(busyPlan.launchableNow, 0)
   assert.deepEqual(busyPlan.firstWave, [])
   assert.ok(busyPlan.next)
+  const busyBudget = await work({ ...resumed, plan: true, observationBudget: 10000000 })
+  assert.deepEqual(busyBudget.budgetedFirstWave, [])
+  assert.ok(busyBudget.budgetedWindows.length)
+  assert.equal(busyBudget.firstOverBudget, null)
   assert.equal(await work(resumed), 0)
   assert.equal(logs.at(-1).availableProbes, 0)
   const released = leases.pop()
@@ -2288,6 +2292,19 @@ test("CPU observation budget is shared across simultaneous probes and charged ag
   assert.equal(plan.withinBudget, 2)
   assert.equal(plan.budgetedBytes, 2 * size)
   assert.equal(plan.forecast.observationBytes, 6 * size)
+  assert.deepEqual(plan.budgetedFirstWave, plan.firstWave.slice(0, 2).map(
+    row => ({ ...row, observationBytes: size }),
+  ))
+  assert.deepEqual(plan.budgetedWindows, plan.budgetedFirstWave)
+  assert.deepEqual(plan.firstOverBudget, {
+    ...plan.firstWave[2], observationBytes: size, shortByBytes: 1,
+  })
+  assert.equal(plan.remainingBytes, size - 1)
+  const tiny = await work({ ...config, plan: true, observationBudget: 1 })
+  assert.deepEqual(tiny.budgetedFirstWave, [])
+  assert.deepEqual(tiny.budgetedWindows, [])
+  assert.equal(tiny.firstOverBudget.shortByBytes, size - 1)
+  assert.equal(tiny.remainingBytes, 1)
   assert.equal(reads, 0)
   assert.equal(await work(config), 2)
   assert.equal(active.size, 0)
@@ -2777,6 +2794,16 @@ test("CPU radio plans constrain forecasts, priority fallback and competing claim
   assert.equal(preview.firstPasses, 17)
   assert.equal(preview.repeatChecks, 1)
   assert.deepEqual(preview.firstWave.map(r => r.window), [263, 266, 257])
+  assert.equal(preview.budgetedWindows, undefined)
+  const sizes = [262, 265, 256].map(id => Buffer.byteLength(JSON.stringify(section(cadences, id))))
+  const fit = await work({ ...config, plan: true, observationBudget: sizes[0] + sizes[1] })
+  assert.equal(fit.remainingBytes, 0)
+  assert.deepEqual(fit.budgetedWindows, preview.firstWave.slice(0, 2).map(
+    (row, i) => ({ ...row, observationBytes: sizes[i] }),
+  ))
+  assert.deepEqual(fit.firstOverBudget, {
+    ...preview.firstWave[2], observationBytes: sizes[2], shortByBytes: sizes[2],
+  })
   assert.equal(await work({ ...config, campaign: "hip35136-v1" }), 0)
   assert.deepEqual(claims, [])
   assert.equal(await work(config), 3)
