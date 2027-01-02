@@ -114,6 +114,8 @@ Preview the selection with node worker.mjs --plan before claiming work.
 For machine-readable progress run node worker.mjs --jsonl instead. This
 starts real work. Capture standard output separately from diagnostics.
 Combine logs offline with node fleet-report.mjs one.jsonl two.jsonl.
+Add --replay before the filenames to check the hit counts against local observations.
+HIP windows need a local recording. Replay never downloads data.
 To schedule outstanding first repeats, see "Schedule outstanding fleet
 checks" in README.md for VERIFY_FLEET and its required settings.
 Set TARGET_PLAN to a downloaded radio targets JSON file to use multiple

@@ -1,7 +1,7 @@
 import { openSync, statSync, fstatSync, readSync, closeSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { fleetFlags } from "./cadence.mjs"
-import { fleetReport } from "./fleet-summary.mjs"
+import { fleetReport, replayFleet } from "./fleet-summary.mjs"
 export { fleetReport }
 
 function check(ok) {
@@ -46,14 +46,35 @@ export function fleetSelection(file, inScope) {
   }
 }
 
+async function checkedReport(streams) {
+  const { offlineReader } = await import("./radio-audit.mjs")
+  const { summary, mismatches } = await replayFleet(streams, offlineReader())
+  if (mismatches.length) {
+    console.error("Hit counts differ for windows " + mismatches.join(", ") + ". No summary produced.")
+    return null
+  }
+  console.error("Replayed " + summary.uniqueWindows +
+    (summary.uniqueWindows === 1 ? " distinct window" : " distinct windows") +
+    " offline. Pilot identities and credits remain unverified.")
+  return summary
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const replay = process.argv[2] === "--replay"
   try {
-    const report = fleetReport(logs(process.argv.slice(2)))
-    console.log(JSON.stringify(report, null, 2))
-    const { failed, cancelled, incomplete } = report.streams
-    if (failed || cancelled || incomplete) process.exitCode = 2
-  } catch {
-    console.error("Use 1–256 compatible worker --jsonl files up to 1 MiB each. Check for partial lines, conflicting hits or incorrect totals.")
+    const streams = logs(process.argv.slice(replay ? 3 : 2))
+    const report = replay ? await checkedReport(streams) : fleetReport(streams)
+    if (!report) process.exitCode = 1
+    else {
+      console.log(JSON.stringify(report, null, 2))
+      const { failed, cancelled, incomplete } = report.streams
+      if (failed || cancelled || incomplete) process.exitCode = 2
+    }
+  } catch (error) {
+    if (replay && error?.message === "Offline recording unavailable")
+      console.error("HIP windows need an existing hip.fil or LISTENER_RECORDING. No download attempted.")
+    else console.error("Use 1–256 compatible worker --jsonl files up to 1 MiB each. Check for partial lines, conflicting hits or incorrect totals." +
+      (replay ? " Check the local observations and release. No download attempted." : ""))
     process.exitCode = 1
   }
 }

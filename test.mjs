@@ -3833,6 +3833,50 @@ test("fleet report deduplicates observations and rejects inconsistent worker rec
     JSON.stringify({ ...row, hits: 2 }), JSON.stringify({ ...row, window: 401 }),
   ]) assert.throws(() => fleetReport([log, bad]), /Invalid worker report/)
 })
+test("fleet replay checks quiet and repeated windows offline before emitting any summary", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "listener-fleet-replay-"))
+  const file = join(dir, "PRIVATE.jsonl")
+  t.after(() => { unlinkSync(file); rmdirSync(dir) })
+  const receipt = (window, hits, points = 10) => JSON.stringify({
+    version: 1, event: "validated", window, points, hits, stoppedOnFlag: false,
+    host: window < 257 ? "HIP 35136" : "51 Peg", pilot: "PRIVATE",
+  })
+  const end = JSON.stringify({ version: 1, event: "finished", validatedWindows: 2,
+    firstPasses: 1, repeatChecks: 1, points: 35 })
+  const invoke = (env = process.env) => promisify(execFile)(process.execPath,
+    ["fleet-report.mjs", "--replay", file, file], { env, windowsHide: true, timeout: 15000 })
+  const save = (...rows) => writeFileSync(file, "\ufeff" + rows.join("\r\n"), "utf16le")
+  save(receipt(257, 0), receipt(263, 2, 25), end)
+  const result = await invoke()
+  assert.match(result.stderr, /Replayed 2 distinct windows offline/)
+  assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE/)
+  const packet = JSON.parse(result.stdout)
+  assert.equal(packet.repeatedWindows, 1)
+  assert.equal(packet.streams.finished, 2)
+  assert.deepEqual(packet.flagsWithoutLoggedRepeat, [])
+  save(receipt(257, 1), receipt(263, 3, 25), end)
+  await assert.rejects(invoke(), error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, "")
+    assert.match(error.stderr, /windows 257, 263/)
+    assert.doesNotMatch(error.stderr, /PRIVATE/)
+    return true
+  })
+  save(receipt(3, 1))
+  await assert.rejects(invoke({ ...process.env, LISTENER_RECORDING: join(dir, "PRIVATE.fil") }), error => {
+    assert.equal(error.code, 1)
+    assert.equal(error.stdout, "")
+    assert.match(error.stderr, /No download attempted/)
+    assert.doesNotMatch(error.stderr, /PRIVATE/)
+    return true
+  })
+  await assert.rejects(invoke(), error => {
+    assert.equal(error.code, 2)
+    assert.equal(JSON.parse(error.stdout).uniqueWindows, 1)
+    assert.match(error.stderr, /Replayed 1 distinct/)
+    return true
+  })
+})
 test("offline fleet CLI reads Windows logs and distinguishes partial work from invalid input", async t => {
   const dir = mkdtempSync(join(tmpdir(), "listener-summary-"))
   const file = join(dir, "private.jsonl")

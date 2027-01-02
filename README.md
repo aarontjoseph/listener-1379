@@ -492,7 +492,11 @@ For a cluster dashboard, use `node worker.mjs --jsonl` to **run the worker** and
 
 Save each invocation to its own file, for example `node worker.mjs --jsonl > one.jsonl`. Combine up to 256 files from the same research network offline with `node fleet-report.mjs one.jsonl two.jsonl`. Each file can be up to 1 MiB in UTF-8 or UTF-16LE with a byte order mark. The summary counts each window once across files and lists flags without a repeat in those logs. Stream counts include duplicate files. Logs cannot establish distinct contributors, credit or whether someone outside the fleet already checked a flag. Confirm the current state in the registry before assigning follow-up work.
 
-The summary exits with code 0 for normal or drained runs. Code 2 still provides a summary but includes failed, cancelled or unfinished runs. Code 1 means no summary was produced. Check for a partially written line, conflicting measurements or incorrect receipt totals. The report reads local logs only and never starts workers or submits research.
+For a numerical check before sharing the summary, run `node fleet-report.mjs --replay one.jsonl two.jsonl`. Listener checks the input hashes and recalculates each distinct observation once, including quiet windows and repeat checks. Cadence observations ship with the app. HIP windows require a local `hip.fil` or `LISTENER_RECORDING`. No download is attempted. The check compares hit counts only. It cannot verify contributor identities, credits or the origin of a signal.
+
+Replay diagnostics go to standard error. Standard output keeps the same JSON format for **Verify registry** and `VERIFY_FLEET`. A mismatch lists the affected window numbers and withholds the entire summary.
+
+The summary exits with code 0 for normal or drained runs. Code 2 still provides a summary but includes failed, cancelled or unfinished runs. Code 1 means no summary was produced. Check for a partially written line, conflicting measurements or incorrect receipt totals. Reporting never starts workers or submits research.
 
 ### Schedule outstanding fleet checks
 

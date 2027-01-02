@@ -477,6 +477,19 @@ test("portable ZIP checks local ChatGPT setup without the checkout, npm, telesco
   }
   const root = join(dir, "Listener")
   const sample = join(dir, "PRIVATE-comparison.json")
+  const log = join(dir, "PRIVATE-worker.jsonl")
+  writeFileSync(log, [
+    { version: 1, event: "validated", window: 263, host: "51 Peg", hits: 2, points: 10, stoppedOnFlag: false },
+    { version: 1, event: "finished", validatedWindows: 1, firstPasses: 1, repeatChecks: 0, points: 10 },
+  ].map(row => JSON.stringify(row)).join("\n"))
+  const replayed = spawnSync(process.execPath, ["fleet-report.mjs", "--replay", log], {
+    cwd: root, encoding: "utf8", timeout: 15000,
+  })
+  assert.equal(replayed.status, 0, replayed.stderr)
+  assert.match(replayed.stderr, /Replayed 1 distinct window offline/)
+  assert.doesNotMatch(replayed.stderr + replayed.stdout, /PRIVATE/)
+  assert.deepEqual(JSON.parse(replayed.stdout).flagsWithoutLoggedRepeat,
+    [{ window: 263, host: "51 Peg", hits: 2 }])
   const cadence = (...args) => spawnSync(process.execPath, ["audit-cadence.mjs", ...args],
     { cwd: root, encoding: "utf8", timeout: 15000 })
   const checkSingle = (data, valid = false) => {

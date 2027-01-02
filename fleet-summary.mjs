@@ -72,6 +72,18 @@ export function fleetReport(streams) {
   return mergeLogs(streams).summary
 }
 
+// Parse the entire selection before touching observation data. A receipt
+// carries a hit count, not enough information to authenticate a measurement.
+export async function replayFleet(streams, read) {
+  const { summary, rows } = mergeLogs(streams)
+  const mismatches = []
+  for (const row of rows) {
+    const result = await read(row.window - 1)
+    if (result.hits !== row.hits) mismatches.push(row.window)
+  }
+  return { summary, mismatches }
+}
+
 // The portable summary contains only flags awaiting a repeat. While the
 // raw receipts are available, check quiet and already repeated windows too.
 // Logs have no identity, so duplicates cannot establish distinct credit.

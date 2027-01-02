@@ -9,7 +9,8 @@ import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { registry } from "./registry.mjs"
 import { fleetReport } from "./fleet-report.mjs"
-import { inspectFleet } from "./fleet-summary.mjs"
+import { inspectFleet, replayFleet } from "./fleet-summary.mjs"
+import { offlineReader } from "./radio-audit.mjs"
 import { hostFor, total } from "./cadence.mjs"
 import { count } from "./science.mjs"
 import { archiveMatch, wideControlHits } from "./radio-review.ts"
@@ -260,6 +261,15 @@ try {
   const final = await phase(true)
   const report = fleetReport(streams)
   assert.deepEqual(inspectFleet(streams, final), { summary: report, issues: [] })
+  const read = offlineReader()
+  const replayed = new Set()
+  const replay = await replayFleet(streams, async id => {
+    assert.ok(!replayed.has(id))
+    replayed.add(id)
+    return read(id)
+  })
+  assert.deepEqual(replay, { summary: report, mismatches: [] })
+  assert.equal(replayed.size, windows)
   const missing = final.find(row => row.points === 25).id
   const incomplete = final.filter(row => row.id !== missing || row.points !== 25)
   assert.deepEqual(inspectFleet(streams, incomplete).issues, [
@@ -293,6 +303,7 @@ try {
       probesPerProcess: 3,
       firstPassObservationBytes: measuredBytes,
       firstPasses: windows,
+      replayedWindows: replayed.size,
       flaggedWindows: flags,
       unmatchedWindows: unmatched.length,
       exclusiveRegistryChecks: exclusive.length - windows,

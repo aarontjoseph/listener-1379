@@ -8,6 +8,10 @@ export function fleetReport(streams: Iterable<string>): {
   flaggedWindows: number
   flagsWithoutLoggedRepeat: { window: number; host: string; hits: number }[]
 }
+export function replayFleet(streams: Iterable<string>, read: (id: number) => Promise<{ hits: number }>): Promise<{
+  summary: ReturnType<typeof fleetReport>
+  mismatches: number[]
+}>
 export function inspectFleet(streams: Iterable<string>, runs: readonly {
   id: number; points: number; result: { hits: number }
 }[]): {
