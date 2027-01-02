@@ -1428,7 +1428,48 @@ test("calibration isolates planted carriers, excludes existing crossings and lea
   assert.equal(crowded.details.find((h) => h.channel === 28340).score, 63.09)
 })
 process.env.LISTENER_DB = ":memory:"
-const { server } = await import("./server.mjs")
+const { server, handleRequest } = await import("./server.mjs")
+test("local probes use the pilot and lease clock after the request finishes arriving", async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  let cookie = ""
+  async function request(action, body, during = () => {}) {
+    let reply
+    const req = {
+      url: "/api/" + action,
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      socket: { remoteAddress: "127.0.0.2" },
+      async *[Symbol.asyncIterator]() {
+        const text = JSON.stringify(body)
+        yield text.slice(0, 1)
+        await during()
+        yield text.slice(1)
+      },
+    }
+    await handleRequest(req, {
+      setHeader(name, value) {
+        if (name === "Set-Cookie") cookie = value.split(";")[0]
+      },
+      writeHead() {},
+      end(value) { reply = JSON.parse(value) },
+    })
+    return reply
+  }
+  const { player } = await request("pilot", {})
+  assert.ok(player)
+  const job = { id: 399, probe: "Slow", expectedPlayer: player }
+  const first = await request("claim", job, () => { now += 35000 })
+  assert.equal(first.expires, now + 120000)
+  const second = await request("claim", job, () => { now = first.expires })
+  assert.equal(second.expires, now + 120000)
+  await request("stop", { ...job, expires: second.expires })
+  const cancelled = await request("claim", job, () => request("logout", {}))
+  assert.match(cancelled.error, /Pilot changed/)
+  const state = await request("state", {})
+  assert.equal(state.player, "")
+  assert.ok(!state.active.some(row => row.player === player))
+})
 test("flat field, injected carrier, and intermittent impulse", () => {
   const data = new Float32Array(width * rows).fill(1)
   assert.equal(analyze(data, 0).hits, 0)

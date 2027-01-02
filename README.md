@@ -643,6 +643,8 @@ Open a saved file in **Research lab → Replay file** or run `node verify-eviden
 
 If cancellation interrupts a claim, the CPU worker checks for a matching reservation under its pilot and unique probe tag. It attempts to release only that reservation. The status check and release each have a five-second timeout. A claim that commits after the check or during an outage can remain busy until the two-minute lease expires.
 
+The local server checks the pilot after receiving the complete request. A slow upload does not shorten the two-minute reservation. Before recording a measurement, Listener checks the pilot and reservation again in the same database transaction that awards credit. If you sign out while data is loading, the previous session cannot submit the result.
+
 Updated clients echo the claim's expiry and probe name when submitting or releasing a window. An updated server ignores a stale release and rejects a stale submission if either field differs from the current reservation. These fields supplement the pilot session. Older clients that omit the expiry retain the previous pilot-and-window behavior.
 
 ## Lighthouse · Simultaneous pulse checks

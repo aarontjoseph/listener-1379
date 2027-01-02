@@ -110,8 +110,7 @@ function throttle(ip, maximum = 20) {
   )
 }
 export async function handleRequest(req, res) {
-  const path = req.url.split("?")[0],
-    now = Date.now()
+  const path = req.url.split("?")[0]
   res.setHeader("X-Content-Type-Options", "nosniff")
   res.setHeader("Cache-Control", "no-store")
   res.setHeader("X-Frame-Options", "DENY")
@@ -177,15 +176,15 @@ export async function handleRequest(req, res) {
         /(?:^|;[ \t]*)listener=([a-f0-9]{48})(?:;|$)/,
       )?.[1] || "",
     )
-    let player = sql(
+    const signedInPilot = () => sql(
       "SELECT name FROM sessions WHERE token=? AND expires>?",
-    ).get(token, now)?.name
+    ).get(token, Date.now())?.name
     function session(name) {
       const t = random()
       sql("INSERT INTO sessions VALUES(?,?,?)").run(
         digest(t),
         name,
-        now + 30 * 86400000,
+        Date.now() + 30 * 86400000,
       )
       res.setHeader(
         "Set-Cookie",
@@ -196,8 +195,9 @@ export async function handleRequest(req, res) {
       )
       player = name
     }
-    sql("DELETE FROM leases WHERE expires<=?").run(now)
     if (path === "/api/state") {
+      const player = signedInPilot()
+      sql("DELETE FROM leases WHERE expires<=?").run(Date.now())
       const view = networkSnapshot()
       const { key, shared } = view
       const previous = req.headers["x-listener-runs"]
@@ -305,6 +305,10 @@ export async function handleRequest(req, res) {
     const body = JSON.parse(text)
     if (path.startsWith("/api/chat/"))
       return await chat(req, res, path, body, send)
+    // A different tab may have signed out while the body was in transit.
+    // Start the reservation clock only after the complete request arrives.
+    const now = Date.now()
+    let player = signedInPilot()
     if (path === "/api/account") {
       throttle(req.socket.remoteAddress)
       const { name, password, register } = body
@@ -422,6 +426,7 @@ export async function handleRequest(req, res) {
       // No awaits inside the transaction. A primary lease excludes all other primaries.
       db.exec("BEGIN IMMEDIATE")
       try {
+        sql("DELETE FROM leases WHERE expires<=?").run(now)
         if (automatic) {
           const assigned = new Set(
             sql("SELECT id FROM leases UNION SELECT id FROM runs")
@@ -490,24 +495,22 @@ export async function handleRequest(req, res) {
     if (path === "/api/submit") {
       // Finish I/O before checking the live lease and committing synchronously.
       const slice = id < count ? await loadRecording() : undefined
-      const lease = sql("SELECT * FROM leases WHERE id=? AND player=?").get(
-        id,
-        player,
-      )
-      check(
-        lease &&
-          lease.expires > Date.now() &&
-          (body.expires === undefined ||
-            (lease.expires === body.expires && lease.probe === probe)),
-        "Reservation expired or replaced. Please try again.",
-      )
-      const result = reference(id,slice)
-      check(
-        JSON.stringify(body.result) === JSON.stringify(result),
-        "Measurement mismatch",
-      )
       db.exec("BEGIN IMMEDIATE")
       try {
+        check(signedInPilot() === player, "Pilot changed. Refresh before submitting.")
+        const lease = sql("SELECT * FROM leases WHERE id=? AND player=?").get(id, player)
+        check(
+          lease &&
+            lease.expires > Date.now() &&
+            (body.expires === undefined ||
+              (lease.expires === body.expires && lease.probe === probe)),
+          "Reservation expired or replaced. Please try again.",
+        )
+        const result = reference(id,slice)
+        check(
+          JSON.stringify(body.result) === JSON.stringify(result),
+          "Measurement mismatch",
+        )
         const points = sql("SELECT 1 FROM runs WHERE id=?").get(id) ? 25 : 10
         sql("INSERT INTO runs VALUES(?,?,?,?,?,?)").run(
           id,
