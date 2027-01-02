@@ -9377,6 +9377,8 @@ test(
         const data = JSON.parse(prompt.slice(prompt.indexOf("{")))
         assert.equal(data.measurement.method, "tess-phase-2")
         assert.equal(data.measurement.tic, 261136679)
+        assert.equal(data.measurement.followUpContrast.compared, 98)
+        assert.equal(Math.round(data.measurement.followUpContrast.minimumPpm), 205)
         assert.match(prompt, /Do not interpret it as a confidence interval/)
         assert.doesNotMatch(prompt, /"pairs"|"bins"|"sha"|"cycle"/)
         assert.deepEqual(
@@ -10183,6 +10185,9 @@ test(
         assert.match(await peak.innerText(), /adds 261.7 ppm/)
         const background = peak.getByRole("region", { name: "Half-orbit background" })
         await background.getByText(/0 of 11 other half-orbit pairs/).waitFor()
+        const repeat = peak.getByRole("region", { name: "Repeat across sectors 27 and 28" })
+        assert.match(await repeat.innerText(), /smaller signed difference was 2775.6 ppm/)
+        assert.match(await repeat.innerText(), /0 of 22 other phases/)
         await background.getByRole("img", { name: /Reference 2775.6 ppm, Other median 216.7 ppm, Other largest 459.6 ppm/ }).waitFor()
         assert.equal(await p.locator('.eclipse svg circle[stroke="white"]').count(), 1)
         await p.getByText(/41 of 42 paired visits/).waitFor()

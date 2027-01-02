@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { compareSectors, photometry, hasLightCurve, visitSensitivity, phaseComparison, phaseBackground } from "./dimming"
+import { compareSectors, photometry, hasLightCurve, visitSensitivity, phaseComparison, phaseBackground, repeatedContrast } from "./dimming"
 import { same } from "./replay.mjs"
 
 export type Transit = {
@@ -187,7 +187,14 @@ function PhaseBackground({ bins, peak }: Pick<Transit, "bins" | "peak">) {
     </section>
   )
 }
-export const transitGuidance = "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. The range shows how the upper median varies when omitting one complete pair at a time at fixed phase. Do not interpret it as a confidence interval. The sector peak comparison shows the first deepest bin and its gain over the fixed bin. Bin separation alone cannot establish a timing change. Half-orbit background compares absolute differences of pooled opposite bins excluding five bins around each reference and control. Counts are descriptive, not significance estimates. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
+export const transitGuidance = "This benchmark checks a known transit. Sector 1 selected the deepest phase bin at the published period. Sectors 27 and 28 use that same bin. Compare the depths with half-orbit controls and paired visits. Contrast is reference minus control in ppm. The range shows how the upper median varies when omitting one complete pair at a time at fixed phase. Do not interpret it as a confidence interval. The sector peak comparison shows the first deepest bin and its gain over the fixed bin. Bin separation alone cannot establish a timing change. Half-orbit background compares absolute differences of pooled opposite bins excluding five bins around each reference and control. FollowUpContrast uses the smaller signed reference minus control difference in sectors 27 and 28. It counts other phases meeting that threshold in both sectors with the same exclusions and both orientations. Counts are descriptive, not significance estimates. Consider phase selection bias and sparse coverage. No biosignature or radio evidence. "
+function followUpContrast(t: Transit) {
+  const [first, a, b] = t.observations ?? []
+  if (first?.sector !== 1 || a?.sector !== 27 || b?.sector !== 28 ||
+      first.peak !== a.peak || first.peak !== b.peak ||
+      first.bins.length !== a.bins.length) return null
+  return repeatedContrast(a.bins, b.bins, first.peak)
+}
 // Send only reproducible measurements, never a locally stored summary or URL.
 export function transitMetrics(t: Transit) {
   return {
@@ -196,6 +203,7 @@ export function transitMetrics(t: Transit) {
     planet: t.planet,
     periodDays: t.period,
     durationMinutes: t.minutes,
+    followUpContrast: followUpContrast(t),
     observations: t.observations?.map((o) => {
       const sensitivity = visitSensitivity(o.visits.pairs)
       return {
@@ -233,6 +241,7 @@ function Comparison({ report, ReviewPanel }: EclipseProps) {
   const active = r.observations?.[selected]
   const view = active ?? r
   const comparison = active && phaseComparison(active.bins, active.peak)
+  const repeat = followUpContrast(r)
   const [showPeak, setShowPeak] = useState(false)
   const values = (r.observations ?? [r]).flatMap((c) =>
     c.bins.map((n) => n ?? 0),
@@ -352,6 +361,24 @@ function Comparison({ report, ReviewPanel }: EclipseProps) {
                     a transit timing change.
                   </p>
                   <PhaseBackground bins={active.bins} peak={active.peak} />
+                  {repeat && (
+                    <section aria-label="Repeat across sectors 27 and 28">
+                      <strong>Does the dip repeat?</strong>
+                      <p>
+                        {repeat.minimumPpm > 0
+                          ? "The reference dip was deeper than its control in both follow-up sectors."
+                          : "The reference dip did not exceed its control in both follow-up sectors."}
+                        {" "}The smaller signed difference was {repeat.minimumPpm.toFixed(1)} ppm.
+                      </p>
+                      <p>
+                        {repeat.atLeastReference} of {repeat.compared} other phases reached that
+                        difference in both sectors. We use the phase from sector 1 and exclude
+                        it, its control and five bins on each side. Both directions of each
+                        pair count separately. These comparisons share data and cannot establish significance.
+                        {repeat.missing > 0 && " Skipped phases with missing data · " + repeat.missing}
+                      </p>
+                    </section>
+                  )}
                 </div>
               )}
             </>

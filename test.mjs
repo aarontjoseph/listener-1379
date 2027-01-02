@@ -644,6 +644,7 @@ import {
   visitSensitivity,
   phaseComparison,
   phaseBackground,
+  repeatedContrast,
 } from "./dimming.ts"
 import pi27 from "./tess-261136679-s27.json" with { type: "json" }
 import pi28 from "./tess-261136679-s28.json" with { type: "json" }
@@ -713,10 +714,32 @@ test("TESS background counts each opposite pair once, wraps exclusions and skips
   assert.equal(phaseBackground(Array(22).fill(1), 0), null)
   assert.equal(phaseBackground([Infinity, ...bins.slice(1)], 0), null)
 })
+test("TESS repeat contrast preserves direction, excludes neighbors and skips incomplete controls", () => {
+  const a = Array(28).fill(0), b = Array(28).fill(0)
+  a[0] = 5
+  b[0] = 3
+  a[27] = b[27] = 100
+  a[6] = 40
+  b[6] = -40
+  a[7] = b[7] = -3
+  a[8] = null
+  assert.deepEqual(repeatedContrast(a, b, 0), {
+    minimumPpm: 3, compared: 4, missing: 2, atLeastReference: 1, excludedRadius: 5,
+  })
+  assert.equal(repeatedContrast(a, b, 14).minimumPpm, -5)
+  assert.equal(repeatedContrast(a, b, 8), null)
+  assert.equal(repeatedContrast(a, b.slice(1), 0), null)
+  assert.equal(repeatedContrast(a, b, -1), null)
+  assert.equal(repeatedContrast(a, [...b.slice(0, -1), NaN], 0), null)
+})
 test("TESS follow-up holds the sector 1 phase fixed on separate light curves", () => {
   const curves = [lhs, lhs27, lhs28]
   const pi = compareSectors("HD 39091", [piMen, pi27, pi28])
   const red = compareSectors("LHS 3844", curves)
+  assert.deepEqual([pi, red].map(([first, a, b]) => {
+    const result = repeatedContrast(a.bins, b.bins, first.peak)
+    return [Math.round(result.minimumPpm), result.compared, result.atLeastReference]
+  }), [[205, 98, 0], [2776, 22, 0]])
   assert.deepEqual([...pi, ...red].map(({ bins, peak }) => {
     const result = phaseBackground(bins, peak)
     return [result.compared, result.atLeastReference, Math.round(result.maxGapPpm)]

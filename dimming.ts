@@ -102,6 +102,40 @@ export function phaseBackground(bins: readonly (number | null)[], reference: num
   }
 }
 
+// Sector 1 supplies only the phase index. A strong dip in one follow-up
+// cannot compensate for a weak or reversed contrast in the other.
+export function repeatedContrast(
+  a: readonly (number | null)[],
+  b: readonly (number | null)[],
+  reference: number,
+) {
+  const half = a.length / 2
+  const excludedRadius = 5
+  if (a.length !== b.length || !Number.isInteger(half) ||
+      !Number.isInteger(reference) || reference < 0 || reference >= a.length ||
+      [a, b].some(row => row.some(v => v !== null && !Number.isFinite(v)))) return null
+  function contrast(i: number) {
+    const j = (i + half) % a.length
+    const x = a[i], y = a[j], u = b[i], v = b[j]
+    if (x == null || y == null || u == null || v == null) return null
+    return Math.min(x - y, u - v)
+  }
+  const minimumPpm = contrast(reference)
+  if (minimumPpm === null || !Number.isFinite(minimumPpm)) return null
+  let compared = 0, missing = 0, atLeastReference = 0
+  // Signed contrasts give the two orientations of a pair different meanings.
+  for (let i = 0; i < a.length; i++) {
+    const offset = Math.abs(i % half - reference % half)
+    if (Math.min(offset, half - offset) <= excludedRadius) continue
+    const value = contrast(i)
+    if (value === null) { missing++; continue }
+    if (!Number.isFinite(value)) return null
+    compared++
+    if (value >= minimumPpm) atLeastReference++
+  }
+  return compared ? { minimumPpm, compared, missing, atLeastReference, excludedRadius } : null
+}
+
 // Pair each reference visit with the following half-orbit, even across phase zero.
 export function pairedVisits(
   depths: { time: number; depth: number }[],
