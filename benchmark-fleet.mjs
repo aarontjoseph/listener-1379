@@ -260,7 +260,10 @@ try {
   assert.equal((await preview(true)).launchableNow, 0)
   const final = await phase(true)
   const report = fleetReport(streams)
-  assert.deepEqual(inspectFleet(streams, final), { summary: report, issues: [] })
+  const audit = inspectFleet(streams, final)
+  assert.deepEqual(audit.summary, report)
+  assert.deepEqual(audit.issues, [])
+  assert.equal(audit.receipts.length, windows)
   const read = offlineReader()
   const replayed = new Set()
   const replay = await replayFleet(streams, async id => {

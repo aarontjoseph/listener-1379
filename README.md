@@ -504,6 +504,10 @@ In the star cloud on the same research network, choose **Verify registry** and o
 
 When you open raw logs, Listener checks every distinct window against the network snapshot, including quiet windows and those with logged repeats. The hit count and each reported pass type must match. A pending reservation does not count as a completed repeat. **Windows to check** lists discrepancies by star and window number. Refresh Network and reopen the logs if the snapshot was out of date. Anonymous logs cannot establish individual credit.
 
+To recalculate hit counts in your browser, open **Check logs against observations** and choose **Replay logged windows**. Listener fetches each distinct window once, checks its input hash and runs two numerical calculations on your device. The local app may need to download the 72 MB HIP recording on first use. **Stop fleet replay** or closing the comparison stops the check. Restarting begins with the first window.
+
+Replay shows any difference between logged and recalculated counts, even when the network snapshot is missing a measurement. It makes no claims, awards no points and sends no AI requests. A successful replay cannot override a conflict with network history. The downloadable summary still describes the supplied logs.
+
 The portable summary omits details for quiet and repeated windows, so only its outstanding flags can be checked against the network. A missing window or mismatched count blocks the scan selection. Listener keeps the matching measurements in the tab and enables **First repeats only**. Existing campaign and target filters still apply. Check **Eligible windows** and choose **Auto scan** to start. Opening files sends no model requests, uploads no logs and claims no work.
 
 On a worker connected to the same network, use the summary to select first repeats. This PowerShell example previews up to ten checks without claiming a window.

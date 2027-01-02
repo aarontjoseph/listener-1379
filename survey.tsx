@@ -10,7 +10,7 @@ import { inspectFleet } from "./fleet-summary.mjs"
 import { checkedPoints, same } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
-import { describeTiming, timingContext, rows as powerRows, width as powerWidth } from "./science.mjs"
+import { describeTiming, timingContext, count as powerCount, rows as powerRows, width as powerWidth } from "./science.mjs"
 import { useState, useRef, useEffect, useMemo } from "react"
 import { Radio, ChevronRight, X, Sparkles } from "lucide-react"
 import { initial, stars, name, ly, map, type Star } from "./map"
@@ -3251,6 +3251,8 @@ export function useSurvey(
     },
     registryStatus,
     combinedFleet: combinedFleet?.summary,
+    fleetReceipts: combinedFleet?.receipts,
+    fleetImport: readingRegistry.current,
     fleetIssues: combinedFleet?.issues ?? [],
     registryConflict,
     repeatFilter,
@@ -3452,6 +3454,66 @@ export function useSurvey(
   }
 }
 type Controls = ReturnType<typeof useSurvey>
+
+function FleetReplay({ receipts }: { receipts: ReturnType<typeof inspectFleet>["receipts"] }) {
+  const active = useRef<AbortController | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [status, report] = useState("")
+  const [differences, show] = useState<string[]>([])
+  useEffect(() => () => {
+    active.current?.abort()
+    active.current = null
+  }, [receipts])
+  async function replay() {
+    if (active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    setBusy(true)
+    show([])
+    let done = 0, mismatches = 0
+    try {
+      for (const row of receipts) {
+        report(`Checking window #${row.window} · ${done} of ${receipts.length} checked`)
+        const { result } = await measure(row.window - 1, controller.signal)
+        controller.signal.throwIfAborted()
+        if (result.hits !== row.hits) {
+          mismatches++
+          show(old => [...old, `${hostFor(row.window - 1)} · #${row.window} · ${row.hits} logged · ${result.hits} recalculated`])
+        }
+        done++
+      }
+      report(`Replay complete · ${done - mismatches} of ${done} hit counts matched.`)
+    } catch {
+      if (active.current === controller) {
+        const reason = controller.signal.aborted
+          ? "Replay stopped"
+          : "Could not verify window #" + receipts[done].window
+        report(`${reason} · ${done} of ${receipts.length} checked. Replay incomplete.`)
+      }
+    } finally {
+      if (active.current === controller) {
+        active.current = null
+        setBusy(false)
+      }
+    }
+  }
+  const hip = receipts.filter(row => row.window <= powerCount).length
+  return (
+    <details onToggle={e => { if (!e.currentTarget.open) active.current?.abort() }}>
+      <summary>Check logs against observations</summary>
+      <p>
+        Fetch {hip} HIP and {receipts.length - hip} cadence windows from Listener.
+        This device checks each input and recalculates hit counts. No claims, credits or AI requests.
+        {hip > 0 && loopback && " The local app may need to download the 72 MB HIP recording."}
+      </p>
+      {busy
+        ? <button onClick={() => active.current?.abort()}>Stop fleet replay</button>
+        : <button onClick={replay}>Replay logged windows</button>}
+      {differences.map(line => <p key={line}>{line}</p>)}
+      <p role="status">{status}</p>
+    </details>
+  )
+}
 
 function EligibleWindows({ actions: a }: { actions: Controls }) {
   const [open, expand] = useState(false)
@@ -6078,6 +6140,9 @@ export function Survey({
                   {!!(a.combinedFleet.streams.failed + a.combinedFleet.streams.cancelled +
                       a.combinedFleet.streams.incomplete) && (
                     <p role="alert">Some runs failed, stopped early or have no final report. Check network history for missing results.</p>
+                  )}
+                  {!!a.fleetReceipts?.length && (
+                    <FleetReplay key={a.fleetImport} receipts={a.fleetReceipts} />
                   )}
                   <button onClick={() => downloadJSON(a.combinedFleet, "listener-fleet-summary.json")}>
                     Download fleet summary

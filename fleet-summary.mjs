@@ -108,5 +108,7 @@ export function inspectFleet(streams, runs) {
       : null
     if (reason) issues.push({ window: row.window, host: row.host, reason })
   }
-  return { summary, issues }
+  // Keep only the minimum inputs needed for an optional browser replay.
+  const receipts = rows.map(({ window, hits }) => ({ window, hits }))
+  return { summary, issues, receipts }
 }

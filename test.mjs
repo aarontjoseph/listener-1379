@@ -3799,7 +3799,10 @@ test("fleet checks include quiet windows and repeats without copying private fie
     { id: 2, points: 25, result: { hits: 2 } },
   ]
   const good = inspectFleet([...logs, ...logs], rows)
-  assert.deepEqual(good, { summary: fleetReport([...logs, ...logs]), issues: [] })
+  assert.deepEqual(good, {
+    summary: fleetReport([...logs, ...logs]), issues: [],
+    receipts: [{ window: 1, hits: 0 }, { window: 2, hits: 1 }, { window: 3, hits: 2 }],
+  })
   assert.equal(good.summary.uniqueWindows, 3)
   const problems = inspectFleet(logs, [
     { ...rows[0], result: { hits: 4 } },

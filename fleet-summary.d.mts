@@ -17,4 +17,5 @@ export function inspectFleet(streams: Iterable<string>, runs: readonly {
 }[]): {
   summary: ReturnType<typeof fleetReport>
   issues: { window: number; host: string; reason: string }[]
+  receipts: { window: number; hits: number }[]
 }
