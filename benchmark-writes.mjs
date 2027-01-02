@@ -62,7 +62,7 @@ async function benchmark(
     },
   }
   const timings = []
-  async function send(i, action, body) {
+  async function send(i, action, body, expectedRefusal) {
     const start = performance.now()
     for (let n = 0; n < 4; n++) {
       const req = new Request("https://benchmark.invalid/api/" + action, {
@@ -88,6 +88,12 @@ async function benchmark(
         retries++
         await delay(100)
         continue
+      }
+      if (res.status === 400 && expectedRefusal) {
+        assert.equal(res.headers.get("set-cookie"), null)
+        assert.match((await res.json()).error, expectedRefusal)
+        timings.push(performance.now() - start)
+        return null
       }
       assert.equal(res.status, 200)
       const issued = res.headers.get("set-cookie")
@@ -141,6 +147,54 @@ async function benchmark(
   assert.equal(new Set(state.runs.map((r) => r.id)).size, windows)
   assert.equal(new Set(state.runs.map((r) => r.player)).size, windows)
   assert.ok(state.runs.every((r) => r.points === 10))
+  if (windows === refs.length && !guests) {
+    const flags = refs.filter(w => w.measurement.hits).map(w => w.id)
+    assert.ok(flags.length)
+    const probe = "Repeat"
+    const hotspot = { probe, verify: true, firstRepeatId: flags[0] }
+    const denied = /First repeat already assigned or complete/
+    // A burst after an alert must reserve exactly one first repeat.
+    const contenders = Array.from({ length: 128 }, (_, i) => windows + i)
+    const replies = await Promise.all(contenders.map(i => send(i, "claim", hotspot, denied)))
+    assert.equal(replies.filter(Boolean).length, 1)
+    const winner = replies.findIndex(Boolean)
+    const { id, expires } = replies[winner]
+    assert.equal(id, hotspot.firstRepeatId)
+    assert.equal(replies[winner].player, pilots[contenders[winner]].name)
+    await send(contenders[winner], "stop", { id, expires, probe })
+    // Three waves of independent pilots must cover every flag once per
+    // wave before any flag gets an additional verification.
+    const baseline = performance.now()
+    for (let wave = 0; wave < 3; wave++) {
+      const helpers = flags.map((_, i) => windows + contenders.length + wave * flags.length + i)
+      const leases = await Promise.all(helpers.map(i =>
+        send(i, "claim", { next: true, verify: true, probe })))
+      assert.deepEqual(new Set(leases.map(l => l.id)), new Set(flags))
+      if (!wave) {
+        assert.equal(await send(contenders[winner], "submit", {
+          id, expires, probe, result: refs[id].measurement,
+        }, /Reservation expired or replaced/), null)
+        assert.equal(await send(contenders[winner], "claim", hotspot, denied), null)
+      }
+      await Promise.all(helpers.map(async (i, j) => {
+        const { id, player, expires } = leases[j]
+        assert.equal(player, pilots[i].name)
+        const receipt = await send(i, "submit", { id, expires, probe, result: refs[id].measurement })
+        assert.equal(receipt.points, 25)
+      }))
+    }
+    assert.equal((await send(contenders[0], "claim", { next: true, verify: true, probe })).id, null)
+    const final = JSON.parse(raw)
+    assert.equal(final.active.length, 0)
+    assert.equal(final.runs.length, windows + flags.length * 3)
+    for (const ref of refs) {
+      const rows = final.runs.filter(r => r.id === ref.id)
+      assert.deepEqual(rows.map(r => r.points), ref.measurement.hits ? [10, 25, 25, 25] : [10])
+      assert.equal(new Set(rows.map(r => r.player)).size, rows.length)
+    }
+    console.log({ contenders: contenders.length, flags: flags.length, repeats: flags.length * 3,
+      verificationMs: Math.round(performance.now() - baseline) })
+  }
   timings.sort((a, b) => a - b)
   console.log({
     label,

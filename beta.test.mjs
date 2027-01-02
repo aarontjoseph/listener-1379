@@ -1541,6 +1541,26 @@ test("coalesced writes isolate pilots, retry against new leases and never acknow
     [3, 4],
   )
   assert.equal(writes, 4)
+  const { id, expires } = recovered[0]
+  const stop = { id, expires, probe: claim.probe }
+  assert.deepEqual(await call(0, "stop", { ...stop, expires: expires - 1 }, null), {})
+  assert.equal(writes, 4)
+  assert.ok(state.active.some(row => row.id === id))
+  assert.deepEqual(await call(0, "stop", stop, null), {})
+  assert.equal(writes, 5)
+  assert.ok(!state.active.some(row => row.id === id))
+  assert.deepEqual(await call(0, "stop", stop, null), {})
+  assert.equal(writes, 5)
+  // Newer flags, ties in reverse order, a self-check and another campaign.
+  state.active = []
+  state.runs = [[262, 3], [297, 2], [288, 2], [276, 1], [10, 1]].map(([id, at]) => ({
+    id, at, result: references[id].measurement, player: id === 276 ? "Aster" : "Vega",
+  }))
+  const verify = { ...claim, campaign: "cadence-v1", verify: true }
+  const wave = await Promise.all([0, 1].map(i => call(i, "claim", verify)))
+  assert.deepEqual(wave.map(r => r.id), [288, 276])
+  assert.equal((await call(0, "claim", verify)).id, 297)
+  assert.equal((await call(1, "claim", verify)).id, 262)
 })
 test("guest bursts isolate cookies, retry first creation and enforce shared limits before issuing sessions", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1800000000000 })

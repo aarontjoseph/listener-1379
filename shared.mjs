@@ -216,35 +216,46 @@ function applyWork(data, pilot, action, body, refs) {
       "Invalid campaign or window.",
     )
     const candidates = new Map()
-    for (const r of [...runs, ...active]) {
-      const entry = candidates.get(r.id) || {
-        count: 0,
-        hits: false,
-        mine: false,
-        first: Infinity,
+    if (automatic && body.verify !== true) {
+      const occupied = new Set()
+      for (const r of runs) occupied.add(r.id)
+      for (const r of active) occupied.add(r.id)
+      id = nextPrimary(occupied, host, range)
+    } else {
+      for (const rows of [runs, active]) {
+        for (const r of rows) {
+          // Targeted claims only need the history of one window.
+          if (!automatic && r.id !== id) continue
+          const entry = candidates.get(r.id) || {
+            count: 0,
+            hits: false,
+            mine: false,
+            first: Infinity,
+          }
+          entry.count++
+          if (r.result) entry.first = Math.min(entry.first, r.at)
+          if (r.result?.hits) entry.hits = true
+          if (mine(r)) entry.mine = true
+          candidates.set(r.id, entry)
+        }
       }
-      entry.count++
-      if (r.result) entry.first = Math.min(entry.first, r.at)
-      if (r.result?.hits) entry.hits = true
-      if (mine(r)) entry.mine = true
-      candidates.set(r.id, entry)
     }
     if (automatic && body.verify === true) {
-      const window = refs
-        .filter((w) => {
-          if (!contains(range, w.id)) return false
-          if (host !== undefined && w.host !== host) return false
-          const c = candidates.get(w.id)
-          return c?.hits && !c.mine && c.count < 4
-        })
-        .sort(
-          (a, b) =>
-            candidates.get(a.id).count - candidates.get(b.id).count ||
-            candidates.get(a.id).first - candidates.get(b.id).first ||
-            a.id - b.id,
-        )[0]
-      id = window?.id
-    } else if (automatic) id = nextPrimary(candidates, host, range)
+      // Fewest checks, oldest first pass, then lowest window number.
+      // Select in one pass without sorting the catalog for every pilot.
+      let best
+      for (const [windowId, c] of candidates) {
+        if (!c.hits || c.mine || c.count >= 4 || !contains(range, windowId)) continue
+        const w = refs[windowId]
+        if (!w || (host !== undefined && w.host !== host)) continue
+        if (!best || c.count < best.count ||
+            (c.count === best.count && (c.first < best.first ||
+              (c.first === best.first && windowId < id)))) {
+          best = c
+          id = windowId
+        }
+      }
+    }
     if (id === undefined && body.next === true) result = { player, id: null }
     else {
       check(
@@ -596,8 +607,11 @@ export async function shared(store, request, action, refs, ip, cache) {
           )
           pilot.team = body.team.toUpperCase()
         } else if (workActions.has(action)) {
+          const before = data.active.length
           result = applyWork(data, pilot, action, body, refs)
-          if (result.id === null && playerName) return send(result)
+          // Existing pilots need no write for an exhausted queue or a
+          // delayed stop that matched no lease. New guests still need cookies.
+          if (playerName && data.active.length === before) return send(result)
         } else if (action === "review") {
           check(
             runs.some((r) => mine(r) && r.id === id),
