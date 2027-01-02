@@ -997,8 +997,10 @@ type Config = {
 }
 import {
   chatChanges,
+  listenerRequest,
   loopback,
   onPilotChange,
+  providerOptions,
   publicMode,
   workspaceKey,
 } from "./workspace"
@@ -1133,7 +1135,7 @@ async function interpret(
     signal,
     async (signal) => {
       if (provider === "ChatGPT") {
-        const response = await fetch("/api/chat/review", {
+        const response = await listenerRequest("/api/chat/review", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal,
@@ -1153,7 +1155,7 @@ async function interpret(
       }
       const response = await fetch(base + "/chat/completions", {
         method: "POST",
-        redirect: "error",
+        ...providerOptions,
         signal,
         headers: {
           "Content-Type": "application/json",

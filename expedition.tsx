@@ -134,7 +134,9 @@ import {
   chatChanges,
   loopback,
   publicMode,
+  listenerRequest,
   networkPath,
+  providerOptions,
   notifyPilotChange,
   onPilotChange,
   switchNetwork,
@@ -207,7 +209,7 @@ async function requestApi(
           ? AbortSignal.any([signal, timeout])
           : timeout
     }
-    const res = await fetch(path, { ...options, signal: requestSignal })
+    const res = await listenerRequest(path, { ...options, signal: requestSignal })
     if (
       res.status >= 400 &&
       res.status < 500 &&
@@ -352,7 +354,7 @@ export function useResearch() {
   async function readState(request: number): Promise<boolean> {
     try {
       const previous = history.current
-      const response = await fetch(networkPath("state"), {
+      const response = await listenerRequest(networkPath("state"), {
         headers: {
           "X-Listener-Runs": previous.cursor,
           "X-Listener-Reviews": previous.reviewCursor ?? "start",
@@ -957,7 +959,7 @@ function ReviewForm({ input, vote }: {
       ])
       const send = async (requestSignal = signal) => {
         const response = chat
-          ? await fetch("/api/chat/review", {
+          ? await listenerRequest("/api/chat/review", {
               method: "POST",
               signal: requestSignal,
               headers: { "Content-Type": "application/json" },
@@ -965,7 +967,7 @@ function ReviewForm({ input, vote }: {
             })
           : await fetch(url + "/chat/completions", {
               method: "POST",
-              redirect: "error",
+              ...providerOptions,
               signal: requestSignal,
               headers: {
                 "Content-Type": "application/json",

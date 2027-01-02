@@ -1094,6 +1094,51 @@ test(
         await p.close()
       },
     )
+    await t.test("sign-in blocks redirected setup posts", async () => {
+      const p = await page(390, 844)
+      let forwarded = 0
+      p.on("request", (r) => {
+        if (r.url() === origin + "/redirect-target") forwarded++
+      })
+      await p.route("**/api/chat/status", (r) =>
+        r.fulfill({ json: { connected: false } }),
+      )
+      await p.route("**/api/chat/start", (r) =>
+        r.fulfill({ status: 307, headers: { location: "/redirect-target" } }),
+      )
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText("Continue with ChatGPT", { exact: true }).click()
+      await p.getByText(/blocked a redirected ChatGPT request/).waitFor()
+      assert.equal(forwarded, 0)
+      assert.equal(p.url(), origin + "/?setup=ai")
+      await p.close()
+    })
+    await t.test("redirected automatic review keeps its reserve and scans continue", async () => {
+      const p = await page(390, 844)
+      let calls = 0, forwarded = 0
+      p.on("request", (r) => {
+        if (r.url() === origin + "/redirect-target") forwarded++
+      })
+      await p.route("**/api/chat/review", (r) => {
+        calls++
+        return r.fulfill({ status: 308, headers: { location: "/redirect-target" } })
+      })
+      await p.goto(origin + "/?setup=ai")
+      await p.getByText(/ChatGPT connected/).waitFor()
+      await p.getByPlaceholder("Enter your total").fill("50000")
+      await p.getByText("Enable automatic reviews", { exact: true }).click()
+      await p.getByLabel("1 parallel probes").click()
+      await p.getByLabel("Scan limit", { exact: true }).selectOption("2")
+      await p.getByLabel("Include enabled AI reviews").check()
+      await p.getByText("Auto scan", { exact: true }).click()
+      await p.getByText(/Scan limit reached · 2 scanned/).waitFor()
+      assert.equal(calls, 1)
+      assert.equal(forwarded, 0)
+      const ledger = await p.evaluate(() => JSON.parse(localStorage.getItem("ledger:ChatGPT")))
+      assert.ok(ledger.held > 0)
+      assert.equal(ledger.used, 0)
+      await p.close()
+    })
     await t.test(
       "session expiry disarms reviews and offers reconnection",
       async () => {

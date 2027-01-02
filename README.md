@@ -22,6 +22,8 @@ If you leave sign-in unfinished, use the browser’s Back button to return to AI
 
 If AI setup reports **Incomplete ChatGPT status**, use **Retry connection**. Listener checks the local session expiry, model list and retry times before offering reviews. If the error persists, restart the latest local app. For a session that expired during setup, check your computer’s clock and sign in again. Your daily share stays saved. Reconnecting requires a fresh opt-in for automatic reviews.
 
+Signing in opens the authorization page in your browser. Listener blocks redirects on the separate API requests that carry setup details or reviews. If a review returns a redirect, Listener cannot confirm token usage, so it keeps the reservation and stops automatic reviews. Local scanning can continue. Check that the latest local app is running before retrying AI setup.
+
 If sign-in stalls, open **AI setup → Trouble signing in? → Check this browser** in the local app. It checks a temporary cookie, storage writes and Web Locks on this computer without contacting OpenAI or changing your registration. If the app reports blocked storage on startup, allow cookies and site data for the displayed host and retry. Keep your existing site data to preserve your Log and token history.
 
 If a signed identity has expired or is not valid yet, Listener checks whether the sign-in server’s response time suggests your computer is more than two minutes ahead or behind. Sync your computer’s clock and start a fresh sign-in. The hint uses the existing response, makes no extra requests and never changes the validity period. Keep your usage history if a clock correction puts a recorded review on a future day. Numerical scans can continue while the daily allowance is paused.

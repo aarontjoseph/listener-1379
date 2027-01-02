@@ -26,6 +26,30 @@ export function switchNetwork() {
   else sessionStorage.setItem(key, "yes")
   location.reload()
 }
+// Authorization is a separate browser navigation. API requests must never
+// replay private POST bodies at a redirect destination.
+export async function listenerRequest(path: string, options: RequestInit) {
+  const response = await fetch(path, {
+    ...options,
+    mode: "same-origin",
+    redirect: "manual",
+    cache: "no-store",
+  })
+  if (response.type === "opaqueredirect")
+    throw Error(
+      path.startsWith("/api/chat/")
+        ? "Listener blocked a redirected ChatGPT request. Check the local app and retry from AI setup."
+        : "Listener blocked a redirected network request. Check the server connection.",
+    )
+  return response
+}
+export const providerOptions = {
+  redirect: "error",
+  credentials: "omit",
+  referrerPolicy: "no-referrer",
+  cache: "no-store",
+} as const
+
 export function networkPath(action: string) {
   return (
     (publicMode &&
