@@ -8,3 +8,9 @@ export function fleetReport(streams: Iterable<string>): {
   flaggedWindows: number
   flagsWithoutLoggedRepeat: { window: number; host: string; hits: number }[]
 }
+export function inspectFleet(streams: Iterable<string>, runs: readonly {
+  id: number; points: number; result: { hits: number }
+}[]): {
+  summary: ReturnType<typeof fleetReport>
+  issues: { window: number; host: string; reason: string }[]
+}

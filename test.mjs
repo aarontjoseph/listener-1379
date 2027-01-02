@@ -3786,6 +3786,32 @@ test("fleet follow-up restricts first repeats to live listed flags before joinin
   await assert.rejects(work(config), /Invalid VERIFY_FLEET/)
   assert.equal(reads, 3)
 })
+test("fleet checks include quiet windows and repeats without copying private fields", async () => {
+  const { inspectFleet, fleetReport } = await import("./fleet-summary.mjs")
+  const receipt = (window, hits, points) => JSON.stringify({
+    version: 1, event: "validated", host: "HIP 35136", window, hits, points,
+    stoppedOnFlag: false, pilot: "PRIVATE",
+  })
+  const logs = [receipt(1, 0, 10), receipt(2, 1, 10), receipt(3, 2, 25)]
+  const rows = [
+    { id: 0, points: 10, result: { hits: 0 } },
+    { id: 1, points: 10, result: { hits: 1 } },
+    { id: 2, points: 25, result: { hits: 2 } },
+  ]
+  const good = inspectFleet([...logs, ...logs], rows)
+  assert.deepEqual(good, { summary: fleetReport([...logs, ...logs]), issues: [] })
+  assert.equal(good.summary.uniqueWindows, 3)
+  const problems = inspectFleet(logs, [
+    { ...rows[0], result: { hits: 4 } },
+    { ...rows[1], points: 25 },
+    { ...rows[2], points: 10, player: "PRIVATE" },
+  ])
+  assert.deepEqual(problems.issues.map(r => r.reason),
+    ["Hit count differs", "First pass missing", "Repeat missing"])
+  assert.equal(inspectFleet(logs, rows.slice(1)).issues[0].reason, "Window missing")
+  assert.equal(inspectFleet(logs, [...rows, { ...rows[2], result: { hits: 3 } }]).issues[0].window, 3)
+  assert.doesNotMatch(JSON.stringify([good, problems]), /PRIVATE/)
+})
 test("fleet report deduplicates observations and rejects inconsistent worker receipts", async () => {
   const { fleetReport } = await import("./fleet-report.mjs")
   const row = { version: 1, event: "validated", window: 1, host: "HIP 35136", points: 10,

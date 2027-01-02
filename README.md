@@ -498,7 +498,9 @@ The summary exits with code 0 for normal or drained runs. Code 2 still provides 
 
 In the star cloud on the same research network, choose **Verify registry** and open the JSON summary from `fleet-report.mjs` under **Registry or fleet logs**. You can also select multiple `.jsonl` worker logs directly, up to 256 files of at most 1 MiB each and 8 MiB combined. The browser merges them locally, warns about unfinished runs and offers **Download fleet summary**. The summary omits file names and pilot identities.
 
-The browser compares the listed window numbers, stars and hit counts with network history. A missing window or mismatched count blocks the scan selection. Listener keeps the matching measurements in the tab and enables **First repeats only**. Existing campaign and target filters still apply. Check **Eligible windows** and choose **Auto scan** to start. Opening files sends no model requests, uploads no logs and claims no work.
+When you open raw logs, Listener checks every distinct window against the network snapshot, including quiet windows and those with logged repeats. The hit count and each reported pass type must match. A pending reservation does not count as a completed repeat. **Windows to check** lists discrepancies by star and window number. Refresh Network and reopen the logs if the snapshot was out of date. Anonymous logs cannot establish individual credit.
+
+The portable summary omits details for quiet and repeated windows, so only its outstanding flags can be checked against the network. A missing window or mismatched count blocks the scan selection. Listener keeps the matching measurements in the tab and enables **First repeats only**. Existing campaign and target filters still apply. Check **Eligible windows** and choose **Auto scan** to start. Opening files sends no model requests, uploads no logs and claims no work.
 
 On a worker connected to the same network, use the summary to select first repeats. This PowerShell example previews up to ten checks without claiming a window.
 

@@ -6,7 +6,7 @@ import { factory, hulls, type Ship } from "./Fleet"
 import { measure } from "./probe"
 import { archiveMatch, controlReason, matchesRepeat, prioritizeControls, widePeak } from "./radio-review"
 import { mergeRegistries, registry, registryFlags } from "./registry.mjs"
-import { fleetReport } from "./fleet-summary.mjs"
+import { inspectFleet } from "./fleet-summary.mjs"
 import { checkedPoints, same } from "./replay.mjs"
 import { claimWindow, submitMeasurement, RequestRefused } from "./submission"
 import { RadioChecks, radioContext, gridContext } from "./RadioChecks"
@@ -1357,7 +1357,7 @@ export function useSurvey(
   const shortlist = selection?.flags
   const [registrySource, setRegistrySource] = useState<"Investigations" | "alerts" | "Leaderboard" | "signal map" | "before sign-in" | "fleet summary">()
   const [registryStatus, reportRegistry] = useState("")
-  const [combinedFleet, setCombinedFleet] = useState<ReturnType<typeof fleetReport>>()
+  const [combinedFleet, setCombinedFleet] = useState<ReturnType<typeof inspectFleet>>()
   const readingRegistry = useRef(0)
   async function loadRegistry(files: File[] = []) {
     const attempt = ++readingRegistry.current
@@ -1380,9 +1380,13 @@ export function useSurvey(
         const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : "utf-8"
         streams.push(new TextDecoder(encoding, { fatal: true }).decode(bytes))
       }
-      const summary = logs ? fleetReport(streams) : undefined
-      if (summary) setCombinedFleet(summary)
-      const packet = summary ?? JSON.parse(streams[0])
+      const audit = logs ? inspectFleet(streams, network.latestNetwork().runs) : undefined
+      if (audit) {
+        setCombinedFleet(audit)
+        if (audit.issues.length)
+          return reportRegistry("Worker logs differ from this network snapshot. Refresh Network and reopen the logs before scanning.")
+      }
+      const packet = audit?.summary ?? JSON.parse(streams[0])
       if (packet?.schema === "listener-fleet-summary-1") {
         if (file.size > 1024 * 1024) throw Error()
         const listed = fleetFlags(packet)
@@ -3246,7 +3250,8 @@ export function useSurvey(
       }
     },
     registryStatus,
-    combinedFleet,
+    combinedFleet: combinedFleet?.summary,
+    fleetIssues: combinedFleet?.issues ?? [],
     registryConflict,
     repeatFilter,
     setRepeatFilter,
@@ -6059,6 +6064,17 @@ export function Survey({
                     {a.combinedFleet.repeatedWindows} with logged repeats.
                     {" "}Counts cover only the selected logs.
                   </p>
+                  {a.fleetIssues.length ? (
+                    <details>
+                      <summary>Windows to check · {a.fleetIssues.length}</summary>
+                      {a.fleetIssues.map(row => (
+                        <p key={row.window}>{row.host} · #{row.window} · {row.reason}</p>
+                      ))}
+                      <p>The download summarizes the original logs. It excludes these network checks.</p>
+                    </details>
+                  ) : a.combinedFleet.uniqueWindows > 0 && (
+                    <p>All logged hit counts and pass types matched network history at import. Anonymous logs cannot verify individual credit.</p>
+                  )}
                   {!!(a.combinedFleet.streams.failed + a.combinedFleet.streams.cancelled +
                       a.combinedFleet.streams.incomplete) && (
                     <p role="alert">Some runs failed, stopped early or have no final report. Check network history for missing results.</p>

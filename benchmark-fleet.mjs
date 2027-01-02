@@ -9,6 +9,7 @@ import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 import { registry } from "./registry.mjs"
 import { fleetReport } from "./fleet-report.mjs"
+import { inspectFleet } from "./fleet-summary.mjs"
 import { hostFor, total } from "./cadence.mjs"
 import { count } from "./science.mjs"
 import { archiveMatch, wideControlHits } from "./radio-review.ts"
@@ -258,6 +259,12 @@ try {
   assert.equal((await preview(true)).launchableNow, 0)
   const final = await phase(true)
   const report = fleetReport(streams)
+  assert.deepEqual(inspectFleet(streams, final), { summary: report, issues: [] })
+  const missing = final.find(row => row.points === 25).id
+  const incomplete = final.filter(row => row.id !== missing || row.points !== 25)
+  assert.deepEqual(inspectFleet(streams, incomplete).issues, [
+    { window: missing + 1, host: hostFor(missing), reason: "Repeat missing" },
+  ])
   assert.equal(report.streams.finished, streams.length)
   assert.equal(report.firstPassWindows, windows)
   assert.equal(report.uniqueWindows, windows)

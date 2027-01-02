@@ -6,7 +6,7 @@ function check(ok) {
 
 // Each invocation has one stream. Check its receipts before merging them.
 // The stream carries no identity, so count coverage by window, never by pilot.
-export function fleetReport(streams) {
+function mergeLogs(streams) {
   const workers = { finished: 0, drained: 0, cancelled: 0, failed: 0, incomplete: 0 }
   const windows = new Map()
   let count = 0
@@ -53,7 +53,7 @@ export function fleetReport(streams) {
   check(count > 0)
   const rows = [...windows.values()].sort((a, b) => a.window - b.window)
   const flags = rows.filter(row => row.hits > 0)
-  return {
+  const summary = {
     schema: "listener-fleet-summary-1",
     source: "Local worker logs only. Confirm flags and credits in the research registry.",
     streams: workers,
@@ -65,4 +65,36 @@ export function fleetReport(streams) {
       ({ window, host, hits }) => ({ window, host, hits }),
     ),
   }
+  return { summary, rows }
+}
+
+export function fleetReport(streams) {
+  return mergeLogs(streams).summary
+}
+
+// The portable summary contains only flags awaiting a repeat. While the
+// raw receipts are available, check quiet and already repeated windows too.
+// Logs have no identity, so duplicates cannot establish distinct credit.
+export function inspectFleet(streams, runs) {
+  const { summary, rows } = mergeLogs(streams)
+  const history = new Map()
+  for (const run of runs) {
+    const key = run.id + 1
+    const known = history.get(key) ?? { hits: run.result.hits }
+    if (known.hits !== run.result.hits) known.conflict = true
+    if (run.points === 10) known.firstPass = true
+    if (run.points === 25) known.repeat = true
+    history.set(key, known)
+  }
+  const issues = []
+  for (const row of rows) {
+    const known = history.get(row.window)
+    const reason = !known ? "Window missing"
+      : known.conflict || known.hits !== row.hits ? "Hit count differs"
+      : row.firstPass && !known.firstPass ? "First pass missing"
+      : row.repeat && !known.repeat ? "Repeat missing"
+      : null
+    if (reason) issues.push({ window: row.window, host: row.host, reason })
+  }
+  return { summary, issues }
 }
