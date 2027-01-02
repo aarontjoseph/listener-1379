@@ -3098,6 +3098,51 @@ test(
       },
     )
     await t.test(
+      "saved forecast recovers only unscreened systems after reload without resuming AI or probes",
+      async () => {
+        const p = await page(390, 844)
+        const before = reviews.length
+        const key = "listener:catalog-forecast:1"
+        const stored = () => p.evaluate(k => JSON.parse(sessionStorage.getItem(k)), key)
+        const log = () => p.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("survey1") || "{}")))
+        await p.goto(origin)
+        const limit = p.getByLabel("Scan limit", { exact: true })
+        const start = p.getByText("Auto scan", { exact: true })
+        await limit.selectOption("3")
+        await p.getByText("Catalog forecast · 3 systems", { exact: true }).click()
+        assert.equal(await stored(), null)
+        await p.getByText("Keep forecast through reload", { exact: true }).click()
+        const packet = await stored()
+        assert.deepEqual(Object.keys(packet).sort(), ["hosts", "schema"])
+        assert.equal(packet.hosts.length, 3)
+        await limit.selectOption("1")
+        await start.click()
+        await p.getByText(/Scan limit reached · 1 scanned/).waitFor()
+        await p.reload()
+        await p.getByText("Saved forecast · 2 of 3 left", { exact: true }).click()
+        assert.deepEqual(await log(), packet.hosts.slice(0, 1))
+        await p.getByText("Plan remaining saved targets", { exact: true }).click()
+        assert.equal(await p.getByLabel("Autonomous scan targets").inputValue(), "Team")
+        assert.equal(await p.getByText("Stop auto", { exact: true }).count(), 0)
+        await limit.selectOption("0")
+        await start.click()
+        await p.getByText("Saved forecast · 0 of 3 left", { exact: true }).waitFor()
+        assert.deepEqual((await log()).sort(), [...packet.hosts].sort())
+        await p.getByText("Saved forecast · 0 of 3 left", { exact: true }).click()
+        await p.getByText("Forget saved forecast", { exact: true }).click()
+        assert.equal(await stored(), null)
+        assert.equal((await log()).length, 3)
+        await p.evaluate(k => sessionStorage.setItem(k, '{"schema":"listener-planet-plan-1","hosts":["unknown"]}'), key)
+        await p.reload()
+        await p.getByText("Saved forecast unavailable", { exact: true }).click()
+        assert.equal(await p.getByText("Plan remaining saved targets").count(), 0)
+        await p.getByText("Forget saved forecast", { exact: true }).click()
+        assert.equal(await stored(), null)
+        assert.equal(reviews.length, before)
+        await p.close()
+      },
+    )
+    await t.test(
       "rapid catalog flights keep the requested limit, save each result and leave AI off",
       async () => {
         const p = await page(390, 844)

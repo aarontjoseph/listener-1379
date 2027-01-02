@@ -108,7 +108,11 @@ Open **Compare scan orders** in **Nearby** to compare the same scan limit across
 
 Open **Catalog forecast** below **Scan limit** to preview Planets, Saved planets, Nearby, Matches or Team survey. It counts planets with usable radius and starlight measurements, incomplete records and matches by radius source. It uses the same target order and limit as the probes. A timer, a stop goal or work in another tab can shorten the run.
 
-Choose **Download forecast targets** to save the planned systems before launch. If a run stops early, wait for assigned probes to finish, then open **Unfinished forecast targets** on the star map. The list keeps the original launch limit and excludes systems already screened in your Log, even if you change the next scan settings. Save the list before reloading or starting another run.
+Choose **Download forecast targets** to save the planned systems before launch. If a run stops early, wait for assigned probes to finish, then open **Unfinished forecast targets** on the star map. The list keeps the original launch limit and excludes systems already screened in your Log, even if you change the next scan settings.
+
+For reload recovery, choose **Keep forecast through reload** before launching or **Keep unfinished targets through reload** after stopping. This saves one list of system names and its format version in this tab’s session storage. It leaves your bookmarks, Log and AI settings alone. Use a download if you need the list after closing the tab.
+
+Open **Saved forecast** after reloading. Listener checks the saved names against this release and skips systems already in your Log. Choose **Plan remaining saved targets**, review the current limits and press **Auto scan** when ready. Reloading never starts probes or enables AI. **Forget saved forecast** removes the tab’s copy and keeps your research results.
 
 **Plan unfinished targets** opens that selection in Team survey with one part. If a team plan is already open, the replacement button changes that plan in this tab. Use **Download unfinished targets** to keep the original team assignment in place. Both downloads contain only the format version and system names in catalog priority order. Review the time limit, scan limit and stop goal before choosing **Auto scan**. Preparing or downloading targets launches no probes and grants no AI access.
 

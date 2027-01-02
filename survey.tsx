@@ -290,6 +290,16 @@ function downloadMatches(systems: Star[]) {
   downloadJSON(report, "listener-planet-matches.json")
 }
 const planetStars = new Map(ranked.map((t) => [t.hostname, t]))
+const forecastKey = "listener:catalog-forecast:1"
+function readForecast() {
+  try {
+    const raw = sessionStorage.getItem(forecastKey)
+    return raw === null ? [] : parsePlan(raw, planetCatalog)
+  } catch {
+    // A blocked store or a plan from another release must never widen scope.
+    return null
+  }
+}
 function catalogScreen(host: string) {
   return profile(planetStars.get(host)!).planets.map((p) => ({
     planet: p.planet,
@@ -1209,6 +1219,26 @@ export function useSurvey(
   const [auto, automate] = useState<AutoMode | null>(null)
   const [scanMode, scanType] = useState<AutoMode>("Planets")
   const [plan, setPlan] = useState<string[]>([])
+  const [kept, setKept] = useState(readForecast)
+  const [forecastError, setForecastError] = useState("")
+  function keepForecast(targets: Star[]) {
+    try {
+      if (targets.length) {
+        const packet = planetPlan(planetCatalog, targets.map(t => t.hostname))
+        sessionStorage.setItem(forecastKey, JSON.stringify(packet))
+        setKept(packet.hosts)
+      } else {
+        sessionStorage.removeItem(forecastKey)
+        setKept([])
+      }
+      setForecastError("")
+    } catch {
+      setForecastError(targets.length
+        ? "Could not save the forecast in this tab. Download the targets instead."
+        : "Could not remove the forecast. Check browser storage permissions.")
+    }
+  }
+  const keptRemaining = (kept ?? []).filter(host => !records[host])
   const [planStatus, reportPlan] = useState("")
   const [size, setSize] = useState(1)
   const [part, setPart] = useState(1)
@@ -3027,8 +3057,13 @@ export function useSurvey(
     setMatchRadius,
     matchBand,
     setMatchBand,
-    planSelection(source: "Nearby" | "Matches" | "Follow-up" | "Unfinished", imported?: string[]) {
-      const pool = source === "Unfinished" ? unfinished : source === "Follow-up"
+    kept,
+    keptRemaining,
+    keepForecast,
+    forecastError,
+    planSelection(source: "Nearby" | "Matches" | "Follow-up" | "Unfinished" | "Kept", imported?: string[]) {
+      const pool = source === "Kept" ? keptRemaining.map(host => planetStars.get(host)!)
+        : source === "Unfinished" ? unfinished : source === "Follow-up"
         ? matchingSystems.filter(t => imported?.includes(t.hostname))
         : source === "Nearby" ? vicinity : matchPool
       if (queue.length || auto || !pool.length) return
@@ -3042,7 +3077,8 @@ export function useSurvey(
       setPlan(hosts)
       setSize(1)
       setPart(1)
-      const selection = source === "Unfinished" ? "Unfinished forecast targets"
+      const selection = source === "Kept" ? "Saved forecast targets"
+        : source === "Unfinished" ? "Unfinished forecast targets"
         : source === "Follow-up" ? "Local follow-up"
         : source === "Nearby"
         ? `${nearbyFilters[nearbyFilter]} within ${radius} ly of ${center ? name(center) : "Sol"}`
@@ -6474,6 +6510,10 @@ export function Survey({
                 Download forecast targets
               </button>
               <p>Shares only system names and the plan version. Team survey uses catalog priority order.</p>
+              <button onClick={() => a.keepForecast(a.plannedCatalog)}>
+                {a.kept?.length ? "Replace saved forecast" : "Keep forecast through reload"}
+              </button>
+              <p>Stores only the target list and format version in this tab. No automatic restart.</p>
             </details>
           )}
           <label>
@@ -6704,6 +6744,9 @@ export function Survey({
           <button onClick={() => downloadPlan(a.unfinished.map(t => t.hostname))}>
             Download unfinished targets
           </button>
+          <button onClick={() => a.keepForecast(a.unfinished)}>
+            {a.kept?.length ? "Replace saved forecast with unfinished targets" : "Keep unfinished targets through reload"}
+          </button>
           <button onClick={() => {
             setAutoAI(false)
             a.planSelection("Unfinished")
@@ -6711,6 +6754,28 @@ export function Survey({
             {a.plan.length ? "Replace team plan with unfinished targets" : "Plan unfinished targets"}
           </button>
           <p>Team survey uses catalog priority order. Check your current limits and stop goal before starting.</p>
+        </details>
+      )}
+      {a.forecastError && <p role="alert">{a.forecastError}</p>}
+      {!a.auto && !a.queue.length && (a.kept === null || a.kept.length > 0) && (
+        <details className="autoScan">
+          <summary>{a.kept ? `Saved forecast · ${a.keptRemaining.length} of ${a.kept.length} left`
+            : "Saved forecast unavailable"}</summary>
+          {a.kept === null ? (
+            <p>Check tab storage or replace the selection with a forecast from this release.</p>
+          ) : a.keptRemaining.length ? (
+            <>
+              <p>Skips systems in your Log. Team survey uses catalog priority order and your current scan settings.</p>
+              <button onClick={() => {
+                setAutoAI(false)
+                a.planSelection("Kept")
+              }}>
+                {a.plan.length ? "Replace team plan with saved targets" : "Plan remaining saved targets"}
+              </button>
+              <button onClick={() => downloadPlan(a.keptRemaining)}>Download remaining saved targets</button>
+            </>
+          ) : <p>Every saved system has a screen in your Log.</p>}
+          <button onClick={() => a.keepForecast([])}>Forget saved forecast</button>
         </details>
       )}
       {a.manualRadioWaiting && a.pilotBusy && (
