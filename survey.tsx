@@ -1005,6 +1005,30 @@ import {
   workspaceKey,
 } from "./workspace"
 const localOnly = loopback && !publicMode
+
+// Check the browser destination independently of the local cookie handshake.
+// A malformed start response must never send the participant away from setup.
+function authorizationPage(value: unknown) {
+  if (typeof value !== "string" || !URL.canParse(value)) return
+  const url = new URL(value)
+  if (
+    url.origin !== "https://auth.openai.com" ||
+    url.pathname !== "/api/accounts/authorize" ||
+    url.username || url.password || url.hash
+  ) return
+  const params = url.searchParams
+  for (const key of ["state", "client_id", "nonce", "code_challenge",
+    "code_challenge_method", "redirect_uri", "response_type", "resource"]) {
+    if (params.getAll(key).length !== 1 || !params.get(key)?.trim()) return
+  }
+  if (
+    params.get("redirect_uri") !== location.origin + "/auth/callback" ||
+    params.get("response_type") !== "code" ||
+    params.get("code_challenge_method") !== "S256" ||
+    params.get("resource") !== "https://api.openai.com/v1"
+  ) return
+  return url
+}
 const defaults: Config = { provider: "ChatGPT", model: "", key: "" }
 // Compare the entire measurement locally. A changed sample or visit can
 // leave the aggregate counts, median and sensitivity range unchanged.
@@ -4703,11 +4727,12 @@ export function Survey({
       setModels([])
       a.configure(defaults)
       chatChanges?.postMessage(null)
-      const state = new URL(url).searchParams.get("state")
-      if (checkCookie !== true || !state)
+      const destination = authorizationPage(url)
+      if (checkCookie !== true || !destination)
         throw Error(
           "Incomplete sign-in setup. Restart the latest local Listener app and try again.",
         )
+      const state = destination.searchParams.get("state")
       const confirmation = await chatSetup("chat/ready", { state, bindSelection: true }, signal)
       if (signal.aborted) return
       if (confirmation?.ready !== true)
@@ -4769,7 +4794,7 @@ export function Survey({
       } catch {
         // A storage restriction must not interrupt sign-in.
       }
-      location.assign(url)
+      location.assign(destination.href)
     } catch (e) {
       if (signal.aborted) return
       if (e instanceof SignInWait) {

@@ -42,6 +42,19 @@ test(
     const errors = [],
       blocked = [],
       reviews = []
+    const authorize = "https://auth.openai.com/api/accounts/authorize"
+    const returns = new Map()
+    function signInFixture(target) {
+      const state = new URL(target).searchParams.get("state")
+      const url = authorize + "?" + new URLSearchParams({
+        state, client_id: "fixture", nonce: String(returns.size + 1),
+        code_challenge: "fixture", code_challenge_method: "S256",
+        redirect_uri: origin + "/auth/callback", response_type: "code",
+        resource: "https://api.openai.com/v1",
+      })
+      returns.set(url, target)
+      return url
+    }
     async function page(width, height, sharedTabs = false) {
       const options = {
         viewport: { width, height },
@@ -55,6 +68,10 @@ test(
       await p.context().route("**/*", async (route) => {
         const request = route.request()
         const url = new URL(request.url())
+        if (request.isNavigationRequest() && returns.has(url.href))
+          return route.fulfill({
+            status: 302, headers: { location: returns.get(url.href) },
+          })
         if (url.origin !== origin || url.pathname.startsWith("/community/")) {
           blocked.push(url.pathname)
           return route.abort()
@@ -599,7 +616,7 @@ test(
           if (stage === "ready")
             await p.route("**/api/chat/start", (r) =>
               r.fulfill({
-                json: { url: origin + "/?state=test", checkCookie: true },
+                json: { url: signInFixture(origin + "/?state=test"), checkCookie: true },
               }),
             )
           await p.route(pattern, () => {})
@@ -918,7 +935,7 @@ test(
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
             json: {
-              url: origin + "/?state=" + ++starts,
+              url: signInFixture(origin + "/?state=" + ++starts),
               checkCookie: starts > 1,
             },
           }),
@@ -1094,6 +1111,43 @@ test(
         await p.close()
       },
     )
+    await t.test("sign-in rejects unexpected authorization pages before cookie confirmation", async () => {
+      const p = await page(390, 844)
+      const valid = signInFixture(origin + "/?state=test")
+      const wrongCallback = new URL(valid)
+      wrongCallback.searchParams.set("redirect_uri", origin + "/other")
+      const invalid = [
+        "invalid",
+        valid.replace("auth.openai.com", "unexpected.invalid"),
+        valid.replace("https:", "http:"),
+        valid.replace("/authorize?", "/other?"),
+        wrongCallback.href,
+        valid + "&state=extra",
+        valid + "&redirect_uri=other",
+        valid.replace("S256", "plain"),
+      ]
+      let confirmations = 0
+      await p.route("**/api/chat/status", r => r.fulfill({ json: { connected: false } }))
+      await p.route("**/api/chat/start", r =>
+        r.fulfill({ json: { url: invalid.shift(), checkCookie: true } }),
+      )
+      await p.route("**/api/chat/ready", r => {
+        confirmations++
+        return r.fulfill({ json: { ready: false } })
+      })
+      await p.goto(origin + "/?setup=ai")
+      const start = p.getByText("Continue with ChatGPT", { exact: true })
+      while (invalid.length) {
+        const response = p.waitForResponse("**/api/chat/start")
+        await start.click()
+        await response
+        await p.getByText(/Incomplete sign-in setup/).waitFor()
+      }
+      assert.equal(confirmations, 0)
+      assert.equal(await p.evaluate(() => !!history.state?.listenerSignIn), false)
+      assert.equal(p.url(), origin + "/?setup=ai")
+      await p.close()
+    })
     await t.test("sign-in blocks redirected setup posts", async () => {
       const p = await page(390, 844)
       let forwarded = 0
@@ -1825,7 +1879,7 @@ test(
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
             json: {
-              url: origin + "/?discovery=connected&state=test",
+              url: signInFixture(origin + "/?discovery=connected&state=test"),
               checkCookie: true,
             },
           }),
@@ -1922,7 +1976,7 @@ test(
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
             json: {
-              url: origin + "/?discovery=connected&state=test",
+              url: signInFixture(origin + "/?discovery=connected&state=test"),
               checkCookie: true,
             },
           }),
@@ -2122,7 +2176,7 @@ test(
         await p.route("**/api/chat/status", r =>
           r.fulfill({ json: { connected: false } }), { times: 1 })
         await p.route("**/api/chat/start", r => r.fulfill({ json: {
-          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+          url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true,
         } }))
         await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
         await p.goto(origin)
@@ -2957,7 +3011,7 @@ test(
         await p.locator('.markers .bookmarked[aria-label="TRAPPIST-1"]').waitFor({ state: "attached" })
         await p.route("**/api/chat/disconnect", r => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", r => r.fulfill({
-          json: { url: origin + "/?discovery=connected&state=test#selection=current", checkCookie: true },
+          json: { url: signInFixture(origin + "/?discovery=connected&state=test#selection=current"), checkCookie: true },
         }))
         await p.route("**/api/chat/ready", r => {
           assert.deepEqual(r.request().postDataJSON(), { state: "test", bindSelection: true })
@@ -5304,7 +5358,7 @@ test(
         await p.route("**/api/chat/status", r =>
           r.fulfill({ json: { connected: false } }), { times: 1 })
         await p.route("**/api/chat/start", r => r.fulfill({ json: {
-          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+          url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true,
         } }))
         await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
         await p.addInitScript(() => {
@@ -5384,7 +5438,7 @@ test(
         await p.route("**/api/chat/status", r =>
           r.fulfill({ json: { connected: false } }), { times: 1 })
         await p.route("**/api/chat/start", r => r.fulfill({ json: {
-          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+          url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true,
         } }))
         await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
         await p.addInitScript(() => {
@@ -5785,7 +5839,7 @@ test(
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
             json: {
-              url: origin + "/?discovery=connected&state=test",
+              url: signInFixture(origin + "/?discovery=connected&state=test"),
               checkCookie: true,
             },
           }),
@@ -6042,7 +6096,7 @@ test(
           const outcome = attempts.length === 1 ? "registration" : "connected"
           return r.fulfill({
             json: {
-              url: origin + "/?discovery=" + outcome + "&state=test",
+              url: signInFixture(origin + "/?discovery=" + outcome + "&state=test"),
               checkCookie: true,
             },
           })
@@ -7757,7 +7811,7 @@ test(
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
-            json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+            json: { url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true },
           }),
         )
         await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
@@ -8880,7 +8934,7 @@ test(
         await p.route("**/api/chat/status", r =>
           r.fulfill({ json: { connected: false } }), { times: 1 })
         await p.route("**/api/chat/start", r => r.fulfill({ json: {
-          url: origin + "/?discovery=connected&state=test", checkCookie: true,
+          url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true,
         } }))
         await p.route("**/api/chat/ready", r => r.fulfill({ json: { ready: true } }))
         await p.goto(origin)
@@ -9109,7 +9163,7 @@ test(
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) =>
           r.fulfill({
-            json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+            json: { url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true },
           }),
         )
         await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
@@ -9452,7 +9506,7 @@ test(
         await choice.selectOption("HD 39091")
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) => r.fulfill({
-          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+          json: { url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true },
         }))
         await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
@@ -10487,7 +10541,7 @@ test(
         await p.getByLabel("Saved planet system").selectOption("Gliese 12")
         await p.route("**/api/chat/disconnect", (r) => r.fulfill({ json: {} }))
         await p.route("**/api/chat/start", (r) => r.fulfill({
-          json: { url: origin + "/?discovery=connected&state=test", checkCookie: true },
+          json: { url: signInFixture(origin + "/?discovery=connected&state=test"), checkCookie: true },
         }))
         await p.route("**/api/chat/ready", (r) => r.fulfill({ json: { ready: true } }))
         await p.getByText("Disconnect ChatGPT", { exact: true }).click()
