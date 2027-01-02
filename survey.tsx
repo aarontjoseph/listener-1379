@@ -2731,6 +2731,18 @@ export function useSurvey(
     (sum, star) => sum + coverage.get(star.hostname)!.free,
     0,
   )
+  function catalogPool(mode: AutoMode) {
+    switch (mode) {
+      case "Matches": return matchTargets
+      case "Planets": return suggestions.filter(t => !radio(t))
+      case "Nearby": return nearby
+      case "Saved": return savedTargets
+      case "Team": return teamTargets
+      default: return []
+    }
+  }
+  const catalogTargets = catalogPool(scanMode)
+  const plannedCatalog = catalogTargets.slice(0, scanLimit || undefined)
   function planLaunches(
     mode: AutoMode,
     room: number,
@@ -2779,12 +2791,7 @@ export function useSurvey(
     }
     if (usesRepeats(mode)) fill(verifyChoices, true)
     if (mode === "Radio" || mode === "Priority") fill(firstPassPool)
-    if (mode === "Matches") fill(matchTargets)
-    if (mode === "TESS") fill(tessTargets)
-    if (mode === "Planets") fill(suggestions.filter((t) => !radio(t)))
-    if (mode === "Nearby") fill(nearby)
-    if (mode === "Saved") fill(savedTargets)
-    if (mode === "Team") fill(teamTargets)
+    if (!usesRadio(mode)) fill(mode === "TESS" ? tessTargets : catalogPool(mode))
     return next
   }
   const firstWave =
@@ -3060,6 +3067,8 @@ export function useSurvey(
     screenedNearby,
     radiusPlan,
     orderPreview,
+    catalogTargets,
+    plannedCatalog,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
     tessLayer,
@@ -3295,9 +3304,9 @@ export function useSurvey(
       flaggedWindow.current = null
       runMatches.current.clear()
       runScreens.current.clear()
-      launchCoverage.current = mode === "Nearby"
-        ? orderPreview.find(row => row.order === nearbyOrder)
-        : undefined
+      launchCoverage.current = usesRadio(mode) || mode === "TESS"
+        ? undefined
+        : planetCoverage(catalogPool(mode).slice(0, scanLimit || undefined))
       runTransits.current.clear()
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
@@ -5107,21 +5116,17 @@ export function Survey({
       </p>
     </>
   )
-  const targets =
-    scanMode === "Team"
-      ? a.teamTargets
-      : scanMode === "Saved"
-        ? a.savedTargets
-        : scanMode === "Nearby"
-          ? a.nearby
-          : scanMode === "Matches"
-            ? a.matchTargets
-            : scanMode === "TESS"
-              ? a.tessTargets.filter((t) => !a.queue.includes(t))
-              : a.suggestions
-  const remainingPublished = a.stopOnPublished && !a.auto
-    ? targets.filter(t => published.has(t)).length
-    : 0
+  const targets = scanMode === "TESS"
+    ? a.tessTargets.filter((t) => !a.queue.includes(t))
+    : scanMode === "Planets" || usesRadio(scanMode) ? a.suggestions : a.catalogTargets
+  const goalTargets = a.stopOnPublished && !a.auto
+    ? a.catalogTargets.filter(t => published.has(t))
+    : []
+  const goalPosition = a.catalogTargets.indexOf(goalTargets[a.matchGoal - 1]) + 1
+  const fitGoal = a.scanLimit && goalPosition > a.scanLimit
+    ? scanLimits.find(limit => limit >= goalPosition)
+    : undefined
+  const forecast = !a.auto && a.plannedCatalog.length ? planetCoverage(a.plannedCatalog) : null
   const planBeforeApproval =
     mode === "AI" &&
     !a.credits &&
@@ -5134,9 +5139,7 @@ export function Survey({
   const showPlan = includeAI || (planBeforeApproval && planning)
   const previewPlanets = showPlan && !a.auto && !usesRadio(scanMode)
   const reviewCandidates = previewPlanets
-    ? targets
-        .filter((t) => !radio(t))
-        .slice(0, a.scanLimit || undefined)
+    ? (scanMode === "TESS" ? targets.slice(0, a.scanLimit || undefined) : a.plannedCatalog)
         .filter((t) =>
           selectedFilter === "published"
             ? published.has(t)
@@ -6348,12 +6351,23 @@ export function Survey({
                   <p>
                     Each system counts once. Estimated radii alone do not count.
                     Assigned probes finish even after the goal is reached.
-                    {remainingPublished < a.matchGoal &&
+                    {goalTargets.length < a.matchGoal &&
                       " Goal exceeds the remaining published matches in this selection (" +
-                      remainingPublished + ")."}
+                      goalTargets.length + ")."}
                     {a.scanLimit > 0 && a.scanLimit < a.matchGoal &&
                       " Your scan limit is lower than this goal."}
                   </p>
+                  {goalPosition > 0 && (
+                    <p>
+                      In the current order, system {goalPosition} would reach the goal.
+                      {fitGoal && (
+                        <button disabled={!!a.queue.length} onClick={() => {
+                          setAutoAI(false)
+                          a.setScanLimit(fitGoal)
+                        }}>Raise scan limit to {fitGoal}</button>
+                      )}
+                    </p>
+                  )}
                 </>
               )}
             </>
@@ -6435,6 +6449,20 @@ export function Survey({
               ))}
             </select>
           </label>
+          {forecast && (
+            <details>
+              <summary>Catalog forecast · {forecast.count} {forecast.count === 1 ? "system" : "systems"}</summary>
+              <p>
+                {forecast.complete} screenable · {forecast.missing} incomplete planets
+                <br />
+                Matching planets by radius · {forecast.measured} published · {forecast.estimated} estimated
+              </p>
+              <p>
+                Based on the current scan limit. Time limits, match goals or work in other tabs can shorten the run.
+                Catalog matches alone cannot establish the presence of life.
+              </p>
+            </details>
+          )}
           <label>
             Time limit
             <select

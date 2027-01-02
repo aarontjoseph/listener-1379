@@ -106,7 +106,11 @@ Choose **Nearby** to screen planet systems outward from Sol, or select **Search 
 
 Open **Compare scan orders** in **Nearby** to compare the same scan limit across four launch orders. **Most screenable planets** starts with systems containing the most planets with both a radius and an incident starlight value. Catalog priority breaks ties. The preview counts planets within the eligible systems and separates matches by published or estimated radius. It skips finished and queued systems. Selecting an order clears AI inclusion and leaves the probes idle until you start a scan. The counts describe catalog coverage and cannot predict life.
 
-During an autonomous catalog scan, the live totals count each finished system once. Planets with a usable radius and starlight count as screened. The rest count as incomplete. **Nearby** keeps the original launch forecast alongside the totals so you can see how far a timed or interrupted run got. Open **Full catalog run** after the probes finish to inspect the results. Changing the next scan's settings leaves the previous forecast intact until you launch again.
+Open **Catalog forecast** below **Scan limit** to preview Planets, Saved planets, Nearby, Matches or Team survey. It counts planets with usable radius and starlight measurements, incomplete records and matches by radius source. It uses the same target order and limit as the probes. A timer, a stop goal or work in another tab can shorten the run.
+
+When you set a published radius match goal, Listener shows where the goal falls in the current order. If the scan limit stops short, **Raise scan limit** selects the smallest available limit that reaches that system. This clears AI inclusion and leaves the probes idle. A system counts once toward the goal even if multiple planets match.
+
+During an autonomous catalog scan, live totals count each finished system once alongside the original launch forecast. Open **Full catalog run** after the probes finish to inspect the results. Changing the next scan's settings leaves the previous forecast intact until you launch again.
 
 Open **Compare search radii** in **Nearby** to see how many eligible systems remain at each radius. The preview skips completed screens and this tab’s queued targets. It counts each matching system once, giving published radii precedence over estimates. Set **Scan limit** to see the smallest available radius with enough targets. Choosing a radius leaves the scan limit unchanged, clears AI inclusion for the run and launches nothing. Another tab may claim work before launch.
 
