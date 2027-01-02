@@ -108,6 +108,10 @@ Open **Compare scan orders** in **Nearby** to compare the same scan limit across
 
 Open **Catalog forecast** below **Scan limit** to preview Planets, Saved planets, Nearby, Matches or Team survey. It counts planets with usable radius and starlight measurements, incomplete records and matches by radius source. It uses the same target order and limit as the probes. A timer, a stop goal or work in another tab can shorten the run.
 
+Choose **Download forecast targets** to save the planned systems before launch. If a run stops early, wait for assigned probes to finish, then open **Unfinished forecast targets** on the star map. The list keeps the original launch limit and excludes systems already screened in your Log, even if you change the next scan settings. Save the list before reloading or starting another run.
+
+**Plan unfinished targets** opens that selection in Team survey with one part. If a team plan is already open, the replacement button changes that plan in this tab. Use **Download unfinished targets** to keep the original team assignment in place. Both downloads contain only the format version and system names in catalog priority order. Review the time limit, scan limit and stop goal before choosing **Auto scan**. Preparing or downloading targets launches no probes and grants no AI access.
+
 When you set a published radius match goal, Listener shows where the goal falls in the current order. If the scan limit stops short, **Raise scan limit** selects the smallest available limit that reaches that system. This clears AI inclusion and leaves the probes idle. A system counts once toward the goal even if multiple planets match.
 
 During an autonomous catalog scan, live totals count each finished system once alongside the original launch forecast. Open **Full catalog run** after the probes finish to inspect the results. Changing the next scan's settings leaves the previous forecast intact until you launch again.

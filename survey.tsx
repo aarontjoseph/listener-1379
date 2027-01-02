@@ -1424,6 +1424,7 @@ export function useSurvey(
     Array.from(runMatches.current).filter((star) => published.has(star)).length
   const runScreens = useRef(new Set<Star>())
   const launchCoverage = useRef<Coverage | undefined>(undefined)
+  const launchTargets = useRef<Star[]>([])
   const runTransits = useRef(new Map<Star, Transit>())
   const radioReceipts = useRef(new Map<number, RunReceipt>())
   const publishedStop = useRef(false)
@@ -2743,6 +2744,11 @@ export function useSurvey(
   }
   const catalogTargets = catalogPool(scanMode)
   const plannedCatalog = catalogTargets.slice(0, scanLimit || undefined)
+  // A stopped survey belongs to the scope and limit at launch, even after
+  // a preset change. Exclude later work in this tab or another local tab.
+  const unfinished = auto || queue.length ? [] : launchTargets.current.filter(
+    star => !runScreens.current.has(star) && !records[star.hostname],
+  )
   function planLaunches(
     mode: AutoMode,
     room: number,
@@ -3021,8 +3027,8 @@ export function useSurvey(
     setMatchRadius,
     matchBand,
     setMatchBand,
-    planSelection(source: "Nearby" | "Matches" | "Follow-up", imported?: string[]) {
-      const pool = source === "Follow-up"
+    planSelection(source: "Nearby" | "Matches" | "Follow-up" | "Unfinished", imported?: string[]) {
+      const pool = source === "Unfinished" ? unfinished : source === "Follow-up"
         ? matchingSystems.filter(t => imported?.includes(t.hostname))
         : source === "Nearby" ? vicinity : matchPool
       if (queue.length || auto || !pool.length) return
@@ -3036,7 +3042,8 @@ export function useSurvey(
       setPlan(hosts)
       setSize(1)
       setPart(1)
-      const selection = source === "Follow-up" ? "Local follow-up"
+      const selection = source === "Unfinished" ? "Unfinished forecast targets"
+        : source === "Follow-up" ? "Local follow-up"
         : source === "Nearby"
         ? `${nearbyFilters[nearbyFilter]} within ${radius} ly of ${center ? name(center) : "Sol"}`
         : includeEstimates ? "Matches including estimated radii" : "Published radius matches"
@@ -3069,6 +3076,7 @@ export function useSurvey(
     orderPreview,
     catalogTargets,
     plannedCatalog,
+    unfinished,
     regionSize: vicinity.length,
     tessRemaining: tessTargets.length,
     tessLayer,
@@ -3304,9 +3312,10 @@ export function useSurvey(
       flaggedWindow.current = null
       runMatches.current.clear()
       runScreens.current.clear()
+      launchTargets.current = catalogPool(mode).slice(0, scanLimit || undefined)
       launchCoverage.current = usesRadio(mode) || mode === "TESS"
         ? undefined
-        : planetCoverage(catalogPool(mode).slice(0, scanLimit || undefined))
+        : planetCoverage(launchTargets.current)
       runTransits.current.clear()
       setReturnedWindows(undefined)
       if (radioScope === "returned") setRadioScope("all")
@@ -6461,6 +6470,10 @@ export function Survey({
                 Based on the current scan limit. Time limits, match goals or work in other tabs can shorten the run.
                 Catalog matches alone cannot establish the presence of life.
               </p>
+              <button onClick={() => downloadPlan(a.plannedCatalog.map(t => t.hostname))}>
+                Download forecast targets
+              </button>
+              <p>Shares only system names and the plan version. Team survey uses catalog priority order.</p>
             </details>
           )}
           <label>
@@ -6680,6 +6693,25 @@ export function Survey({
       )}
       {!mode && !a.auto && !a.queue.length && a.runScreens.length > 0 && (
         <CatalogResults systems={a.runScreens} choose={choose} plan={a.launchCoverage} />
+      )}
+      {!mode && a.unfinished.length > 0 && (
+        <details className="autoScan">
+          <summary>Unfinished forecast targets · {a.unfinished.length}</summary>
+          <p>
+            These systems were in the last launch forecast and still have no screen in your Log.
+            Save them before your next run or reload. The file contains only system names and the plan version.
+          </p>
+          <button onClick={() => downloadPlan(a.unfinished.map(t => t.hostname))}>
+            Download unfinished targets
+          </button>
+          <button onClick={() => {
+            setAutoAI(false)
+            a.planSelection("Unfinished")
+          }}>
+            {a.plan.length ? "Replace team plan with unfinished targets" : "Plan unfinished targets"}
+          </button>
+          <p>Team survey uses catalog priority order. Check your current limits and stop goal before starting.</p>
+        </details>
       )}
       {a.manualRadioWaiting && a.pilotBusy && (
         <p role="status">
