@@ -6239,6 +6239,8 @@ test("batch sizing fits the ranked prefix within both allowances without substit
 
 test("daily allocation is opt-in and accounts for interrupted, oversized and unmetered reviews", async (t) => {
   const {
+    dailyRequirement,
+    ledgerKey,
     dayKey,
     allocation,
     approve,
@@ -6353,6 +6355,22 @@ test("daily allocation is opt-in and accounts for interrupted, oversized and unm
     assert.equal(available(approve(name)), 0)
   }
   assert.equal(preference(provider).percent, 20)
+  const sample = "test-preview"
+  storage.set(ledgerKey(sample), JSON.stringify({ day: dayKey(), used: 401, held: 30 }))
+  for (let percent = 1; percent <= 100; percent++) {
+    storage.set(preferenceKey(sample), JSON.stringify({ daily: 100, percent }))
+    const snapshot = new Map(storage)
+    const { total, gap } = dailyRequirement(sample, 2049)
+    assert.equal(gap, 2480 - percent)
+    assert.ok(allocation({ daily: total, percent }) >= 2480)
+    assert.ok(allocation({ daily: total - 1, percent }) < 2480)
+    assert.deepEqual(storage, snapshot)
+  }
+  assert.equal(dailyRequirement(sample, 1_000_000_000).total, null)
+  storage.set(ledgerKey(sample), "invalid")
+  assert.equal(dailyRequirement(sample, 2049), null)
+  storage.delete(ledgerKey(sample))
+  storage.delete(preferenceKey(sample))
   assert.equal(allocation({ daily: 25000, percent: 20 }), 5000)
   assert.equal(allocation({ daily: 25000, percent: 101 }), 0)
   await assert.rejects(send(review), /reserve/)

@@ -108,6 +108,24 @@ export function allocation(setting: Allowance) {
     ? Math.floor((setting.daily * setting.percent) / 100)
     : 0
 }
+// Invert the whole-token allocation, including usage above a reduced cap.
+// This is only an estimate. It never writes preferences or grants consent.
+export function dailyRequirement(provider: string, reserve: number) {
+  const setting = preference(provider)
+  const record = ledger(provider)
+  if (budgetUnsaved(provider) || record.invalid || !validPreference(setting) ||
+      !Number.isSafeInteger(reserve) || reserve <= 0) return null
+  const required = record.used + record.held + reserve
+  if (!Number.isSafeInteger(required)) return null
+  const { percent } = setting
+  const total = required <= 1_000_000_000
+    ? Math.ceil(required * 100 / percent) : Infinity
+  return {
+    percent,
+    gap: Math.max(0, required - allocation(setting)),
+    total: validPreference({ daily: total, percent }) ? total : null,
+  }
+}
 export const preferenceKey = (provider: string) => "allocation:" + provider
 export const ledgerKey = (provider: string) => "ledger:" + provider
 // A failed reduction must not silently fall back to an older, larger budget.

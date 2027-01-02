@@ -2094,6 +2094,8 @@ test(
         await p.getByText("Limit AI to 3 reviews · Keep scan limit").waitFor()
         const gap = p.getByLabel("Review budget shortfall")
         assert.match(await gap.innerText(), /Estimates 1–4 need .*Daily allocation is short by 1 token\./)
+        assert.ok((await gap.innerText()).includes("At 20%, the minimum estimated daily total is " + (5 * reserve).toLocaleString()))
+        assert.equal(await daily.inputValue(), String(5 * reserve - 1))
         const runBudget = p.getByLabel("Run token budget", { exact: true })
         await runBudget.selectOption("1000")
         await daily.fill("5")
@@ -4914,6 +4916,8 @@ test(
         const budget = p.getByPlaceholder("Enter your total")
         await budget.fill("100")
         await p.getByText(/Short by .* No request can be sent/).waitFor()
+        assert.ok((await p.getByText(/This review reserves/).innerText()).includes(
+          "At 20%, the minimum estimated daily total is " + (5 * reserve).toLocaleString()))
         assert.ok(await send.isDisabled())
         assert.equal(reviews.length, initial)
         await budget.fill("50000")

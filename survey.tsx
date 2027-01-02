@@ -801,10 +801,11 @@ function LifeSearch({ target }: { target: Star }) {
     </div>
   )
 }
-import { AllocationPanel, ProviderBudgets, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
+import { AllocationPanel, DailyEstimate, ProviderBudgets, useModelWait, useReviewWait, useRetryUntil } from "./AllocationPanel"
 import { OllamaModels } from "./OllamaModels"
 import {
   approve,
+  dailyRequirement,
   dayKey,
   stopProviderReviews,
   reviewProviders,
@@ -3617,7 +3618,8 @@ function FitReviewLimit({ a, fits, total }: {
 }
 // Use the preview's existing order, including the largest-first bound for
 // parallel probes. The daily and run limits apply to the same tokens.
-function ReviewShortfall({ plan, fits, daily, limit, batch = false }: {
+function ReviewShortfall({ provider, plan, fits, daily, limit, batch = false }: {
+  provider: string
   plan: readonly { reserve: number }[]
   fits: number
   daily: number
@@ -3626,7 +3628,8 @@ function ReviewShortfall({ plan, fits, daily, limit, batch = false }: {
 }) {
   if (fits >= plan.length) return null
   const needed = plan.slice(0, fits + 1).reduce((sum, row) => sum + row.reserve, 0)
-  const dailyGap = needed - daily
+  const estimate = needed > daily ? dailyRequirement(provider, needed) : null
+  const dailyGap = Math.max(needed - daily, estimate?.gap ?? 0)
   const limitGap = limit ? needed - limit : 0
   if (dailyGap <= 0 && limitGap <= 0) return null
   const tokens = (n: number) => n.toLocaleString() + (n === 1 ? " token" : " tokens")
@@ -3637,6 +3640,7 @@ function ReviewShortfall({ plan, fits, daily, limit, batch = false }: {
       {dailyGap > 0 && <>Daily allocation is short by {tokens(dailyGap)}. </>}
       {limitGap > 0 && <>{batch ? "Batch" : "Run"} budget is short by {tokens(limitGap)}. </>}
       {dailyGap > 0 && limitGap > 0 && "Both limits apply to the same tokens."}
+      <DailyEstimate estimate={estimate} />
     </p>
   )
 }
@@ -3706,7 +3710,7 @@ function RadioReviewEstimate({
             {total.toLocaleString()} tokens estimated, largest prompts first.
             {fits < capped.length && " Only " + fits + " fit in that order."}
           </p>
-          <ReviewShortfall plan={capped} fits={fits} daily={daily} limit={a.runTokenLimit} />
+          <ReviewShortfall provider={provider} plan={capped} fits={fits} daily={daily} limit={a.runTokenLimit} />
           {!firstPass && !pending.length && a.scanMode !== "Watch" && (
             <FitReviewLimit a={a} fits={fits} total={capped.length} />
           )}
@@ -5371,7 +5375,7 @@ export function Survey({
                 )}
               </p>
             )}
-            <ReviewShortfall plan={estimatedRun} fits={runFits} daily={dailyBalance} limit={a.runTokenLimit} />
+            <ReviewShortfall provider={c.provider} plan={estimatedRun} fits={runFits} daily={dailyBalance} limit={a.runTokenLimit} />
             {!unknownReserves && (
               <FitReviewLimit a={a} fits={runFits} total={estimatedRun.length} />
             )}
@@ -7516,6 +7520,7 @@ export function Survey({
                         </details>
                       )}
                       <ReviewShortfall
+                        provider={c.provider}
                         plan={planned.length ? planned : [{ reserve: nextReserve }]}
                         fits={fits}
                         daily={remaining}

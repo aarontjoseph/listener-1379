@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import {
   allocation,
+  dailyRequirement,
   budgetUnsaved,
   savePreference,
   reviewProviders,
@@ -13,6 +14,18 @@ import {
   validPreference,
   watchSessionExpiry,
 } from "./allocation"
+
+export function DailyEstimate({ estimate }: { estimate: ReturnType<typeof dailyRequirement> }) {
+  if (!estimate?.gap) return null
+  return (
+    <span>
+      {" "}At {estimate.percent}%, {estimate.total === null
+        ? "this estimate exceeds the largest supported daily budget"
+        : "the minimum estimated daily total is " + estimate.total.toLocaleString() + " tokens"} including today's reported and reserved usage.
+      This is a calculation only. Use your own allowance.
+    </span>
+  )
+}
 
 export function ProviderBudgets({ stop }: { stop: () => void }) {
   const [open, expand] = useState(false)
@@ -125,6 +138,7 @@ export function AllocationPanel({
   const { used, held, invalid } = ledger(provider, dayKey()),
     cap = budgetUnsaved(provider) ? 0 : allocation(setting),
     left = Math.max(0, cap - used - held)
+  const estimate = reserve && left < reserve ? dailyRequirement(provider, reserve) : null
   if (invalid)
     return (
       <p role="alert">
@@ -203,8 +217,9 @@ export function AllocationPanel({
         <p role="status">
           This review reserves {reserve.toLocaleString()} tokens.{" "}
           {left < reserve
-            ? `Short by ${(reserve - left).toLocaleString()} tokens. No request can be sent.`
+            ? `Short by ${(estimate?.gap ?? reserve - left).toLocaleString()} tokens. No request can be sent.`
             : "Reported usage replaces the reserve after completion."}
+          <DailyEstimate estimate={estimate} />
         </p>
       )}
       <p>
